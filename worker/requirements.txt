@@ -4,6 +4,6 @@ gepa==0.1.4
 litellm==1.100.4
 aiohttp==3.14.4
 certifi==2026.10.18
-filelock==4.2.1
+filelock==4.3.0
 multidict==6.9.1
 urllib3==2.8.0
