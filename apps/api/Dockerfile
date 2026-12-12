@@ -32,6 +32,7 @@ WORKDIR /app
 RUN apk upgrade --no-cache && apk add --no-cache libpq python3 py3-pip util-linux wget && python3 -m venv /opt/gepa
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=prod-deps /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=build /app/LICENSE ./LICENSE
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build /app/apps/web/package.json ./apps/web/package.json

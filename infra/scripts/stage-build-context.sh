@@ -6,6 +6,7 @@ destination="${1:?usage: stage-build-context.sh DESTINATION}"
 readonly -a allowlisted_paths=(
   .dockerignore
   .github/compose.otlp-sdk-integration.yaml
+  LICENSE
   apps/api
   apps/web
   bun.lock

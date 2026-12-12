@@ -1,5 +1,31 @@
-import { defineConfig } from "vite";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import react from "@vitejs/plugin-react";
+import { defineConfig, type Plugin } from "vite";
+
+// Vite's license collector does not see Tailwind's emitted Preflight CSS or
+// Rolldown's virtual module-preload helper. Use the exact installed notices.
+function browserAssetNotices(): Plugin {
+  return {
+    name: "glasshouse-browser-asset-notices",
+    apply: "build",
+    generateBundle() {
+      const require = createRequire(import.meta.url);
+      const viteRequire = createRequire(require.resolve("vite/package.json"));
+      for (const [name, manifest] of [
+        ["tailwindcss", require.resolve("tailwindcss/package.json")],
+        ["rolldown", viteRequire.resolve("rolldown/package.json")],
+      ] as const) {
+        this.emitFile({
+          type: "asset",
+          fileName: `licenses/${name}.txt`,
+          source: readFileSync(join(dirname(manifest), "LICENSE")),
+        });
+      }
+    },
+  };
+}
 
 const apiTarget = process.env.VITE_API_PROXY ?? "http://localhost:3000";
 
@@ -68,7 +94,10 @@ function configureProxyForSSE(proxy: HttpProxyLike): void {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), browserAssetNotices()],
+  build: {
+    license: { fileName: "licenses/bundled.md" },
+  },
   server: {
     host: "0.0.0.0",
     port: 5173,

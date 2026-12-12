@@ -5,6 +5,17 @@ ClickHouse, and Valkey services. It supports Linux amd64 and Docker Compose v2.
 Use only a release you trust: checksums detect accidental corruption, not a
 malicious publisher or compromised maintainer account.
 
+The Glasshouse Business Source License is included as `LICENSE` in the
+extracted Compose bundle and as `/app/LICENSE` in the application image.
+The browser bundle's third-party notices are under `/licenses/` on the
+application origin: `bundled.md` for bundled packages, `lucide.txt` for
+Lucide icons, and `feather.txt` for portions derived from Feather. The build
+also copies the installed licenses for Tailwind's shipped CSS (`tailwindcss.txt`)
+and Rolldown's module-preload helper (`rolldown.txt`). These files live under
+`/app/apps/web/dist/licenses/` in the application image. The icon
+notices are preserved from `lucide-static` 0.462.0 (used to generate the
+Lucide set in `react-icons` 5.7.0) and the upstream Feather MIT license.
+
 From the directory containing the three release assets, verify the checksums
 first. Stop if verification fails. Then load the image and extract the bundle:
 

@@ -16,6 +16,8 @@ its nested `infra/` files from the same trusted source revision as the images;
 for example, on a separate trusted machine with Git, run
 `git archive <full-source-sha> deploy/snapshot | tar -x`, transfer
 `deploy/snapshot` intact, and verify its source. Git is not needed on the target.
+The bundle includes the Glasshouse Business Source License as `LICENSE`.
+Both application images include the same text at `/app/LICENSE`.
 Only `linux/amd64` is a
 full-stack target; other platforms have not been verified. API and web image
 references are mandatory, but Compose does **not** validate their digest,
