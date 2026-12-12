@@ -74,6 +74,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if ! cmp -s LICENSE "$tmp/LICENSE"; then
+  printf 'Snapshot bundle LICENSE missing or differs from repository LICENSE.\n' >&2
+  exit 1
+fi
 expected_pg="$(find infra/db/migrations -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d ' ')"
 expected_ch="$(find infra/db/clickhouse -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d ' ')"
 for component in api web; do
@@ -83,7 +87,12 @@ for component in api web; do
     docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$revision" -f "apps/$component/Dockerfile" -t "$image" .
   fi
   test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$revision"
-  printf '%s image %s revision %s\n' "$component" "$(docker image inspect --format '{{.Id}}' "$image")" "$revision"
+  image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+  if ! docker run --rm --network none --entrypoint cat "$image_id" /app/LICENSE | cmp -s LICENSE -; then
+    printf '%s image /app/LICENSE missing or differs from repository LICENSE.\n' "$component" >&2
+    exit 1
+  fi
+  printf '%s image %s revision %s\n' "$component" "$image_id" "$revision"
 done
 
 # Verify the actual rendered project has no host-published ports or build keys.

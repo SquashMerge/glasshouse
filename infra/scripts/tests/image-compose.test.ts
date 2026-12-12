@@ -97,6 +97,12 @@ describe("checkout-free snapshot Compose bundle", () => {
 		}
 	});
 
+	it("includes the exact root license in the checkout-free bundle", () => {
+		const license = resolve(bundle, "LICENSE");
+		expect(existsSync(license)).toBe(true);
+		expect(readFileSync(license)).toEqual(readFileSync(resolve(root, "LICENSE")));
+	});
+
 	it("keeps the optional gRPC overlay identical to production", () => {
 		expect(
 			readFileSync(resolve(bundle, "compose.otlp-grpc.yaml"), "utf8"),
