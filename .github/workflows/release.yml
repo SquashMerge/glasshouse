@@ -58,6 +58,7 @@ jobs:
           docker image rm "$image"
           cp -R deploy/release/. bundle/
           rm bundle/Dockerfile
+          cp LICENSE bundle/LICENSE
           printf '\nGLASSHOUSE_IMAGE=%s\n' "$image" >> bundle/production.env.example
           tar -czf release-output/glasshouse-compose.tar.gz -C bundle .
       - name: Calculate checksums

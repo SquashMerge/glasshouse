@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	cpSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -34,6 +35,46 @@ describe("release workflow", () => {
 		expect(commands).toContain("glasshouse-image.tar.gz");
 		expect(commands).toContain("test_create_draft_release");
 		expect(workflow.jobs.publish.needs).toContain("build");
+	});
+	test("includes the unmodified repository license in the Compose archive", () => {
+		const workflow = yaml.load(readFileSync(workflowPath, "utf8")) as any;
+		const commands = workflow.jobs.build.steps.find(
+			(step: any) => step.name === "Build and export once",
+		).run;
+		const directory = mkdtempSync(
+			join(tmpdir(), "glasshouse-release-license-"),
+		);
+		const root = new URL("../../", workflowPath);
+		try {
+			const license = readFileSync(new URL("LICENSE", root));
+			writeFileSync(join(directory, "LICENSE"), license);
+			mkdirSync(join(directory, "deploy"));
+			cpSync(
+				new URL("deploy/release", root),
+				join(directory, "deploy/release"),
+				{
+					recursive: true,
+				},
+			);
+			const run = Bun.spawnSync(
+				[
+					"bash",
+					"-euc",
+					`docker() { case "$1" in build|image) return 0 ;; save) printf 'image fixture' ;; *) return 1 ;; esac; }
+${commands}
+tar -xOzf release-output/glasshouse-compose.tar.gz ./LICENSE`,
+				],
+				{
+					cwd: directory,
+					env: { ...process.env, RELEASE_VERSION: "test", GITHUB_SHA: "test" },
+				},
+			);
+			expect(run.stderr.toString()).toBe("");
+			expect(run.exitCode).toBe(0);
+			expect(run.stdout.equals(license)).toBe(true);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 	test("rejects a changed Compose archive after testing instead of checksumming it for upload", () => {
 		const workflow = yaml.load(readFileSync(workflowPath, "utf8")) as any;

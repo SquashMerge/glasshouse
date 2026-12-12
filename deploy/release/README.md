@@ -5,6 +5,9 @@ ClickHouse, and Valkey services. It supports Linux amd64 and Docker Compose v2.
 Use only a release you trust: checksums detect accidental corruption, not a
 malicious publisher or compromised maintainer account.
 
+The Glasshouse Business Source License is included as `LICENSE` in the
+extracted Compose bundle and as `/app/LICENSE` in the application image.
+
 From the directory containing the three release assets, verify the checksums
 first. Stop if verification fails. Then load the image and extract the bundle:
 
