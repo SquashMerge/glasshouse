@@ -290,7 +290,7 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
             shutil.copy2(ROOT / ".github/compose.otlp-sdk-integration.yaml", sandbox / ".github/compose.otlp-sdk-integration.yaml")
             shutil.copy2(ROOT / "infra/otlp-sdk-requirements.txt", sandbox / "infra/otlp-sdk-requirements.txt")
             shutil.copy2(ROOT / ".dockerignore", sandbox / ".dockerignore")
-            for name in ("package.json", "bun.lock"):
+            for name in ("package.json", "bun.lock", "LICENSE"):
                 shutil.copy2(ROOT / name, sandbox / name)
             for app in ("api", "web"):
                 (sandbox / "apps" / app).mkdir(parents=True)
