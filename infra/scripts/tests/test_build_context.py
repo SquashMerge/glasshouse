@@ -31,6 +31,7 @@ class DockerBuildContextTests(unittest.TestCase):
             shutil.copy2(ROOT / "infra/scripts/stage-build-context.sh", source / "infra/scripts")
             shutil.copy2(ROOT / "apps/api/Dockerfile", source / "apps/api")
             shutil.copy2(ROOT / "infra/otlp-sdk-requirements.txt", source / "infra")
+            shutil.copy2(ROOT / "LICENSE", source / "LICENSE")
             (source / "apps/web/placeholder").write_text("fixture\n")
             (source / ".github/compose.otlp-sdk-integration.yaml").write_text("services: {}\n")
             (source / "infra/clickhouse/backup.xml").write_text("<clickhouse/>\n")
@@ -55,6 +56,8 @@ class DockerBuildContextTests(unittest.TestCase):
                 timeout=30,
             )
             self.assertTrue((context / "apps/api/Dockerfile").is_file())
+            self.assertTrue((context / "LICENSE").is_file())
+            self.assertEqual((context / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
             self.assertEqual(
                 (context / "infra/otlp-sdk-requirements.txt").read_bytes(),
                 (ROOT / "infra/otlp-sdk-requirements.txt").read_bytes(),
@@ -434,6 +437,7 @@ class DockerBuildContextTests(unittest.TestCase):
                 "COPY --from=prod-deps /app/node_modules ./node_modules",
                 "COPY --from=prod-deps /app/apps/api/node_modules ./apps/api/node_modules",
                 "COPY --from=build /app/package.json ./package.json",
+                "COPY --from=build /app/LICENSE ./LICENSE",
                 "COPY --from=build /app/apps/api/package.json ./apps/api/package.json",
                 "COPY --from=build /app/apps/web/package.json ./apps/web/package.json",
                 "COPY --from=build /app/apps/api/src ./apps/api/src",
@@ -449,6 +453,7 @@ class DockerBuildContextTests(unittest.TestCase):
                 "COPY --from=prod-deps /app/node_modules ./node_modules",
                 "COPY --from=prod-deps /app/apps/web/node_modules ./apps/web/node_modules",
                 "COPY --from=build /app/package.json ./package.json",
+                "COPY --from=build /app/LICENSE ./LICENSE",
                 "COPY --from=build /app/apps/api/package.json ./apps/api/package.json",
                 "COPY --from=build /app/apps/web/package.json ./apps/web/package.json",
                 "COPY --from=build /app/apps/web/dist ./apps/web/dist",

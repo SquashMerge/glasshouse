@@ -26,6 +26,7 @@ WORKDIR /app
 RUN apk upgrade --no-cache && apk add --no-cache libpq wget
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=prod-deps /app/apps/web/node_modules ./apps/web/node_modules
+COPY --from=build /app/LICENSE ./LICENSE
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build /app/apps/web/package.json ./apps/web/package.json

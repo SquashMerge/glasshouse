@@ -48,9 +48,18 @@ finish() {
 }
 trap finish EXIT
 
+if ! cmp -s "$root/LICENSE" "$work/LICENSE"; then
+  printf 'Compose bundle LICENSE missing or differs from repository LICENSE.\n' >&2
+  exit 1
+fi
 archive_hash="$(sha256sum "$archive")"
 gzip -dc -- "$archive" | docker load
 image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+if ! docker run --rm --network none --entrypoint cat "$image_id" /app/LICENSE > "$work/image-license" ||
+   ! cmp -s "$root/LICENSE" "$work/image-license"; then
+  printf 'Image /app/LICENSE missing or differs from repository LICENSE.\n' >&2
+  exit 1
+fi
 "${compose[@]}" pull postgres clickhouse valkey
 "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 240
 test "$(docker inspect --format '{{.Image}}' "$("${compose[@]}" ps -q app)")" = "$image_id"
