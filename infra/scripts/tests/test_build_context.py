@@ -351,7 +351,7 @@ class DockerBuildContextTests(unittest.TestCase):
                             source_maps.append((manifest, package.get("version")))
             self.assertTrue(source_maps, "production install must include source-map-js")
             for manifest, version in source_maps:
-                self.assertEqual(version, "1.2.2", str(manifest))
+                self.assertEqual(version, "1.3.0", str(manifest))
             for location in (runtime / "node_modules", runtime / "apps/web/node_modules"):
                 for link in location.rglob("*"):
                     if link.is_symlink():
