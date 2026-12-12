@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const web = fileURLToPath(new URL("../../../apps/web/", import.meta.url));
@@ -40,6 +41,24 @@ test("production browser output carries the full installed React DOM notice", ()
 	const generated = readFileSync(notices, "utf8");
 	expect(generated).toContain("## react-dom - ");
 	expect(generated).toContain(license.trim());
+});
+
+test.each([
+	["tailwindcss", "Tailwind Labs, Inc."],
+	["rolldown", "VoidZero Inc. & Contributors"],
+])("production browser output carries the full %s notice", (name, holder) => {
+	const webRequire = createRequire(join(web, "package.json"));
+	const ownerRequire =
+		name === "rolldown"
+			? createRequire(webRequire.resolve("vite/package.json"))
+			: webRequire;
+	const manifest = ownerRequire.resolve(`${name}/package.json`);
+	const upstream = readFileSync(join(dirname(manifest), "LICENSE"), "utf8");
+	expect(upstream).toContain(holder);
+	expect(upstream).toContain("Permission is hereby granted");
+	expect(readFileSync(join(output, "licenses", `${name}.txt`), "utf8")).toBe(
+		upstream,
+	);
 });
 
 test.each([
