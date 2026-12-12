@@ -69,6 +69,9 @@ function configureProxyForSSE(proxy: HttpProxyLike): void {
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    license: { fileName: "licenses/bundled.md" },
+  },
   server: {
     host: "0.0.0.0",
     port: 5173,

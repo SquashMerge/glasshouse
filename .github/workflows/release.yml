@@ -25,6 +25,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun test infra/scripts/tests/release-compose.test.ts infra/scripts/tests/release-workflow.test.ts apps/api/tests/unit/release-web.test.ts
+          bun test infra/scripts/tests/release-web-notices.test.ts
           python3 -m unittest infra.scripts.tests.test_release_tag infra.scripts.tests.test_release_image_harness infra.scripts.tests.test_create_draft_release -v
       - name: Install Chromium for release onboarding
         run: cd apps/web && bunx --no-install playwright install --with-deps chromium
