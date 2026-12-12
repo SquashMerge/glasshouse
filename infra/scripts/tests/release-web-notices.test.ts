@@ -19,10 +19,14 @@ beforeAll(() => {
 			output,
 			"--emptyOutDir",
 		],
-		{ cwd: web },
+		{ cwd: web, timeout: 55_000, killSignal: "SIGKILL" },
 	);
-	if (!build.success) throw new Error(build.stderr.toString());
-});
+	if (!build.success) {
+		throw new Error(
+			`Vite build failed (${build.signalCode ?? `exit ${build.exitCode}`}):\n${build.stdout.toString()}\n${build.stderr.toString()}`,
+		);
+	}
+}, 60_000);
 
 afterAll(() => rmSync(output, { force: true, recursive: true }));
 
