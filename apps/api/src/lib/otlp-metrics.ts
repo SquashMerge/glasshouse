@@ -20,11 +20,7 @@ export const METRIC_LIMITS = {
 type ObjectValue = Record<string, unknown>;
 export type MetricAttribute = { key: string; value?: ObjectValue };
 export type MetricKind =
-	| "gauge"
-	| "sum"
-	| "histogram"
-	| "exponential_histogram"
-	| "summary";
+	"gauge" | "sum" | "histogram" | "exponential_histogram" | "summary";
 export type MetricPoint = {
 	name: string;
 	description: string;

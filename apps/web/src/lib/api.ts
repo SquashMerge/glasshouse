@@ -271,8 +271,7 @@ export interface LegacyIncompleteEvaluationDraft {
 	thresholds: Record<string, unknown>;
 }
 export type EvaluationDraftResponse =
-	| EvaluationDraft
-	| LegacyIncompleteEvaluationDraft;
+	EvaluationDraft | LegacyIncompleteEvaluationDraft;
 export interface EvaluationDefinitionVersion {
 	id: string;
 	evaluation_id: string;
@@ -2444,10 +2443,7 @@ export interface ObservationMetadata {
 }
 
 export type ObservationMetadataInput =
-	| ObservationMetadata
-	| string
-	| null
-	| undefined;
+	ObservationMetadata | string | null | undefined;
 
 const PROMPT_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CONTENT_HASH_PATTERN = /^[0-9a-f]{64}$/;

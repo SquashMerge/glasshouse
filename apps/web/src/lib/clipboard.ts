@@ -3,8 +3,7 @@ export interface ClipboardWriter {
 }
 
 export type ClipboardResult =
-	| { ok: true }
-	| { ok: false; error: "unavailable" | "failed" };
+	{ ok: true } | { ok: false; error: "unavailable" | "failed" };
 
 function browserClipboard(): ClipboardWriter | null {
 	if (typeof navigator === "undefined" || !navigator.clipboard) return null;

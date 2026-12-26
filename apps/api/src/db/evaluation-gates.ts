@@ -19,12 +19,7 @@ type Transactional = Pick<Pool, "connect">;
 type Row = Record<string, unknown>;
 type GateContext = "ci" | "release";
 type GateStatus =
-	| "pending"
-	| "passed"
-	| "failed"
-	| "inconclusive"
-	| "error"
-	| "cancelled";
+	"pending" | "passed" | "failed" | "inconclusive" | "error" | "cancelled";
 
 export type EvaluationGateApproval = {
 	id: string;

@@ -672,9 +672,7 @@ export const AgentIntrospectionReportV1 = ReportShape.superRefine(
 ).openapi("AgentIntrospectionReportV1");
 
 export type AgentIntrospectionValidationCategory =
-	| "structural"
-	| "semantic"
-	| "normalized_size";
+	"structural" | "semantic" | "normalized_size";
 
 export function agentIntrospectionValidationCategory(
 	issues: ReadonlyArray<{ code: string; params?: Record<string, unknown> }>,

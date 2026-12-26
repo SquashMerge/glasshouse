@@ -1,13 +1,7 @@
 import * as React from "react";
 
 type JsonType =
-	| "array"
-	| "boolean"
-	| "null"
-	| "number"
-	| "object"
-	| "string"
-	| "undefined";
+	"array" | "boolean" | "null" | "number" | "object" | "string" | "undefined";
 
 type TreeLimitReason = "children" | "depth" | "nodes" | null;
 

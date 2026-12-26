@@ -26,8 +26,7 @@ export type LegacyOptimizationDataset = {
 };
 
 export type StoredOptimizationDataset =
-	| OptimizationDataset
-	| LegacyOptimizationDataset;
+	OptimizationDataset | LegacyOptimizationDataset;
 
 export type OptimizationLeakage = {
 	status: "not_run" | "passed" | "failed";
