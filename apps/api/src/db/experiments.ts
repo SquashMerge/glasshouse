@@ -23,18 +23,10 @@ type Queryable = Pick<Pool, "query"> | Pick<PoolClient, "query">;
 type Transactional = Pick<Pool, "connect">;
 type Row = Record<string, unknown>;
 export type ExperimentStatus =
-	| "pending"
-	| "running"
-	| "completed"
-	| "failed"
-	| "cancelled";
+	"pending" | "running" | "completed" | "failed" | "cancelled";
 export type JsonObject = Record<string, unknown>;
 export type ExperimentTaskStatus =
-	| "pending"
-	| "running"
-	| "completed"
-	| "failed"
-	| "cancelled";
+	"pending" | "running" | "completed" | "failed" | "cancelled";
 export type ClaimedExperimentTask = {
 	id: string;
 	dataset_item_id: string | null;

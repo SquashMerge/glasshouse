@@ -16,12 +16,7 @@ import {
 } from "./project-authorization.js";
 
 export type JsonValue =
-	| null
-	| boolean
-	| number
-	| string
-	| JsonValue[]
-	| { [key: string]: JsonValue };
+	null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
 export type PromptRole = "system" | "user";
 export type PromptMessage = { role: PromptRole; content: string };
@@ -54,11 +49,7 @@ export type Project = {
 };
 
 export type PromptRepositoryErrorCode =
-	| "BAD_REQUEST"
-	| "NOT_FOUND"
-	| "CONFLICT"
-	| "TOO_MANY_REQUESTS"
-	| "INTERNAL";
+	"BAD_REQUEST" | "NOT_FOUND" | "CONFLICT" | "TOO_MANY_REQUESTS" | "INTERNAL";
 
 export class PromptRepositoryError extends Error {
 	readonly status: 400 | 404 | 409 | 429 | 500;

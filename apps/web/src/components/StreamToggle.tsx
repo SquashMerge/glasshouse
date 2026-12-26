@@ -24,11 +24,7 @@ export interface StreamToggleProps {
 }
 
 type State =
-	| "off"
-	| "complete"
-	| "on-connecting"
-	| "on-open"
-	| "on-reconnecting";
+	"off" | "complete" | "on-connecting" | "on-open" | "on-reconnecting";
 
 /**
  * The "Stream" toggle. Replaces the older Live/Pause/Reconnecting pill +

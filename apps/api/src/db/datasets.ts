@@ -20,10 +20,7 @@ type Transactional = Pick<Pool, "connect">;
 type Row = Record<string, unknown>;
 
 export type DatasetRepositoryErrorCode =
-	| "BAD_REQUEST"
-	| "NOT_FOUND"
-	| "CONFLICT"
-	| "INTERNAL";
+	"BAD_REQUEST" | "NOT_FOUND" | "CONFLICT" | "INTERNAL";
 
 export class DatasetRepositoryError extends Error {
 	readonly status: 400 | 404 | 409 | 500;
@@ -742,11 +739,7 @@ type DraftItemWriteInput = DatasetDraftItemInput & {
 };
 
 type DraftItemRevisionAction =
-	| "upserted"
-	| "captured"
-	| "imported"
-	| "reviewed"
-	| "reordered";
+	"upserted" | "captured" | "imported" | "reviewed" | "reordered";
 
 function validationFailure(
 	issues: DatasetDraftValidationIssue[],
@@ -1480,9 +1473,7 @@ export type DatasetCurationReplay = {
 };
 
 export type DatasetCurationOperation =
-	| "import"
-	| "capture"
-	| "feedback_promotion";
+	"import" | "capture" | "feedback_promotion";
 
 function idempotencyResponse(row: Row): DatasetCurationReplay {
 	const response = jsonObject(row, "response");
