@@ -208,6 +208,7 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:5173/observability/traces/:id | Trace detail with observation tree (auth-gated) |
 | http://localhost:3000/v1/traces | OTLP HTTP/JSON trace ingest (POST; auth-gated) and product trace list (GET) |
 | http://localhost:3000/v1/logs | OTLP HTTP JSON/protobuf log ingest (POST; auth-gated) and typed product log list (GET) |
+| http://localhost:3000/v1/external-evaluation-runs | [External evaluation results API](docs/external-evaluation-results.md): record and inspect Project-scoped, client-reported attempts and seals (`project_id` required); no managed execution or approval |
 | http://localhost:3000/reference | Scalar UI for the typed OpenAPI contract (auth-gated) |
 | http://localhost:3000/health | Backend health check (public; no auth) |
 | http://localhost:3000/openapi.json | OpenAPI 3.1 JSON document (auth-gated) |

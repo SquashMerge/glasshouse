@@ -57,11 +57,22 @@ test("classifies curation writes, executions, and governed promotions at the ser
 		},
 	);
 
+	for (const method of ["GET", "POST"]) {
+		await app.request(
+			`http://localhost/v1/external-evaluation-runs?project_id=${projectId}&unexpected=1`,
+			{
+				method,
+				headers: { authorization, "content-type": "application/json" },
+			},
+		);
+	}
 	expect(operations).toEqual([
 		"curation_write",
 		"curation_write",
 		"governed",
 		"execute",
 		"ingest",
+		"product_read",
+		"curation_write",
 	]);
 });

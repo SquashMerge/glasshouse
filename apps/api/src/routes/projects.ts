@@ -292,6 +292,7 @@ const deletionCleanupSql = [
 	"DELETE FROM benchmark_suites WHERE project_id = $1",
 	"DELETE FROM feedback_idempotency WHERE project_id = $1",
 	"DELETE FROM feedback_reviews WHERE project_id = $1",
+	"DELETE FROM external_evaluation_runs WHERE project_id = $1",
 	"DELETE FROM agent_introspection_reports WHERE project_id = $1",
 	"DELETE FROM agent_introspection_report_scope_quarantine WHERE project_id = $1",
 	"DELETE FROM experiment_result_run_scope_quarantine WHERE project_id = $1",

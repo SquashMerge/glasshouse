@@ -29,6 +29,14 @@ and after migration replay. Treat the PostgreSQL dump as secret-bearing:
 possession of a key permits offline guesses against that Project's pre-redaction
 identities.
 
+The whole-instance PostgreSQL dump includes [external evaluation results](external-evaluation-results.md)
+from `90066_external_evaluation_runs.sql`: manifests and plans, batch receipts,
+attempts (including private trace references), seals, Actor provenance and retry
+keys. Preserve these rows and the migration ledger together with the matching
+ClickHouse backup. There is no supported per-Project restore. Trace retention
+can leave a stored reference unresolved; Project deletion does not sanitize
+historical backups. Restoring an older recovery point can reintroduce deleted data.
+
 Install the client/runtime prerequisites used by the operator host: Bash, Docker Compose v2, `python3`, `sha256sum`, and a running stack; other examples use GNU Make. The Compose service containers provide `pg_dump`, `psql`, and `clickhouse-client`; PostgreSQL credentials are passed through the Compose exec environment, while ClickHouse uses a private mode-0600 client config that is removed after the command. Command output never includes credential values.
 
 Choose a destination with restrictive permissions. The destination can be a local disk, an encrypted mounted filesystem, or an operator-managed object-storage sync target. The script itself writes only to a local filesystem path.
@@ -153,6 +161,15 @@ The artifact format remains `glasshouse-backup-v1`. Offline `--validate-only` ch
 PostgreSQL restore uses `--exit-on-error --single-transaction`. A PostgreSQL failure rolls back that store; a later ClickHouse failure does not roll PostgreSQL back. After any partial or uncertain restore, do not blindly retry: investigate the state and provision another empty isolated target rather than deleting data.
 
 Disposable Linux CI projects additionally set `BACKUP_RESTORE_APPLICATION_FIXTURE=1` to migrate both full schemas, seed real Project/Trace/Observation records, and verify restored migration ledgers through repeated migrations. This fixture uses private Compose bridge IPs and intentionally leaves its application rows in the disposable source; do not enable it on a live/operator source. The ordinary operator integration gate still removes only its uniquely named probe table.
+
+For external results, verify the scoped plan, attempt IDs, typed scores, Actor,
+coverage and seal against the source after target migrations. Do not re-upload
+attempts or recreate seals to repair a mismatch. The application fixture checks
+a sealed run, a `false` score, reporter, live trace/Observation pair and retry
+returning the same attempt ID after migration, then reruns both migration runners.
+Its disposable database self-check runs seed and verify on the same stores;
+it does not exercise dump, transfer or restore. The full Docker source-to-empty-target
+game day with this fixture is a separate, still-required verification.
 
 ## Operations and security
 

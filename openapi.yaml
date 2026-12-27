@@ -2641,6 +2641,18 @@ components:
         - omissions
         - events
       type: object
+    AppendExternalAttempts:
+      additionalProperties: false
+      properties:
+        attempts:
+          items:
+            $ref: '#/components/schemas/ExternalAttemptInput'
+          maxItems: 100
+          minItems: 1
+          type: array
+      required:
+        - attempts
+      type: object
     AuditEvent:
       additionalProperties: false
       properties:
@@ -2904,6 +2916,24 @@ components:
       required:
         - items
         - total
+      type: object
+    CreateExternalRun:
+      additionalProperties: false
+      properties:
+        cells:
+          items:
+            $ref: '#/components/schemas/ExternalCell'
+          maxItems: 10000
+          minItems: 1
+          type: array
+        manifest:
+          $ref: '#/components/schemas/ExternalManifest'
+        predecessor_id:
+          format: uuid
+          type: string
+      required:
+        - manifest
+        - cells
       type: object
     CurrentActor:
       additionalProperties: false
@@ -6628,6 +6658,747 @@ components:
     ExportLogsServiceResponse:
       properties: {}
       type: object
+    ExternalAttempt:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        attempt_index:
+          maximum: 7
+          minimum: 0
+          type: integer
+        batch_id:
+          format: uuid
+          type: string
+        id:
+          format: uuid
+          type: string
+        item_key:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        outcome:
+          enum:
+            - measured
+            - failed
+            - unavailable
+            - excluded
+          type: string
+        received_at:
+          format: date-time
+          type: string
+        reported_by_actor_id:
+          format: uuid
+          type: string
+        scores:
+          items:
+            $ref: '#/components/schemas/ExternalScore'
+          maxItems: 16
+          type: array
+        trace:
+          anyOf:
+            - $ref: '#/components/schemas/ExternalTraceReference'
+            - type: 'null'
+        trial_index:
+          maximum: 9999
+          minimum: 0
+          type: integer
+      required:
+        - arm
+        - item_key
+        - trial_index
+        - attempt_index
+        - outcome
+        - scores
+        - id
+        - batch_id
+        - received_at
+        - reported_by_actor_id
+        - trace
+      type: object
+    ExternalAttemptInput:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        attempt_index:
+          maximum: 7
+          minimum: 0
+          type: integer
+        item_key:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        outcome:
+          enum:
+            - measured
+            - failed
+            - unavailable
+            - excluded
+          type: string
+        scores:
+          items:
+            $ref: '#/components/schemas/ExternalScore'
+          maxItems: 16
+          type: array
+        trace:
+          $ref: '#/components/schemas/ExternalTraceReference'
+        trial_index:
+          maximum: 9999
+          minimum: 0
+          type: integer
+      required:
+        - arm
+        - item_key
+        - trial_index
+        - attempt_index
+        - outcome
+        - scores
+      type: object
+    ExternalBatchReceipt:
+      additionalProperties: false
+      properties:
+        attempt_ids:
+          items:
+            format: uuid
+            type: string
+          maxItems: 100
+          minItems: 1
+          type: array
+        batch_id:
+          format: uuid
+          type: string
+        replayed:
+          type: boolean
+        run:
+          $ref: '#/components/schemas/ExternalRun'
+      required:
+        - run
+        - replayed
+        - batch_id
+        - attempt_ids
+      type: object
+    ExternalCell:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        item_key:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        trial_index:
+          maximum: 9999
+          minimum: 0
+          type: integer
+      required:
+        - arm
+        - item_key
+        - trial_index
+      type: object
+    ExternalCoverage:
+      additionalProperties: false
+      properties:
+        eligible:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        excluded:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        failed:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        missing:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        observed:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        planned:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        unavailable:
+          maximum: 10000
+          minimum: 0
+          type: integer
+      required:
+        - planned
+        - observed
+        - eligible
+        - excluded
+        - missing
+        - failed
+        - unavailable
+      type: object
+    ExternalManifest:
+      additionalProperties: false
+      properties:
+        arms:
+          items:
+            additionalProperties: false
+            properties:
+              arm:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+              build:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+            required:
+              - arm
+              - build
+            type: object
+          maxItems: 16
+          minItems: 1
+          type: array
+        corpus:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        definitions:
+          items:
+            $ref: '#/components/schemas/ExternalMetricDefinition'
+          maxItems: 16
+          minItems: 1
+          type: array
+        host:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        items:
+          items:
+            additionalProperties: false
+            properties:
+              category:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+              item_key:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+            required:
+              - item_key
+              - category
+            type: object
+          maxItems: 10000
+          minItems: 1
+          type: array
+        model:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        options:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        protocol:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        revision:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        runner:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scorer:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - external.v1
+          type: string
+      required:
+        - version
+        - runner
+        - scorer
+        - host
+        - model
+        - options
+        - corpus
+        - revision
+        - protocol
+        - arms
+        - items
+        - definitions
+      type: object
+    ExternalMetricDefinition:
+      oneOf:
+        - additionalProperties: false
+          properties:
+            allowed_values:
+              items:
+                type: number
+              maxItems: 32
+              minItems: 1
+              type: array
+            name:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            type:
+              enum:
+                - numeric
+              type: string
+            unit:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+          required:
+            - name
+            - type
+          type: object
+        - additionalProperties: false
+          properties:
+            name:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            type:
+              enum:
+                - boolean
+              type: string
+          required:
+            - name
+            - type
+          type: object
+        - additionalProperties: false
+          properties:
+            allowed_values:
+              items:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+              maxItems: 32
+              minItems: 1
+              type: array
+            name:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            type:
+              enum:
+                - categorical
+              type: string
+          required:
+            - name
+            - type
+            - allowed_values
+          type: object
+    ExternalPins:
+      additionalProperties: false
+      properties:
+        arms:
+          items:
+            additionalProperties: false
+            properties:
+              arm:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+              build:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+            required:
+              - arm
+              - build
+            type: object
+          maxItems: 16
+          minItems: 1
+          type: array
+        corpus:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        host:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        model:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        options:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        protocol:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        revision:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        runner:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scorer:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - external.v1
+          type: string
+      required:
+        - version
+        - runner
+        - scorer
+        - host
+        - model
+        - options
+        - corpus
+        - revision
+        - protocol
+        - arms
+      type: object
+    ExternalRun:
+      additionalProperties: false
+      properties:
+        coverage:
+          $ref: '#/components/schemas/ExternalCoverage'
+        created_at:
+          format: date-time
+          type: string
+        id:
+          format: uuid
+          type: string
+        manifest:
+          $ref: '#/components/schemas/ExternalManifest'
+        predecessor_id:
+          format: uuid
+          type:
+            - string
+            - 'null'
+        project_id:
+          format: uuid
+          type: string
+        reported_by_actor_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type:
+            - string
+            - 'null'
+        sealed_by_actor_id:
+          format: uuid
+          type:
+            - string
+            - 'null'
+        source:
+          enum:
+            - client_reported
+          type: string
+        state:
+          enum:
+            - uploading
+            - sealed_complete
+            - sealed_partial
+          type: string
+      required:
+        - id
+        - project_id
+        - reported_by_actor_id
+        - source
+        - predecessor_id
+        - created_at
+        - sealed_at
+        - sealed_by_actor_id
+        - state
+        - coverage
+        - manifest
+      type: object
+    ExternalRunPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ExternalRunSummary'
+          maxItems: 20
+          type: array
+        next_cursor:
+          maxLength: 320
+          type:
+            - string
+            - 'null'
+      required:
+        - items
+        - next_cursor
+      type: object
+    ExternalRunReceipt:
+      additionalProperties: false
+      properties:
+        replayed:
+          type: boolean
+        run:
+          $ref: '#/components/schemas/ExternalRun'
+      required:
+        - run
+        - replayed
+      type: object
+    ExternalRunSummary:
+      additionalProperties: false
+      properties:
+        coverage:
+          $ref: '#/components/schemas/ExternalCoverage'
+        created_at:
+          format: date-time
+          type: string
+        id:
+          format: uuid
+          type: string
+        manifest:
+          $ref: '#/components/schemas/ExternalPins'
+        predecessor_id:
+          format: uuid
+          type:
+            - string
+            - 'null'
+        project_id:
+          format: uuid
+          type: string
+        reported_by_actor_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type:
+            - string
+            - 'null'
+        sealed_by_actor_id:
+          format: uuid
+          type:
+            - string
+            - 'null'
+        source:
+          enum:
+            - client_reported
+          type: string
+        state:
+          enum:
+            - uploading
+            - sealed_complete
+            - sealed_partial
+          type: string
+      required:
+        - id
+        - project_id
+        - reported_by_actor_id
+        - source
+        - predecessor_id
+        - created_at
+        - sealed_at
+        - sealed_by_actor_id
+        - state
+        - coverage
+        - manifest
+      type: object
+    ExternalScore:
+      oneOf:
+        - additionalProperties: false
+          properties:
+            name:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            type:
+              enum:
+                - numeric
+              type: string
+            unit:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            value:
+              type: number
+          required:
+            - name
+            - type
+            - value
+          type: object
+        - additionalProperties: false
+          properties:
+            name:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            type:
+              enum:
+                - boolean
+              type: string
+            value:
+              type: boolean
+          required:
+            - name
+            - type
+            - value
+          type: object
+        - additionalProperties: false
+          properties:
+            name:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            type:
+              enum:
+                - categorical
+              type: string
+            value:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+          required:
+            - name
+            - type
+            - value
+          type: object
+    ExternalTraceReference:
+      additionalProperties: false
+      properties:
+        observation_id:
+          pattern: ^(?!0{16}$)[a-f0-9]{16}$
+          type: string
+        trace_id:
+          pattern: ^(?!0{32}$)[a-f0-9]{32}$
+          type: string
+      required:
+        - trace_id
+      type: object
+    ExternalTrial:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        attempts:
+          items:
+            $ref: '#/components/schemas/ExternalAttempt'
+          maxItems: 8
+          type: array
+        category:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        item_key:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        latest_attempt_index:
+          maximum: 7
+          minimum: 0
+          type:
+            - integer
+            - 'null'
+        trial_index:
+          maximum: 9999
+          minimum: 0
+          type: integer
+      required:
+        - arm
+        - item_key
+        - trial_index
+        - category
+        - latest_attempt_index
+        - attempts
+      type: object
+    ExternalTrialPage:
+      additionalProperties: false
+      properties:
+        coverage:
+          $ref: '#/components/schemas/ExternalCoverage'
+        items:
+          items:
+            $ref: '#/components/schemas/ExternalTrial'
+          maxItems: 20
+          type: array
+        next_cursor:
+          maxLength: 320
+          type:
+            - string
+            - 'null'
+        project_id:
+          format: uuid
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        state:
+          enum:
+            - uploading
+            - sealed_complete
+            - sealed_partial
+          type: string
+      required:
+        - run_id
+        - project_id
+        - state
+        - coverage
+        - items
+        - next_cursor
+      type: object
     Feedback:
       additionalProperties: false
       properties:
@@ -8451,6 +9222,17 @@ components:
           type: string
       required:
         - confirmation
+      type: object
+    SealExternalRun:
+      additionalProperties: false
+      properties:
+        mode:
+          enum:
+            - partial
+            - complete
+          type: string
+      required:
+        - mode
       type: object
     StoredAgentIntrospectionReportV1:
       additionalProperties: false
@@ -14891,6 +15673,449 @@ paths:
       summary: Get evaluation summary
       tags:
         - experiments
+  /v1/external-evaluation-runs:
+    get:
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            pattern: ^(?:[1-9]|1[0-9]|20)$
+            type: string
+        - in: query
+          name: cursor
+          required: false
+          schema:
+            maxLength: 320
+            pattern: ^[A-Za-z0-9_-]+$
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRunPage'
+          description: Run summaries
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: List external evidence newest first
+      tags:
+        - external-evaluation-runs
+    post:
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - description: Opaque public label only; never send secrets, content or content digests.
+          in: header
+          name: idempotency-key
+          required: true
+          schema:
+            description: Opaque public label only; never send secrets, content or content digests.
+            maxLength: 48
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateExternalRun'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRunReceipt'
+          description: Replay
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRunReceipt'
+          description: Created
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF failure
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Retry, attempt or seal conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request exceeds the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Pin client-reported evidence, not a managed execution
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/{id}:
+    get:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRun'
+          description: Run detail
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Read the immutable manifest and current coverage
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/{id}/attempts/batch:
+    post:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - description: Opaque public label only; never send secrets, content or content digests.
+          in: header
+          name: idempotency-key
+          required: true
+          schema:
+            description: Opaque public label only; never send secrets, content or content digests.
+            maxLength: 48
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppendExternalAttempts'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalBatchReceipt'
+          description: Replay
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalBatchReceipt'
+          description: Accepted
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF failure
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Retry, attempt or seal conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request exceeds the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Append an atomic batch of terminal attempts
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/{id}/seal:
+    post:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - description: Opaque public label only; never send secrets, content or content digests.
+          in: header
+          name: idempotency-key
+          required: true
+          schema:
+            description: Opaque public label only; never send secrets, content or content digests.
+            maxLength: 48
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SealExternalRun'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRunReceipt'
+          description: Sealed or replayed
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF failure
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Retry, attempt or seal conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request exceeds the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Seal complete or explicitly partial evidence
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/{id}/trials:
+    get:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            pattern: ^(?:[1-9]|1[0-9]|20)$
+            type: string
+        - in: query
+          name: cursor
+          required: false
+          schema:
+            maxLength: 320
+            pattern: ^[A-Za-z0-9_-]+$
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalTrialPage'
+          description: Trials in plan order
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Read planned cells with attempts newest index first; unresolved trace references are null
+      tags:
+        - external-evaluation-runs
   /v1/feedback:
     get:
       parameters:

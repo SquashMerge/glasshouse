@@ -6,6 +6,7 @@ import { applyClickHouseMigrations } from "../../src/db/clickhouse-migrate";
 import { migrate } from "../../src/db/migrate";
 import { metricIdentityKey } from "../../src/db/metric-identity";
 import { pgPool } from "../../src/db/postgres";
+import { externalEvidence } from "../../src/db/external-evaluation-runs";
 
 // Only invoked explicitly by the disposable CI restore projects, never a unit test.
 assert.equal(process.env.BACKUP_RESTORE_APPLICATION_FIXTURE, "1");
@@ -15,6 +16,16 @@ const organizationId = "00000000-0000-4000-8000-000000000001";
 const projectId = "43000000-0000-4000-8000-000000000002";
 const traceId = "43000000000040008000000000000003";
 const physicalLogId = "43000000-0000-4000-8000-000000000005";
+const reporter = {
+	organizationId,
+	actorId: "43000000-0000-4000-8000-000000000006",
+	actor: "evidence-fixture",
+};
+const trial = { arm: "control", item_key: "case-1", trial_index: 0 };
+const reference = { trace_id: traceId, observation_id: "4300000000000004" };
+const scores = [{ name: "exact", type: "boolean" as const, value: false }];
+const evidence = (op: Parameters<typeof externalEvidence>[3]) =>
+	externalEvidence(pgPool(), reporter, { project_id: projectId }, op);
 const logBody = {
 	kvlistValue: {
 		values: [
@@ -62,6 +73,59 @@ try {
 			"INSERT INTO projects (id, organization_id, name, slug) VALUES ($1, $2, 'Datastore upgrade fixture', 'datastore-upgrade-fixture')",
 			[projectId, organizationId],
 		);
+		await pgPool().query("INSERT INTO actors(id) VALUES($1)", [
+			reporter.actorId,
+		]);
+		await pgPool().query(
+			"INSERT INTO actor_identities(organization_id,actor_id,provider_namespace,canonical_subject) VALUES($1,$2,'basic:v1',$3)",
+			[organizationId, reporter.actorId, reporter.actor],
+		);
+		await pgPool().query(
+			"INSERT INTO organization_actor_roles(organization_id,actor_id,role) VALUES($1,$2,'user')",
+			[organizationId, reporter.actorId],
+		);
+		const receipt = await evidence({
+			kind: "create",
+			key: "create",
+			input: {
+				manifest: {
+					version: "external.v1",
+					runner: "synthetic",
+					scorer: "exact",
+					host: "local",
+					model: "m1",
+					options: "defaults",
+					corpus: "set",
+					revision: "v1",
+					protocol: "p1",
+					arms: [{ arm: trial.arm, build: "v1" }],
+					items: [{ item_key: trial.item_key, category: "basic" }],
+					definitions: [{ name: "exact", type: "boolean" }],
+				},
+				cells: [trial],
+			},
+		});
+		assert.ok("run" in receipt);
+		await evidence({
+			kind: "append",
+			key: "batch",
+			id: receipt.run.id,
+			attempts: [
+				{
+					...trial,
+					attempt_index: 0,
+					outcome: "measured",
+					scores,
+					trace: reference,
+				},
+			],
+		});
+		await evidence({
+			kind: "seal",
+			key: "seal",
+			id: receipt.run.id,
+			mode: "complete",
+		});
 		await ch().insert({
 			table: "traces",
 			format: "JSONEachRow",
@@ -119,6 +183,34 @@ try {
 			[projectId, organizationId],
 		);
 		assert.equal(project.rows[0]?.name, "Datastore upgrade fixture");
+		const external = await evidence({ kind: "list" });
+		assert.ok("items" in external && external.items.length === 1);
+		const run = external.items[0]!;
+		assert.ok("id" in run && run.state === "sealed_complete");
+		const page = await evidence({ kind: "trials", id: run.id });
+		assert.ok("items" in page && page.items.length === 1);
+		const cell = page.items[0]!;
+		assert.ok("attempts" in cell && cell.attempts.length === 1);
+		const attempt = cell.attempts[0]!;
+		assert.equal(attempt.reported_by_actor_id, reporter.actorId);
+		assert.deepEqual(attempt.scores, scores);
+		assert.deepEqual(attempt.trace, reference);
+		const replay = await evidence({
+			kind: "append",
+			key: "batch",
+			id: run.id,
+			attempts: [
+				{
+					...trial,
+					attempt_index: 0,
+					outcome: "measured",
+					scores,
+					trace: reference,
+				},
+			],
+		});
+		assert.ok("attempt_ids" in replay && replay.replayed);
+		assert.deepEqual(replay.attempt_ids, [attempt.id]);
 		for (const table of ["traces", "observations"]) {
 			const result = await ch().query({
 				query: `SELECT count() AS count FROM ${table} WHERE trace_id = {trace:String} AND organization_id = {org:String} AND project_id = {project:String} AND input_text = 'restore-fixture'`,

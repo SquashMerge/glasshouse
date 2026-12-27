@@ -5,6 +5,19 @@ import sys
 import xml.etree.ElementTree as ET
 
 REQUIRED_NAMES = {
+    "external-results": [
+        "external list reads only current Project evidence",
+        "external create pins the matrix with current Actor and immutable retry identity",
+        "external append is atomic, ordered by index, replayable after seal and never executes work",
+        "external bounds, strict typed values, units and selectors are enforced before persistence",
+        "external partial, unavailable and failed are distinct; successor and cursor scope stay pinned",
+        "external private references resolve only live scoped trace and exact child",
+        "external fresh and populated 90063 upgrade apply and replay through the production ledger",
+        "external seal and append serialize on the run in either order",
+        "external reads and writes reauthorize after waiting for revocation and archive",
+        "external limits accept a full plan and full batch without unbounded reads",
+        "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
+    ],
     "fidelity": [
         "fidelity fixture never connects to an inherited Valkey pub/sub sink",
         "ClickHouse upgrade/replay preserves legacy rows without invented nanos; fresh schema matches",
