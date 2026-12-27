@@ -41,7 +41,8 @@ export function useLiveList<Row extends Identity>(
 		queryFn: async ({ pageParam, signal }) => {
 			if (!projectId) throw new Error("No Project selected");
 			// Advance relative windows on refresh, never mid-cursor.
-			const bounds = pageParam?.bounds ?? toApiParams(timeRange);
+			const bounds =
+				pageParam?.bounds ?? toApiParams(timeRange, "milliseconds");
 			const page = await read({
 				...filters,
 				...bounds,

@@ -484,6 +484,77 @@ test.describe("Logical trace readback", () => {
 		});
 	}
 
+	test("one same-second export advances a relative window and pins it through pagination", async ({
+		page,
+		request,
+	}) => {
+		const label = `millis-${hex(8)}`;
+		const now = Math.floor(Date.now() / 1000) * 1000 + 876;
+		const from = now - 300_000;
+		const span = (ms: number) => ({
+			traceId: hex(16),
+			spanId: hex(8),
+			name: `${label}-${ms}`,
+			startTimeUnixNano: String(BigInt(ms) * 1_000_000n),
+			endTimeUnixNano: String(BigInt(ms + 1) * 1_000_000n),
+		});
+		await postTrace(
+			request,
+			exportSpans(...Array.from({ length: 50 }, (_, i) => span(from + i))),
+		);
+		await subscribeList(page, label);
+		await page.clock.setFixedTime(now - 1000);
+		const filtered = () =>
+			page.waitForResponse(
+				(res) =>
+					eventStreamRequest("/v1/traces")(res.request()) &&
+					new URL(res.url()).searchParams.has("filter[time.to]"),
+			);
+		const initial = filtered();
+		await page.getByLabel("Time range").selectOption("Last 5 minutes");
+		expect((await (await initial).json()).total).toBe(50);
+		await page.clock.setFixedTime(now);
+		const newest = span(now - 350);
+		const live = filtered();
+		await postTrace(request, exportSpans(newest));
+		const response = await live;
+		const first = (await response.json()) as TraceListResponse;
+		expect(first.items[0]?.name).toBe(newest.name);
+		expect(first.total).toBe(51);
+		expect(first.next_cursor).toBeTruthy();
+		await expectList(page, first);
+		const params = new URL(response.url()).searchParams;
+		expect(params.get("filter[time.from]")).toBe(new Date(from).toISOString());
+		expect(params.get("filter[time.to]")).toBe(new Date(now).toISOString());
+		await page.clock.setFixedTime(now + 2000);
+		const more = filtered();
+		await page.getByText("Loading more…").scrollIntoViewIfNeeded();
+		const continuation = await more;
+		const second = (await continuation.json()) as TraceListResponse;
+		expect(second.items).toMatchObject([{ name: `${label}-${from}` }]);
+		const replay = new URL(continuation.url());
+		expect(replay.searchParams.get("cursor")).toBe(first.next_cursor);
+		replay.searchParams.set("filter[time.to]", new Date(now + 1).toISOString());
+		expect((await page.request.get(replay.href)).status()).toBe(400);
+		for (const resource of ["traces", "observations"]) {
+			const edge = new URL(response.url());
+			edge.pathname = `/v1/${resource}`;
+			edge.searchParams.set(
+				"filter[time.from]",
+				new Date(now - 351).toISOString(),
+			);
+			for (const delta of [351, 350]) {
+				edge.searchParams.set(
+					"filter[time.to]",
+					new Date(now - delta).toISOString(),
+				);
+				const result = await page.request.get(edge.href);
+				expect(result.status()).toBe(200);
+				expect((await result.json()).total).toBe(delta === 350 ? 1 : 0);
+			}
+		}
+	});
+
 	test("pause freezes a filtered list and resume reconciles missed exports without another event", async ({
 		page,
 		request,
