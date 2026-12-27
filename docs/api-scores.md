@@ -60,6 +60,8 @@ Select the same Project and open the printed path in the dashboard. The trace op
 
 Expand **API scores** below the inspector’s detail tabs to load only this step’s results. You should see `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. In either list, expand **Provenance** for the writer and time, **Refresh scores** after another submission, or **Load more scores** for older results. Human feedback is independent. Press **Escape** in the dialog or in an inspector opened via **Open span** to return to the header’s **API scores** button.
 
+If a refresh or a request for older scores fails, the results already loaded stay visible. Choose **Retry scores** to repeat the failed request.
+
 If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. If the trace itself has expired, authorized Project readers can still open **API scores** from **Trace not found**.
 
 This is a real write, not a dry run. Use a disposable Project, not a shared administrator password or an unattended integration. For screenshots, use only synthetic data and collapse provenance. Capture the trace header and waterfall separately from the scores dialog or expanded inspector. Exclude browser chrome, hosts, IPs, unrelated workspace content, account details, credentials, terminals and network tools. Review the crop before sharing.

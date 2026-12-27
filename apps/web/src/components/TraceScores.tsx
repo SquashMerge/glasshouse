@@ -197,6 +197,7 @@ function ScoreResults({
 		retry: false,
 	});
 	const items = scores.data?.pages.flatMap((page) => page.items) ?? [];
+	const canLoadMore = !scores.isFetching && !scores.isError;
 	const list = useRef<HTMLUListElement>(null);
 	const refresh = useRef<HTMLButtonElement>(null);
 	const nextRow = useRef<number | null>(null);
@@ -247,19 +248,21 @@ function ScoreResults({
 							: "Refresh scores"}
 				</Button>
 			</div>
-			{scores.isError ? (
+			{scores.isError && (
 				<p role="alert" className="text-destructive">
 					Could not load API scores.
+					{items.length > 0 && " Showing previously loaded scores."}
 				</p>
-			) : scores.isPending ? (
-				<p role="status">Loading API scores…</p>
-			) : !items.length ? (
+			)}
+			{scores.isPending && <p role="status">Loading API scores…</p>}
+			{scores.isSuccess && !items.length && (
 				<p className="text-muted-foreground">
 					{observationId
 						? "No API scores yet for this observation."
 						: "No API scores yet for this trace or its observations."}
 				</p>
-			) : (
+			)}
+			{items.length > 0 && (
 				<ul ref={list} className="divide-y border-t">
 					{items.map((score) => (
 						<li
@@ -318,17 +321,17 @@ function ScoreResults({
 					))}
 				</ul>
 			)}
-			{!scores.isError && scores.hasNextPage && (
+			{scores.hasNextPage && !scores.isFetchNextPageError && (
 				<Button
 					type="button"
 					variant="outline"
 					size="sm"
-					aria-disabled={scores.isFetching}
+					aria-disabled={!canLoadMore}
 					onBlur={(event) => {
 						if (event.relatedTarget) nextRow.current = null;
 					}}
 					onClick={(event) => {
-						if (scores.isFetching) return;
+						if (!canLoadMore) return;
 						if (document.activeElement === event.currentTarget)
 							nextRow.current = items.length;
 						void scores.fetchNextPage();

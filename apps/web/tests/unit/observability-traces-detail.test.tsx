@@ -282,7 +282,7 @@ function openScores() {
 	return within(screen.getByRole("dialog", { name: "API scores" }));
 }
 
-it("shows paged API scores without an inspector selection and drops them on Project change or error", async () => {
+it("shows paged API scores without an inspector selection and clears them even if the new Project fails to load", async () => {
 	selectedProjectId = PROJECT_ID;
 	selectedProjectRole = "read_only";
 	const common = {
@@ -347,8 +347,10 @@ it("shows paged API scores without an inspector selection and drops them on Proj
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(screen.queryByText("API scores")).toBeNull();
 	resolveTrace();
-	openScores();
+	const failed = openScores();
 	expect(await screen.findByText("Could not load API scores.")).toBeVisible();
+	expect(failed.queryByRole("list")).toBeNull();
+	expect(failed.queryByText(/No API scores yet/)).toBeNull();
 	expect(screen.queryByText("private")).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: "Retry scores" }));
 	expect(await screen.findByText(/No API scores yet/)).toBeVisible();
@@ -813,6 +815,7 @@ describe("API scores in the observation inspector", () => {
 		list.mockResolvedValueOnce({ ...empty, items: [score(first, "oldest")] });
 		const retry = await detail.findByRole("button", { name: "Retry scores" });
 		expect(retry).toHaveFocus();
+		expect(detail.getAllByRole("listitem")).toHaveLength(5);
 		fireEvent.click(retry);
 		expect(await detail.findByText("oldest")).toBeVisible();
 		expect(list).toHaveBeenLastCalledWith(

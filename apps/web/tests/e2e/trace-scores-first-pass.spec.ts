@@ -1,4 +1,10 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+	expect,
+	test,
+	type Locator,
+	type Page,
+	type Route,
+} from "@playwright/test";
 import {
 	buildFeedbackTracePayload,
 	buildTracePayload,
@@ -255,7 +261,10 @@ test("a support response and its refund check have API scores independent of fee
 		}
 		if (width === 1280) {
 			await trigger.press("Enter");
-			await refresh.focus();
+			await expect(view).toBeVisible();
+			await expect(dismiss).toBeFocused();
+			await page.keyboard.press("Tab");
+			await expect(refresh).toBeFocused();
 			await page.keyboard.press("Tab");
 			await expect(view).toBeFocused();
 			await page.keyboard.press("Enter");
@@ -348,6 +357,94 @@ test("a support response and its refund check have API scores independent of fee
 	await expect(scoped.getByRole("listitem")).toHaveCount(1);
 	await expect(scoped).toContainText("compliant");
 	await expect(scoped).not.toContainText(/match-|order-status|correctness/);
+});
+
+test("a failed refresh keeps score focus inside the dialog for Escape and retry", async ({
+	page,
+}) => {
+	const { projectId, headers, record } = await login(page);
+	const traceId = hex(16);
+	const spanId = hex(8);
+	const ingest = await page.request.post("/v1/traces", {
+		headers: { ...headers, "x-glasshouse-project-id": projectId },
+		data: buildTracePayload(projectId, traceId, spanId, 1, "refund-policy"),
+	});
+	expect(ingest.status()).toBe(200);
+	await record(projectId, {
+		name: "compliant",
+		target: { type: "observation", trace_id: traceId, observation_id: spanId },
+		value: { type: "boolean", value: false },
+	});
+	await page.goto(`/observability/traces/${traceId}`);
+	const trigger = page
+		.getByTestId("trace-header")
+		.getByRole("button", { name: "API scores", exact: true });
+	const panel = page.getByRole("dialog", { name: "API scores" });
+	const view = panel.getByRole("button", { name: "Open span: refund-policy" });
+	const refresh = panel.getByRole("button", { name: "Refresh scores" });
+	const retry = panel.getByRole("button", { name: "Retry scores" });
+	const alert = panel.getByRole("alert");
+
+	async function holdRead(action: () => Promise<void>) {
+		const held = Promise.withResolvers<Route>();
+		await page.route(
+			(url) =>
+				url.pathname === "/v1/scores" &&
+				url.searchParams.get("project_id") === projectId &&
+				url.searchParams.get("trace_id") === traceId &&
+				!url.searchParams.has("observation_id") &&
+				!url.searchParams.has("cursor"),
+			(route, request) => {
+				if (request.method() !== "GET") return route.continue();
+				held.resolve(route);
+			},
+			{ times: 1 },
+		);
+		await action();
+		return held.promise;
+	}
+
+	const initial = await holdRead(() => trigger.press("Enter"));
+	await expect(panel.getByRole("status")).toHaveText("Loading API scores…");
+	await expect(panel.getByRole("listitem")).toHaveCount(0);
+	await expect(refresh).toBeDisabled();
+	await initial.continue();
+
+	async function failRefresh() {
+		await expect(view).toHaveAccessibleDescription(`Observation ${spanId}`);
+		await page.keyboard.press("Tab");
+		await expect(refresh).toBeFocused();
+		const request = await holdRead(() => page.keyboard.press("Enter"));
+		await page.keyboard.press("Tab");
+		await expect(view).toBeFocused();
+		await request.fulfill({
+			status: 503,
+			json: { code: "SERVICE_UNAVAILABLE" },
+		});
+		await expect(alert).toContainText("Could not load API scores.");
+		await expect(retry).toBeEnabled();
+		await expect.soft(view).toBeFocused();
+	}
+
+	await failRefresh();
+	await page.keyboard.press("Escape");
+	await expect(panel).toHaveCount(0);
+	await expectStableFocus(trigger);
+
+	await page.keyboard.press("Enter");
+	await failRefresh();
+	await record(projectId, {
+		name: "correctness",
+		target: { type: "trace", trace_id: traceId },
+		value: { type: "numeric", value: 1 },
+	});
+	await page.keyboard.press("Shift+Tab");
+	await expect(retry).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(panel.getByText("correctness")).toBeVisible();
+	await expect(panel.getByText("compliant")).toBeVisible();
+	await expect(alert).toHaveCount(0);
+	await expectStableFocus(refresh);
 });
 
 test("long results scroll inside the dialog without displacing the waterfall", async ({
