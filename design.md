@@ -120,6 +120,15 @@ Required UI states:
 - Status uses words plus a shape, icon, or line style; never color alone.
 - Glasshouse emphasizes observability and evaluations; these content differences do not create a separate product color scheme.
 
+### Trace workspaces and secondary evidence
+
+- Lead with trace identity, metadata and the Waterfall. Tree is another view of the same hierarchy and selection. Keep secondary evidence closed on arrival, including when the inspector initially shows the root. Loading hints must not push the timeline down or change the time scale.
+- Put trace-level evidence beside the trace identity, not on a synthetic row or the root span. Mark only the exact scored span, in the same label slot in both views, never inside a timing bar. Do not roll up descendants or infer scores from feedback, errors or managed evaluations.
+- Use one small neutral icon with an accessible name and a matching labeled action for context. A mark means evidence exists, not that the result passed. Use semantic foreground tokens, the existing compact label style and tabular numerals for values. Keep type and source legible; put longer provenance behind a disclosure.
+- Let the existing row or bar reveal the selected span’s evidence after its primary details. Keep trace-only results inline and the all-target browser separate. Do not nest another control in each row, move focus on ordinary selection, or scroll users away from their place. Preserve roving focus and provide an explicit shortcut when details stack below the timeline.
+- Keep unmarked targets readable on demand. A pending or failed check is not an empty result. Retain loaded results on a failed refresh, offer retry, and return focus to a surviving control in the same surface if an update removes the focused item. Closing a dialog should restore its opener unless the user chose a destination.
+- Check keyboard, pointer and touch with long names and wider font metrics. At phone widths, keep metadata and the first usable bar in the initial viewport. Truncate labels without losing the full name in details; keep deliberate zoom scrolling inside the pane and verify the far end is reachable.
+
 ## Motion
 
 Use 120 ms hover, 180 ms local-state changes, and 240 ms panel transitions with `cubic-bezier(0.2, 0, 0, 1)`. Prefer opacity and small movement. Do not continuously animate logos. Respect `prefers-reduced-motion`; remove decorative movement and use immediate state changes when practical.

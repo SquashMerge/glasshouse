@@ -19,14 +19,15 @@ import {
 	type ObservationMetadataInput,
 } from "../lib/api";
 import { PromptProvenanceCard } from "./PromptProvenanceCard";
-import { ObservationScores } from "./TraceScores";
+
 import { JsonTree, MAX_JSON_TREE_NODES } from "./JsonTree";
 
 const MAX_JSON_TREE_LIST_ENTRIES = 100;
 
 export interface ObservationDetailPanelProps {
 	observation: CanonicalObservation | null;
-	projectId?: string | null;
+	scores?: React.ReactNode;
+	onJumpToScores?: () => void;
 	headingRef?: React.Ref<HTMLHeadingElement>;
 	traceId: string;
 	onClose?: () => void;
@@ -181,7 +182,8 @@ function MetadataList({
 
 export function ObservationDetailPanel({
 	observation,
-	projectId,
+	scores,
+	onJumpToScores,
 	headingRef,
 	traceId,
 	onClose,
@@ -385,6 +387,17 @@ export function ObservationDetailPanel({
 						</Badge>
 						<Badge variant="outline">{kind.label}</Badge>
 					</div>
+					{onJumpToScores && (
+						<Button
+							type="button"
+							size="sm"
+							variant="link"
+							className="px-0! xl:hidden"
+							onClick={onJumpToScores}
+						>
+							View span API scores ↓
+						</Button>
+					)}
 					<p className="mt-1 font-mono text-xs text-muted-foreground">
 						{observation.observation_id}
 					</p>
@@ -636,14 +649,7 @@ export function ObservationDetailPanel({
 					<PromptProvenanceCard provenance={promptProvenance} />
 				</div>
 			)}
-			{projectId && (
-				<ObservationScores
-					key={observation.observation_id}
-					projectId={projectId}
-					traceId={traceId}
-					observationId={observation.observation_id}
-				/>
-			)}
+			{scores}
 		</aside>
 	);
 }

@@ -3,6 +3,7 @@ import {
 	LuChevronDown,
 	LuChevronRight,
 	LuFoldVertical,
+	LuListChecks,
 	LuSearch,
 	LuTriangleAlert,
 	LuUnfoldVertical,
@@ -32,6 +33,8 @@ export interface TraceWorkspaceProps {
 	observations: readonly CanonicalObservation[];
 	selectedObservationId: string | null;
 	onSelectObservation: (observationId: string) => void;
+	scoredIds?: ReadonlySet<string>;
+	onVisibleRows?: (ids: readonly string[]) => void;
 	newObservationIds?: ReadonlySet<string>;
 	highlightVersions?: ReadonlyMap<string, number>;
 	malformedObservationCount?: number;
@@ -74,6 +77,8 @@ export function TraceWorkspace({
 	observations,
 	selectedObservationId,
 	onSelectObservation,
+	scoredIds,
+	onVisibleRows,
 	newObservationIds = new Set(),
 	highlightVersions,
 	malformedObservationCount = 0,
@@ -92,6 +97,7 @@ export function TraceWorkspace({
 		selectedObservationId,
 	);
 	const rowRefs = React.useRef(new Map<string, HTMLDivElement>());
+	const scrollPane = React.useRef<HTMLDivElement>(null);
 	const tree = React.useMemo(
 		() => buildTraceTree(observations),
 		[observations],
@@ -149,6 +155,29 @@ export function TraceWorkspace({
 		() => visibleTraceRows(tree, expandedIds),
 		[tree, expandedIds],
 	);
+	React.useEffect(() => {
+		if (
+			!onVisibleRows ||
+			!scrollPane.current ||
+			typeof IntersectionObserver === "undefined"
+		)
+			return;
+		const visible = new Set<string>();
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					const id = entry.target.getAttribute("data-observation-id");
+					if (!id) continue;
+					if (entry.isIntersecting) visible.add(id);
+					else visible.delete(id);
+				}
+				onVisibleRows([...visible]);
+			},
+			{ root: scrollPane.current, rootMargin: "640px 0px" },
+		);
+		for (const row of rowRefs.current.values()) observer.observe(row);
+		return () => observer.disconnect();
+	}, [rows, onVisibleRows]);
 	const barsById = React.useMemo(
 		() => new Map(timeline.bars.map((bar) => [bar.observationId, bar])),
 		[timeline.bars],
@@ -521,6 +550,7 @@ export function TraceWorkspace({
 			)}
 
 			<div
+				ref={scrollPane}
 				className="max-h-[34rem] overflow-auto"
 				role="tree"
 				aria-label="Trace observations"
@@ -569,6 +599,7 @@ export function TraceWorkspace({
 					const bar = barsById.get(observation.observation_id);
 					const timing = observationTiming(observation);
 					const selected = selectedObservationId === observation.observation_id;
+					const hasScores = scoredIds?.has(observation.observation_id);
 					const matched = matchingIds.has(observation.observation_id);
 					const containsError =
 						node.hasDescendantError && observation.status !== "error";
@@ -602,6 +633,7 @@ export function TraceWorkspace({
 							onFocus={() => setActiveTreeItemId(id)}
 							onKeyDown={(event) => {
 								if (event.key === "Enter" || event.key === " ") {
+									if (event.target !== event.currentTarget) return;
 									event.preventDefault();
 									onSelectObservation(observation.observation_id);
 									return;
@@ -638,10 +670,26 @@ export function TraceWorkspace({
 									)}
 									aria-label={observation.status === "error" ? "Error" : "OK"}
 								/>
-								<span className="min-w-0 flex-1 truncate">
+								<span
+									className="min-w-0 flex-1 truncate"
+									title={observationName(observation)}
+								>
 									{observationName(observation)}
 								</span>
-								<Badge variant="outline" className="shrink-0 text-[10px]">
+								{hasScores && (
+									<span
+										role="img"
+										aria-label="Has API scores"
+										title="Has API scores"
+										className="shrink-0 text-muted-foreground"
+									>
+										<LuListChecks aria-hidden="true" className="size-3.5" />
+									</span>
+								)}
+								<Badge
+									variant="outline"
+									className="shrink-0 text-[10px] @max-lg:px-1"
+								>
 									{kind.label}
 								</Badge>
 								{containsError && (
@@ -672,8 +720,8 @@ export function TraceWorkspace({
 												left: `${bar.leftPercent}%`,
 												width: `${Math.max(bar.widthPercent, 0.15)}%`,
 											}}
-											onClick={() =>
-												onSelectObservation(observation.observation_id)
+											aria-description={
+												hasScores ? "Has API scores" : undefined
 											}
 											title={`${observationName(observation)}: ${formatDuration(observation.duration_ms)} (${String(observation.status)})`}
 											aria-label={`Select ${observationName(observation)} waterfall bar`}

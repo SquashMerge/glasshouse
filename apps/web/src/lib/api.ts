@@ -1627,10 +1627,33 @@ export interface ApiScore {
 		| { type: "boolean"; value: boolean }
 		| { type: "categorical"; value: string };
 }
+export async function getScorePresence(
+	{
+		project_id,
+		trace_id,
+		observation_ids,
+	}: {
+		project_id: string;
+		trace_id: string;
+		observation_ids: string[];
+	},
+	signal: AbortSignal,
+): Promise<{ trace_has_scores: boolean; observation_ids: string[] }> {
+	const query = buildQs({
+		project_id,
+		trace_id,
+		observation_ids: observation_ids.join(",") || undefined,
+	});
+	return responseJson(
+		await authedFetch(`/v1/scores/targets/presence${query}`, { signal }),
+		"getScorePresence",
+	);
+}
 export async function listTraceScores(
 	input: {
 		project_id: string;
 		trace_id: string;
+		target_type?: "trace";
 		observation_id?: string;
 		cursor?: string;
 	},

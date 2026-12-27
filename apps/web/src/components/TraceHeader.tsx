@@ -1,8 +1,15 @@
 import * as React from "react";
-import { LuClipboard, LuCode, LuRefreshCw } from "react-icons/lu";
+import {
+	LuChevronDown,
+	LuClipboard,
+	LuCode,
+	LuListChecks,
+	LuRefreshCw,
+} from "react-icons/lu";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { copyText } from "../lib/clipboard";
+import { cn } from "../lib/utils";
 import { createTraceTimeline } from "../lib/trace-timeline";
 import type { CanonicalObservation } from "../lib/trace-model";
 
@@ -14,6 +21,7 @@ export interface TraceHeaderProps {
 	streamControl?: React.ReactNode;
 	onRefresh?: () => void;
 	actions?: React.ReactNode;
+	traceScores?: React.ReactNode;
 }
 
 function formatDuration(milliseconds: number | null): string {
@@ -94,7 +102,10 @@ export function TraceHeader({
 	streamControl,
 	onRefresh,
 	actions,
+	traceScores,
 }: TraceHeaderProps) {
+	const [scoresOpen, setScoresOpen] = React.useState(false);
+	const scoresId = React.useId();
 	const [rawOpen, setRawOpen] = React.useState(false);
 	const [copyState, setCopyState] = React.useState<
 		"idle" | "copied" | "failed" | "copied raw JSON" | "failed to copy raw JSON"
@@ -144,7 +155,28 @@ export function TraceHeader({
 		>
 			<div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
 				<div className="min-w-0 space-y-1">
-					<div className="text-xs font-medium text-muted-foreground">Trace</div>
+					<div className="flex min-h-6 items-center gap-2 text-xs font-medium text-muted-foreground">
+						Trace
+						{traceScores && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								className="h-6! gap-1! px-1!"
+								aria-label="Trace API scores"
+								aria-controls={scoresId}
+								aria-expanded={scoresOpen}
+								onClick={() => setScoresOpen((open) => !open)}
+							>
+								<LuListChecks aria-hidden="true" className="size-3.5" />
+								API scores
+								<LuChevronDown
+									aria-hidden="true"
+									className={cn("size-3", scoresOpen && "rotate-180")}
+								/>
+							</Button>
+						)}
+					</div>
 					<h1
 						className="truncate text-lg font-semibold"
 						data-testid="trace-name"
@@ -274,6 +306,11 @@ export function TraceHeader({
 					</dd>
 				</div>
 			</dl>
+			{traceScores && (
+				<div id={scoresId} hidden={!scoresOpen}>
+					{scoresOpen && traceScores}
+				</div>
+			)}
 
 			{rawOpen && (
 				<div className="space-y-2" data-testid="trace-raw-json">

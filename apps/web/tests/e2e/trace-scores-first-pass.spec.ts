@@ -128,6 +128,144 @@ async function login(page: Page) {
 	return { projectId, headers, record, holdRead };
 }
 
+test("discovers exact targets in Waterfall and Tree without opening all scores", async ({
+	page,
+}) => {
+	const { projectId, headers, record } = await login(page);
+	const traceId = hex(16);
+	const data = buildTracePayload(
+		projectId,
+		traceId,
+		hex(8),
+		4,
+		"Refund request",
+	);
+	const spans = data.resourceSpans[0]!.scopeSpans[0]!.spans;
+	spans[1]!.name = "refund-policy";
+	spans[2]!.name = "order-lookup";
+	spans[3]!.name = "compose-reply";
+	const ingest = await page.request.post("/v1/traces", {
+		headers: { ...headers, "x-glasshouse-project-id": projectId },
+		data,
+	});
+	expect(ingest.status()).toBe(200);
+	const target = { type: "trace", trace_id: traceId } as const;
+	await record(projectId, {
+		name: "correctness",
+		target,
+		value: { type: "numeric", value: 0 },
+	});
+	await record(projectId, {
+		name: "compliant",
+		target: {
+			...target,
+			type: "observation",
+			observation_id: spans[1]!.spanId,
+		},
+		value: { type: "boolean", value: false },
+	});
+	for (let i = 0; i < 5; i++) {
+		await record(projectId, {
+			name: `check-${i}`,
+			target: {
+				...target,
+				type: "observation",
+				observation_id: spans[2]!.spanId,
+			},
+			value: { type: "categorical", value: "matched" },
+		});
+	}
+	const reads: URLSearchParams[] = [];
+	const probes: URLSearchParams[] = [];
+	page.on("request", (request) => {
+		const { pathname, searchParams } = new URL(request.url());
+		if (pathname === "/v1/scores") reads.push(searchParams);
+		if (pathname === "/v1/scores/targets/presence") probes.push(searchParams);
+	});
+	const row = (i: number) =>
+		page.locator(`[role=treeitem][data-observation-id="${spans[i]!.spanId}"]`);
+	const marker = page.getByRole("img", { name: "Has API scores", exact: true });
+	const trace = page.getByRole("button", { name: "Trace API scores" });
+	const results = page.getByRole("region", { name: "Trace API scores" });
+	const inspector = page.getByTestId("observation-detail");
+	const detail = inspector.getByRole("region", { name: /API scores/ });
+	const disclosure = detail.getByRole("button", {
+		name: "API scores for this observation",
+	});
+	for (const width of [1440, 375, 320]) {
+		await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
+		reads.length = probes.length = 0;
+		await page.goto(`/observability/traces/${traceId}`);
+		await expect(trace).toHaveAttribute("aria-expanded", "false");
+		await expectFirstBar(page, width);
+		await expect(marker).toHaveCount(2);
+		await expect(row(1).locator(marker)).toBeVisible();
+		await expect(row(2).locator(marker)).toBeVisible();
+		await expect(row(0).locator(marker)).toHaveCount(0);
+		await expect(row(3).locator(marker)).toHaveCount(0);
+		expect(probes).toHaveLength(1);
+		expect(Object.fromEntries(probes[0]!)).toMatchObject({
+			project_id: projectId,
+			trace_id: traceId,
+		});
+		expect(probes[0]!.get("observation_ids")!.split(",").sort()).toEqual(
+			spans.map((span) => span.spanId).sort(),
+		);
+		expect(reads).toEqual([]);
+		await trace.tap();
+		await expect(results.getByText("correctness")).toBeVisible();
+		await expect(results.getByText("0", { exact: true })).toBeVisible();
+		await expect(results.getByRole("listitem")).toHaveCount(1);
+		await expectFits(results, width);
+		expect(reads[0]!.get("target_type")).toBe("trace");
+		await trace.tap();
+		await expect(results).toHaveCount(0);
+		const bar = row(1).getByTestId("waterfall-bar");
+		await bar.scrollIntoViewIfNeeded();
+		const before = await page
+			.getByRole("main")
+			.evaluate((main) => main.scrollTop);
+		if (width === 1440) await bar.click();
+		else await bar.tap();
+		await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+		await expect(detail).toContainText("compliant");
+		await expect(detail).toContainText("false");
+		await expect(detail).not.toContainText(/correctness|matched/);
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		expect(
+			await page.getByRole("main").evaluate((main) => main.scrollTop),
+		).toBe(before);
+		if (width === 1440) await expectStableFocus(bar);
+		else {
+			await inspector
+				.getByRole("button", { name: /View span API scores/ })
+				.tap();
+			await expectStableFocus(disclosure);
+			await expect(detail.getByText("compliant")).toBeInViewport({ ratio: 1 });
+		}
+		await page.getByRole("button", { name: "Tree", exact: true }).tap();
+		await expect(page.getByTestId("waterfall-bar")).toHaveCount(0);
+		await expect(marker).toHaveCount(2);
+		await expect(row(1).locator(marker)).toBeVisible();
+		await expect(row(2).locator(marker)).toBeVisible();
+		await row(2).press("Enter");
+		await expect(detail.getByRole("listitem")).toHaveCount(5);
+		await expect(detail).toContainText("matched");
+		await expect(detail).not.toContainText(/correctness|compliant/);
+		await expectStableFocus(row(2));
+		await row(0).tap();
+		await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+		await expect(detail).not.toContainText(/matched|No API scores/);
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expectFits(page.getByRole("main"), width);
+		expect(reads.map((query) => query.get("observation_id"))).toEqual([
+			null,
+			spans[1]!.spanId,
+			spans[2]!.spanId,
+		]);
+	}
+});
+
 test("a support response and its refund check have API scores independent of feedback", async ({
 	page,
 }) => {
@@ -162,7 +300,7 @@ test("a support response and its refund check have API scores independent of fee
 	await expect(page.getByTestId("trace-header")).toContainText(traceId);
 	const trigger = page
 		.getByTestId("trace-header")
-		.getByRole("button", { name: "API scores", exact: true });
+		.getByRole("button", { name: "All API scores", exact: true });
 	const panel = page.getByRole("dialog", { name: "API scores" });
 	const dismiss = panel.getByRole("button", { name: "Close API scores" });
 	const inspector = page.getByTestId("observation-detail");
@@ -264,6 +402,9 @@ test("a support response and its refund check have API scores independent of fee
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.keyboard.press("Escape");
 	await expectStableFocus(trigger);
+	await expect(
+		lookupRow.getByRole("img", { name: "Has API scores" }),
+	).toBeVisible();
 	await close.click();
 	await trigger.press("Enter");
 	await page.keyboard.press("Escape");
@@ -274,7 +415,7 @@ test("a support response and its refund check have API scores independent of fee
 	await disclosure.press("Enter");
 	await expect(scoped).toContainText("order-status");
 	await refundRow.press("Enter");
-	await disclosure.click();
+	await expect(disclosure).toHaveAttribute("aria-expanded", "true");
 	await expect(scoped).toContainText("compliant");
 
 	for (const width of [1440, 1280, 768, 375, 320]) {
@@ -367,7 +508,7 @@ test("a support response and its refund check have API scores independent of fee
 		await expectStableFocus(trigger);
 		await refundRow.press("Enter");
 		await expect(inspector).toHaveAttribute("data-observation-id", spanId);
-		await disclosure.tap();
+		await expect(disclosure).toHaveAttribute("aria-expanded", "true");
 		await expect(scoped.getByRole("listitem")).toHaveCount(1);
 		await expect(scoped).toContainText("compliant");
 		await expect(scoped).toContainText("false");
@@ -395,7 +536,7 @@ test("a support response and its refund check have API scores independent of fee
 	await expectStableFocus(trigger);
 	await page.getByRole("button", { name: "Tree", exact: true }).click();
 	await lookupRow.tap();
-	await disclosure.tap();
+	await expect(disclosure).toHaveAttribute("aria-expanded", "true");
 	await expect(scoped.getByRole("listitem")).toHaveCount(5);
 	await expect(scoped).not.toContainText("order-status");
 	const next = page.waitForResponse((res) => {
@@ -449,7 +590,7 @@ test("a failed refresh keeps score focus inside the dialog for Escape and retry"
 	await page.goto(`/observability/traces/${traceId}`);
 	const trigger = page
 		.getByTestId("trace-header")
-		.getByRole("button", { name: "API scores", exact: true });
+		.getByRole("button", { name: "All API scores", exact: true });
 	const panel = page.getByRole("dialog", { name: "API scores" });
 	const view = panel.getByRole("button", { name: "Open span: refund-policy" });
 	const refresh = panel.getByRole("button", { name: "Refresh scores" });
@@ -536,6 +677,12 @@ test("long results scroll inside the dialog without displacing the waterfall", a
 			inspector.getByRole("button", { name: "Thumbs up Observation" }),
 		).toBeEnabled();
 		const bar = page.getByTestId("waterfall-bar").first();
+		await expect(page.getByRole("img", { name: "Has API scores" })).toHaveCount(
+			1,
+		);
+		await expect(
+			page.getByRole("button", { name: "Trace API scores" }),
+		).toHaveCount(0);
 		await expectFirstBar(page, width);
 		expect(reads).toEqual([]);
 		await expectFits(page.getByRole("main"), width);
@@ -560,7 +707,9 @@ test("long results scroll inside the dialog without displacing the waterfall", a
 		await page.getByTestId("zoom-to-fit").tap();
 		await expectFirstBar(page, width);
 		const before = await bar.boundingBox();
-		await page.getByRole("button", { name: "API scores", exact: true }).tap();
+		await page
+			.getByRole("button", { name: "All API scores", exact: true })
+			.tap();
 		const dialog = page.getByRole("dialog", { name: "API scores" });
 		await dialog.getByRole("button", { name: "Load more scores" }).tap();
 		await expect(dialog.getByText(category)).toHaveCount(6);
@@ -635,7 +784,10 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 		value: { type: "numeric", value: 0 },
 	});
 	await page.goto(`/observability/traces/${traceId}`);
-	const trigger = page.getByRole("button", { name: "API scores", exact: true });
+	const trigger = page.getByRole("button", {
+		name: "All API scores",
+		exact: true,
+	});
 	const panel = page.getByRole("dialog", { name: "API scores" });
 	const view = panel.getByRole("button", { name: /Open span/ });
 	const inspector = page.getByTestId("observation-detail");

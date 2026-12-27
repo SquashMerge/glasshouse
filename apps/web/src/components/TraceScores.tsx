@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, type Ref } from "react";
 import { LuArrowRight, LuChevronDown, LuRefreshCw, LuX } from "react-icons/lu";
 import { listTraceScores } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -10,8 +10,14 @@ function traceScoresKey(
 	projectId: string,
 	traceId: string,
 	observationId?: string,
+	traceOnly = false,
 ) {
-	return ["trace-scores", projectId, traceId, observationId] as const;
+	return [
+		"trace-scores",
+		projectId,
+		traceId,
+		traceOnly ? "trace" : (observationId ?? "all"),
+	] as const;
 }
 
 export type ScoreLookup = {
@@ -21,17 +27,40 @@ export type ScoreLookup = {
 
 type ViewObservation = (observationId: string, scoreId: string) => void;
 
-type ScoreScope = { projectId: string; traceId: string };
+type ScoreScope = {
+	projectId: string;
+	traceId: string;
+	onRefreshPresence: () => void;
+};
 
-export function ObservationScores(
-	props: ScoreScope & { observationId: string },
-) {
-	const [expanded, setExpanded] = useState(false);
+export function TraceOnlyScores(props: ScoreScope) {
+	return (
+		<section
+			aria-label="Trace API scores"
+			className="max-h-72 overflow-y-auto overscroll-contain border-t pt-2 [overflow-wrap:anywhere]"
+		>
+			<ScoreResults {...props} traceOnly />
+		</section>
+	);
+}
+
+export function ObservationScores({
+	expanded,
+	onExpandedChange,
+	triggerRef,
+	...props
+}: ScoreScope & {
+	observationId: string;
+	expanded: boolean;
+	onExpandedChange: (open: boolean) => void;
+	triggerRef: Ref<HTMLButtonElement>;
+}) {
 	const label = useId();
 	const content = useId();
 	return (
 		<section className="border-t px-4 py-1" aria-labelledby={label}>
 			<Button
+				ref={triggerRef}
 				id={label}
 				type="button"
 				variant="ghost"
@@ -39,7 +68,7 @@ export function ObservationScores(
 				aria-label="API scores for this observation"
 				aria-expanded={expanded}
 				aria-controls={content}
-				onClick={() => setExpanded(!expanded)}
+				onClick={() => onExpandedChange(!expanded)}
 			>
 				API scores
 				<LuChevronDown
@@ -168,11 +197,14 @@ function ObservationTarget({
 function ScoreResults({
 	projectId,
 	traceId,
+	traceOnly = false,
+	onRefreshPresence,
 	observationId,
 	observationName,
 	onViewObservation,
 	lookup,
 }: ScoreScope & {
+	traceOnly?: boolean;
 	observationId?: string;
 	observationName?: TraceScoreProps["observationName"];
 	onViewObservation?: ViewObservation;
@@ -180,13 +212,14 @@ function ScoreResults({
 }) {
 	const queryClient = useQueryClient();
 	const scores = useInfiniteQuery({
-		queryKey: traceScoresKey(projectId, traceId, observationId),
+		queryKey: traceScoresKey(projectId, traceId, observationId, traceOnly),
 		initialPageParam: undefined as string | undefined,
 		queryFn: ({ pageParam, signal }) =>
 			listTraceScores(
 				{
 					project_id: projectId,
 					trace_id: traceId,
+					...(traceOnly && { target_type: "trace" }),
 					observation_id: observationId,
 					cursor: pageParam,
 				},
@@ -252,6 +285,7 @@ function ScoreResults({
 					aria-disabled={scores.isFetching || lookup?.status === "loading"}
 					onClick={() => {
 						if (scores.isFetching || lookup?.status === "loading") return;
+						onRefreshPresence();
 						void (scores.isFetchNextPageError
 							? scores.fetchNextPage()
 							: scores.refetch());
@@ -276,7 +310,9 @@ function ScoreResults({
 				<p className="text-muted-foreground">
 					{observationId
 						? "No API scores yet for this observation."
-						: "No API scores yet for this trace or its observations."}
+						: traceOnly
+							? "No API scores yet for this trace."
+							: "No API scores yet for this trace or its observations."}
 				</p>
 			)}
 			{items.length > 0 && (
@@ -288,7 +324,9 @@ function ScoreResults({
 							tabIndex={-1}
 							className={cn(
 								"grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-3 last:pb-0 focus-visible:outline-2 focus-visible:outline-ring [overflow-wrap:anywhere]",
-								!observationId && "sm:grid-cols-[minmax(0,1fr)_42%]",
+								!observationId &&
+									!traceOnly &&
+									"sm:grid-cols-[minmax(0,1fr)_42%]",
 							)}
 						>
 							<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -301,6 +339,7 @@ function ScoreResults({
 								</span>
 							</div>
 							{!observationId &&
+								!traceOnly &&
 								(score.target.type === "trace" ? (
 									<span className="pr-2 text-xs text-muted-foreground sm:row-span-2 sm:text-right">
 										Trace

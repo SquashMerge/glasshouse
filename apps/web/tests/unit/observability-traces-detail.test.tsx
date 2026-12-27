@@ -28,6 +28,7 @@ import { TraceDetailPage } from "../../src/routes/observability/traces/$id";
 import { ObservationDetailPanel } from "../../src/components/ObservationDetailPanel";
 import {
 	ApiError,
+	getScorePresence,
 	getTraceDetail,
 	listTraceScores,
 	type ApiScore,
@@ -42,6 +43,7 @@ vi.mock("../../src/lib/api", async () => {
 		);
 	return {
 		...actual,
+		getScorePresence: vi.fn(),
 		getTraceDetail: vi.fn(),
 		getOwnFeedback: vi.fn().mockResolvedValue(null),
 		listTraceScores: vi
@@ -257,6 +259,9 @@ beforeEach(() => {
 	handleByTraceId.clear();
 	projectIdByTraceId.clear();
 	mockedGetTraceDetail.mockReset();
+	vi.mocked(getScorePresence)
+		.mockReset()
+		.mockResolvedValue({ trace_has_scores: false, observation_ids: [] });
 	vi.mocked(listTraceScores)
 		.mockReset()
 		.mockResolvedValue({ items: [], next_cursor: null });
@@ -276,7 +281,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 function openScores() {
-	const trigger = screen.getByRole("button", { name: "API scores" });
+	const trigger = screen.getByRole("button", { name: "All API scores" });
 	trigger.focus();
 	fireEvent.click(trigger);
 	return within(screen.getByRole("dialog", { name: "API scores" }));
@@ -431,6 +436,195 @@ describe("API scores in the observation inspector", () => {
 	const viewButton = () =>
 		openScores().findByRole("button", { name: /Open span/ });
 
+	const presence = vi.mocked(getScorePresence);
+	const mark = { name: "Has API scores" };
+	const traceButton = { name: "Trace API scores" };
+	it("separates Trace evidence from the root and child, revealing only explicit scored selections", async () => {
+		presence.mockResolvedValue({
+			trace_has_scores: true,
+			observation_ids: [second],
+		});
+		list.mockImplementation(async ({ observation_id, target_type }) => ({
+			...empty,
+			items:
+				target_type === "trace"
+					? [
+							{
+								...score(first, "overall"),
+								target: { type: "trace", trace_id: VALID_ID },
+								value: { type: "numeric", value: 0 },
+							},
+						]
+					: observation_id === second
+						? [score(second, "resolution")]
+						: [],
+		}));
+		renderAt(VALID_ID);
+		snapshot();
+		const trigger = await screen.findByRole("button", traceButton);
+		expect(trigger).toHaveAttribute("aria-expanded", "false");
+		const rootRow = screen.getByRole("treeitem", { name: /question/ });
+		const step = screen.getByRole("treeitem", { name: /answer/ });
+		expect(within(rootRow).queryByRole("img", mark)).toBeNull();
+		expect(within(step).getByRole("img", mark).closest("button")).toBeNull();
+		expect(step).toHaveAccessibleName(/Has API scores/);
+		expect(presence).toHaveBeenCalledExactlyOnceWith(
+			{ ...scope, observation_ids: [first, second] },
+			expect.any(AbortSignal),
+		);
+		expect(list).not.toHaveBeenCalled();
+		trigger.focus();
+		fireEvent.click(trigger);
+		const trace = within(screen.getByRole("region", traceButton));
+		expect(await trace.findByText("overall")).toBeVisible();
+		expect(trace.getByText("0")).toBeVisible();
+		expect(list).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ ...scope, target_type: "trace" }),
+			expect.any(AbortSignal),
+		);
+		expect(trigger).toHaveFocus();
+		fireEvent.click(trigger);
+		expect(screen.queryByText("overall")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Tree" }));
+		expect(within(step).getByRole("img", mark)).toBeVisible();
+		expect(within(step).queryByRole("button")).toBeNull();
+		rootRow.focus();
+		fireEvent.keyDown(rootRow, { key: "ArrowDown" });
+		expect(step).toHaveFocus();
+		expect(list).toHaveBeenCalledTimes(1);
+		fireEvent.keyDown(step, { key: "Enter" });
+		expect(await inspector().findByText("resolution")).toBeVisible();
+		expect(step).toHaveFocus();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(list).toHaveBeenLastCalledWith(
+			expect.objectContaining({ ...scope, observation_id: second }),
+			expect.any(AbortSignal),
+		);
+		fireEvent.click(rootRow);
+		expect(inspector().queryByText("resolution")).toBeNull();
+		expect(inspector().queryByText(/No API scores/)).toBeNull();
+		expect(list).toHaveBeenCalledTimes(2);
+		expandScores();
+		expect(await inspector().findByText(/No API scores yet/)).toBeVisible();
+	});
+
+	it("does not expand a scored initial root until explicitly selected, then respects collapse and reselection", async () => {
+		presence.mockResolvedValue({
+			trace_has_scores: false,
+			observation_ids: [first],
+		});
+		list.mockResolvedValue({
+			...empty,
+			items: [
+				{ ...score(first, "check"), value: { type: "boolean", value: false } },
+			],
+		});
+		renderAt(VALID_ID);
+		snapshot();
+		await screen.findByRole("img", mark);
+		expect(screen.queryByRole("button", traceButton)).toBeNull();
+		expect(list).not.toHaveBeenCalled();
+		const bar = screen.getByRole("button", {
+			name: "Select question waterfall bar",
+		});
+		bar.focus();
+		fireEvent.click(bar);
+		expect(await inspector().findByText("false")).toBeVisible();
+		expect(bar).toHaveFocus();
+		expect(list).toHaveBeenCalledTimes(1);
+		fireEvent.click(
+			inspector().getByRole("button", { name: /API scores/, expanded: true }),
+		);
+		fireEvent.click(screen.getByTestId("refresh-trace"));
+		await waitFor(() => expect(presence).toHaveBeenCalledTimes(2));
+		expect(inspector().queryByText("false")).toBeNull();
+		fireEvent.click(screen.getByRole("treeitem", { name: /question/ }));
+		expect(await inspector().findByText("false")).toBeVisible();
+	});
+
+	it.each(["trace", "project"])(
+		"rejects late presence after changing %s and unrequested IDs even with matching span names",
+		async (change) => {
+			const pending =
+				Promise.withResolvers<Awaited<ReturnType<typeof getScorePresence>>>();
+			presence.mockReturnValueOnce(pending.promise).mockResolvedValue({
+				trace_has_scores: true,
+				observation_ids: [second],
+			});
+			const page = renderAt(VALID_ID);
+			snapshot();
+			await waitFor(() => expect(presence).toHaveBeenCalledTimes(1));
+			const id = change === "trace" ? "c".repeat(32) : VALID_ID;
+			if (change === "project") selectedProjectId = OTHER_PROJECT_ID;
+			setRoute(id);
+			page.rerender(<TraceDetailPage />);
+			expect(presence.mock.calls[0]![1].aborted).toBe(true);
+			act(() =>
+				handleByTraceId.get(id)!.callbacks!.onSnapshot({
+					observations: [
+						{ ...root, project_id: selectedProjectId, trace_id: id },
+						child,
+					],
+				}),
+			);
+			await waitFor(() => expect(presence).toHaveBeenCalledTimes(2));
+			expect(presence).toHaveBeenLastCalledWith(
+				{
+					project_id: selectedProjectId,
+					trace_id: id,
+					observation_ids: [first],
+				},
+				expect.any(AbortSignal),
+			);
+			await act(async () =>
+				pending.resolve({ trace_has_scores: true, observation_ids: [first] }),
+			);
+			expect(screen.queryByRole("img", mark)).toBeNull();
+			expect(screen.queryByRole("button", traceButton)).toBeNull();
+			expect(list).not.toHaveBeenCalled();
+		},
+	);
+
+	it("batches streamed IDs, checks a selected distant target and never enumerates score pages", async () => {
+		const steps = Array.from({ length: 240 }, (_, i) => ({
+			...child,
+			observation_id: i.toString(16).padStart(16, "0"),
+			name: `step-${i}`,
+		}));
+		const distant = steps.at(-1)!;
+		presence.mockImplementation(async ({ observation_ids }) => ({
+			trace_has_scores: false,
+			observation_ids: observation_ids.filter(
+				(id) => id === distant.observation_id,
+			),
+		}));
+		list.mockResolvedValue({
+			...empty,
+			items: [score(distant.observation_id, "late")],
+		});
+		renderAt(VALID_ID);
+		snapshot([root, ...steps]);
+		await waitFor(() => expect(presence).toHaveBeenCalledTimes(1));
+		expect(presence.mock.calls[0]![0].observation_ids).toHaveLength(100);
+		for (const row of steps.slice(0, 5))
+			act(() =>
+				handleByTraceId
+					.get(VALID_ID)!
+					.callbacks!.onObservation({ observation: row }),
+			);
+		expect(list).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByText(distant.name));
+		expect(await inspector().findByText("late")).toBeVisible();
+		expect(presence).toHaveBeenCalledTimes(2);
+		expect(presence.mock.calls[1]![0].observation_ids).toContain(
+			distant.observation_id,
+		);
+		expect(
+			presence.mock.calls[1]![0].observation_ids.length,
+		).toBeLessThanOrEqual(100);
+		expect(list).toHaveBeenCalledTimes(1);
+	});
+
 	it("puts metadata and Waterfall first and only reads scores on demand", async () => {
 		const items = Array.from({ length: 5 }, (_, i) =>
 			score(second, `check-${i}`),
@@ -445,7 +639,9 @@ describe("API scores in the observation inspector", () => {
 		expect(screen.queryByText("API scores")).toBeNull();
 		snapshot();
 		const header = screen.getByTestId("trace-header");
-		const trigger = within(header).getByRole("button", { name: "API scores" });
+		const trigger = within(header).getByRole("button", {
+			name: "All API scores",
+		});
 		expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
 		expect(within(header).getByTestId("trace-summary")).toBeVisible();
 		expect(screen.getByRole("button", { name: "Waterfall" })).toHaveAttribute(
@@ -494,7 +690,9 @@ describe("API scores in the observation inspector", () => {
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Close API scores" }));
 		expect(mockedGetTraceDetail.mock.calls[0]![2]?.aborted).toBe(true);
-		expect(screen.getByRole("button", { name: "API scores" })).toHaveFocus();
+		expect(
+			screen.getByRole("button", { name: "All API scores" }),
+		).toHaveFocus();
 		const current = await viewButton();
 		current.focus();
 		await act(async () => delayed.resolve(targetPage));
@@ -537,7 +735,9 @@ describe("API scores in the observation inspector", () => {
 		expect(screen.getByTestId("trace-search")).toHaveValue("question");
 		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
 		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-		expect(screen.getByRole("button", { name: "API scores" })).toHaveFocus();
+		expect(
+			screen.getByRole("button", { name: "All API scores" }),
+		).toHaveFocus();
 	});
 
 	it("does not let a pending workspace focus steal a quick score reopen", async () => {

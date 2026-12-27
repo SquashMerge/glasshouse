@@ -5,7 +5,13 @@ import { ObservationDetailPanel } from "../../../components/ObservationDetailPan
 import { SseDebugOverlay } from "../../../components/SseDebugOverlay";
 import { StreamToggle } from "../../../components/StreamToggle";
 import { TraceHeader } from "../../../components/TraceHeader";
-import { TraceScores, type ScoreLookup } from "../../../components/TraceScores";
+import {
+	ObservationScores,
+	TraceOnlyScores,
+	TraceScores,
+	type ScoreLookup,
+} from "../../../components/TraceScores";
+import { useScorePresence } from "../../../hooks/useScorePresence";
 import { TraceWorkspace } from "../../../components/TraceWorkspace";
 import {
 	Card,
@@ -152,6 +158,11 @@ function TraceDetailPageContent({
 	const [focusInspectorVersion, setFocusInspectorVersion] = React.useState(0);
 	const inspectorHeading = React.useRef<HTMLHeadingElement>(null);
 	const scoreTrigger = React.useRef<HTMLButtonElement>(null);
+	const observationScoreTrigger = React.useRef<HTMLButtonElement>(null);
+	const [scoreSelection, setScoreSelection] = React.useState<{
+		id: string;
+		expanded?: boolean;
+	} | null>(null);
 	const [scoresOpen, setScoresOpen] = React.useState(false);
 	const returnToScores = React.useRef(false);
 	const lookupController = React.useRef<AbortController | null>(null);
@@ -192,6 +203,7 @@ function TraceDetailPageContent({
 
 	React.useLayoutEffect(() => {
 		pendingSpan.current = spanDeepLink;
+		setScoreSelection(null);
 		returnToScores.current = false;
 		setLookup(null);
 		return () => lookupController.current?.abort();
@@ -209,6 +221,7 @@ function TraceDetailPageContent({
 	const closeInspector = React.useCallback(() => {
 		cancelLookup();
 		setInspectorOpen(false);
+		setScoreSelection(null);
 		if (returnToScores.current && scoreTrigger.current)
 			scoreTrigger.current.focus();
 		else setFocusWorkspaceVersion((version) => version + 1);
@@ -221,6 +234,13 @@ function TraceDetailPageContent({
 			pendingSpan.current = null;
 			returnToScores.current = fromScores;
 			setScoresOpen(false);
+			setScoreSelection((previous) =>
+				fromScores
+					? previous?.id === observationId
+						? previous
+						: null
+					: { id: observationId },
+			);
 			setSelectedObservationId(observationId);
 			setInspectorOpen(true);
 			if (fromScores) setFocusInspectorVersion((version) => version + 1);
@@ -456,6 +476,15 @@ function TraceDetailPageContent({
 	const selectedObservation = selectedObservationId
 		? (model.observationsById.get(selectedObservationId) ?? null)
 		: null;
+	const presence = useScorePresence(
+		validId && receivedSnapshot && !notFound ? projectId : null,
+		id,
+		observations,
+		selectedObservationId,
+	);
+	const expanded =
+		scoreSelection?.id === selectedObservationId &&
+		(scoreSelection.expanded ?? presence.scored.has(scoreSelection.id));
 
 	function resizeWorkspace(clientX: number) {
 		const bounds = splitContainerRef.current?.getBoundingClientRect();
@@ -485,10 +514,11 @@ function TraceDetailPageContent({
 				onClick={() => setScoresOpen(true)}
 			>
 				<LuListChecks className="size-3.5" aria-hidden="true" />
-				API scores
+				All API scores
 			</Button>
 			{scoresOpen && (
 				<TraceScores
+					onRefreshPresence={presence.refresh}
 					onDismiss={() => {
 						cancelLookup();
 						setScoresOpen(false);
@@ -529,6 +559,16 @@ function TraceDetailPageContent({
 		<div className="space-y-4" data-testid="trace-detail-page">
 			<TraceHeader
 				traceId={id}
+				traceScores={
+					projectId &&
+					presence.trace && (
+						<TraceOnlyScores
+							projectId={projectId}
+							traceId={id}
+							onRefreshPresence={presence.refresh}
+						/>
+					)
+				}
 				observations={observations}
 				trace={model.trace}
 				recordingStatus={recordingStatus}
@@ -556,6 +596,7 @@ function TraceDetailPageContent({
 					</>
 				}
 				onRefresh={() => {
+					presence.refresh();
 					setRecordingStatus("recording");
 					stream.reconnect();
 				}}
@@ -632,6 +673,8 @@ function TraceDetailPageContent({
 			>
 				<TraceWorkspace
 					observations={observations}
+					scoredIds={presence.scored}
+					onVisibleRows={presence.onVisible}
 					selectedObservationId={selectedObservationId}
 					onSelectObservation={selectObservation}
 					highlightVersions={highlightVersions}
@@ -688,7 +731,40 @@ function TraceDetailPageContent({
 				{inspectorOpen ? (
 					<ObservationDetailPanel
 						headingRef={inspectorHeading}
-						projectId={receivedSnapshot ? projectId : null}
+						scores={
+							receivedSnapshot &&
+							projectId &&
+							selectedObservation?.project_id === projectId &&
+							selectedObservation.trace_id === id && (
+								<ObservationScores
+									key={selectedObservation.observation_id}
+									projectId={projectId}
+									traceId={id}
+									observationId={selectedObservation.observation_id}
+									expanded={expanded}
+									onExpandedChange={(expanded) =>
+										setScoreSelection({
+											id: selectedObservation.observation_id,
+											expanded,
+										})
+									}
+									onRefreshPresence={presence.refresh}
+									triggerRef={observationScoreTrigger}
+								/>
+							)
+						}
+						onJumpToScores={
+							expanded
+								? () => {
+										observationScoreTrigger.current?.focus({
+											preventScroll: true,
+										});
+										observationScoreTrigger.current?.scrollIntoView({
+											block: "start",
+										});
+									}
+								: undefined
+						}
 						traceId={id}
 						observation={selectedObservation}
 						actions={

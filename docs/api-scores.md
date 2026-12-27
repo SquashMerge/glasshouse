@@ -56,13 +56,15 @@ print("Verified both scores. Open /observability/traces/" + trace)
 
 ## Inspect the result
 
-Select the same Project and open the printed path in the dashboard. The trace opens on its metadata and **Waterfall**. Choose **API scores** in the header to see results for the trace and its Observations, even when the inspector is closed. `correctness` applies to the entire **Trace**. Choose **Open span** on `compliant` to close the dialog and focus `refund-policy` in the inspector. You can also select that step in **Waterfall** or **Tree**.
+Select the same Project and open the printed path in the dashboard. The trace opens on its metadata and **Waterfall**. Expand **API scores** beside **Trace** to see just `correctness` for the whole trace. This is independent of the root span.
 
-Expand **API scores** below the inspector’s detail tabs to load only this step’s results. You should see `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. In either list, expand **Provenance** for the writer and time, **Refresh scores** after another submission, or **Load more scores** for older results. Human feedback is independent. Press **Escape** in the dialog or in an inspector opened via **Open span** to return to the header’s **API scores** button.
+In **Waterfall** or **Tree**, the checklist icon (**Has API scores**) marks a span with its own reports, not a passing result. Select `refund-policy` using its row or bar, even if the inspector already shows it. Its **API scores** open below the detail tabs: `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. On narrow screens use **View span API scores** to jump there. The viewer checks targets in batches as you browse; no mark is not proof that no scores exist. You can always expand the inspector’s **API scores** manually.
+
+Choose **All API scores** in the header for the trace and its Observations, even with the inspector closed. **Open span** closes the dialog and focuses that span’s inspector. Press **Escape** in the dialog or in an inspector opened this way to return to **All API scores**. In any results list, expand **Provenance** for the writer and time, **Refresh scores** after another submission, or **Load more scores** for older results. Refreshing scores or the trace also rechecks the markers. Human feedback is independent.
 
 If newer scores push the focused result off the page, keyboard focus returns to **Refresh scores**. If a refresh or a request for older scores fails, the results already loaded stay visible. Choose **Retry scores** to repeat the failed request.
 
-If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. If the trace itself has expired, authorized Project readers can still open **API scores** from **Trace not found**.
+If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. If the trace itself has expired, authorized Project readers can still open **All API scores** from **Trace not found**.
 
 This is a real write, not a dry run. Use a disposable Project, not a shared administrator password or an unattended integration. For screenshots, use only synthetic data and collapse provenance. Capture the trace header and waterfall separately from the scores dialog or expanded inspector. Exclude browser chrome, hosts, IPs, unrelated workspace content, account details, credentials, terminals and network tools. Review the crop before sharing.
 
