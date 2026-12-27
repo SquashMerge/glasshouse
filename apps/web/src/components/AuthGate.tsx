@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as React from "react";
 import { flushSync } from "react-dom";
+import type { CurrentActor } from "../lib/api";
 import {
 	expireAuthSession,
 	getAuthSession,
@@ -155,7 +156,32 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 			window.removeEventListener("focus", revalidate);
 		};
 	}, [attempt, isPublicAuthRoute, navigate, queryClient]);
-	if (error)
+
+	// Read ProjectProvider's result without starting another /me request. On
+	// Retry the provider mounts afresh, so its result can arrive after the session.
+	const authority = React.useSyncExternalStore(
+		queryClient.getQueryCache().subscribe,
+		() => queryClient.getQueryData<CurrentActor>(["me"]),
+	);
+	const session = getAuthSession();
+	const disagreement =
+		!isPublicAuthRoute &&
+		ready &&
+		!revalidating &&
+		session !== null &&
+		authority !== undefined &&
+		(!authority?.actor_id ||
+			!authority.organization_id ||
+			authority.actor_id !== session.actor_id ||
+			authority.organization_id !== session.organization_id);
+	React.useLayoutEffect(() => {
+		if (!disagreement) return;
+		refreshRequiredClients.add(queryClient);
+		setReady(false);
+		setError(true);
+		queryClient.clear();
+	}, [disagreement, queryClient]);
+	if (error || disagreement)
 		return (
 			<div
 				className="min-h-screen grid place-content-center gap-4 bg-background p-6 text-center"

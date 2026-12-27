@@ -620,6 +620,8 @@ test.describe("Logical trace readback", () => {
 	for (const scope of [
 		"same, authority first",
 		"same, session first",
+		"actor disagreement, authority first",
+		"organization disagreement, session first",
 		"revoked",
 		"different actor",
 	] as const) {
@@ -656,6 +658,45 @@ test.describe("Logical trace readback", () => {
 			await header.fill("unsaved trace draft");
 			await detail.fill("unsaved child draft");
 
+			const disagreement = scope.includes("disagreement");
+			const sessionFirst = scope.endsWith("session first");
+			let releaseDraft!: () => void;
+			let captures = 0;
+			if (disagreement) {
+				const created = await request.post(`${API_BASE}/v1/datasets`, {
+					headers: { authorization: basicAuthHeader() },
+					data: { project_id: E2E_PROJECT_ID, name: `Focus ${hex(8)}` },
+				});
+				expect(created.ok()).toBe(true);
+				const dataset = await created.json();
+				const draft = new Promise<void>((resolve) => {
+					releaseDraft = resolve;
+				});
+				const revision = `**/v1/datasets/by-slug/${dataset.slug}/draft?*`;
+				await page.route(revision, async (route) => {
+					const response = await route.fetch();
+					await draft;
+					await route.fulfill({ response });
+				});
+				await page.route("**/draft/capture?*", async (route) => {
+					captures++;
+					await route.abort();
+				});
+				await page
+					.getByTestId("observation-detail")
+					.getByRole("button", { name: "Add to dataset" })
+					.click();
+				await page
+					.getByRole("dialog")
+					.getByLabel("Dataset")
+					.selectOption(dataset.id);
+				const pending = page.waitForRequest(revision);
+				await page
+					.getByRole("button", { name: "Capture redacted case" })
+					.click();
+				await pending;
+			}
+
 			let releaseAuthority!: () => void;
 			let releaseSession!: () => void;
 			const authority = new Promise<void>((resolve) => {
@@ -666,15 +707,25 @@ test.describe("Logical trace readback", () => {
 			});
 			const actor_id = crypto.randomUUID();
 			let organization_id: string;
-			await page.route("**/v1/me", async (route) => {
-				const response = await route.fetch();
-				const actor = await response.json();
-				organization_id = actor.organization_id;
-				await authority;
-				if (scope === "revoked") actor.projects = [];
-				if (scope === "different actor") actor.actor_id = actor_id;
-				await route.fulfill({ response, json: actor });
-			});
+			await page.route(
+				"**/v1/me",
+				async (route) => {
+					const response = await route.fetch();
+					const actor = await response.json();
+					organization_id = actor.organization_id;
+					await authority;
+					if (scope === "revoked") actor.projects = [];
+					if (
+						scope === "different actor" ||
+						scope.startsWith("actor disagreement")
+					)
+						actor.actor_id = actor_id;
+					if (scope.startsWith("organization disagreement"))
+						actor.organization_id = crypto.randomUUID();
+					await route.fulfill({ response, json: actor });
+				},
+				disagreement ? { times: 1 } : undefined,
+			);
 			await page.route("**/v1/auth/session", async (route) => {
 				await session;
 				if (scope !== "different actor") return route.continue();
@@ -713,7 +764,10 @@ test.describe("Logical trace readback", () => {
 			page.on("request", (req) => {
 				const url = new URL(req.url());
 				if (
-					(!sessionChecked || !authorityChecked || scope === "revoked") &&
+					(!sessionChecked ||
+						!authorityChecked ||
+						scope === "revoked" ||
+						disagreement) &&
 					(url.pathname.startsWith(path) ||
 						url.pathname.startsWith("/v1/prompt-provenance/") ||
 						url.pathname.startsWith("/v1/datasets") ||
@@ -729,7 +783,7 @@ test.describe("Logical trace readback", () => {
 			);
 			await expect(target).toBeHidden();
 			await expect(header).toBeHidden();
-			if (scope === "same, session first") {
+			if (sessionFirst) {
 				releaseSession();
 				await expect.poll(() => sessionChecked).toBe(true);
 			} else {
@@ -740,9 +794,36 @@ test.describe("Logical trace readback", () => {
 			}
 			await expect(gate).toBeVisible();
 			await expect(detail).toBeHidden();
-			if (scope === "same, session first") releaseAuthority();
+			if (sessionFirst) releaseAuthority();
 			else releaseSession();
 			await expect(gate).toHaveCount(0);
+			if (disagreement) {
+				const revision = page.waitForResponse(
+					"**/v1/datasets/by-slug/*/draft?*",
+				);
+				releaseDraft();
+				await (await revision).finished();
+				expect.soft(stale).toEqual([]);
+				expect
+					.soft(
+						await page
+							.locator('input[aria-label="Comment"]')
+							.evaluateAll((inputs) =>
+								inputs.map((input) => (input as HTMLInputElement).value),
+							),
+					)
+					.toEqual([]);
+				await expect(page.getByTestId("trace-detail-page")).toHaveCount(0);
+				expect(stale).toEqual([]);
+				await page.getByRole("button", { name: "Retry" }).click();
+				await expect(target).toHaveAttribute("data-selected", "false");
+				await expect(header).toHaveValue("");
+				await target.click();
+				await expect(detail).toHaveValue("");
+				await expect(page.getByRole("dialog")).toHaveCount(0);
+				expect(captures).toBe(0);
+				return;
+			}
 			if (scope.startsWith("same")) {
 				await expect.poll(() => resumed).toBe(true);
 				await expect(header).toHaveValue("unsaved trace draft");
