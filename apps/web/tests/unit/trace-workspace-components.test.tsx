@@ -30,6 +30,23 @@ function observation(
 }
 
 describe("TraceHeader", () => {
+	it("does not infer a trace end from finished observations or round away zero", () => {
+		const props = { traceId: TRACE_ID, observations: [observation()] };
+		const trace = { start_time: "2026-07-13 11:59:59.123", status: "error" };
+		const { rerender } = render(
+			<TraceHeader {...props} trace={{ ...trace, duration_ms: null }} />,
+		);
+		expect(screen.getByTestId("trace-summary")).toHaveTextContent(
+			"Timing unavailable",
+		);
+		expect(screen.getByTitle("2026-07-13T11:59:59.123Z")).toBeInTheDocument();
+		expect(screen.getByTestId("trace-summary-status")).toHaveTextContent(
+			"Error",
+		);
+		rerender(<TraceHeader {...props} trace={{ ...trace, duration_ms: 0 }} />);
+		expect(screen.getByText("0 ms")).toBeInTheDocument();
+	});
+
 	it("uses the same 2 ns interval for bars, ruler and summary across a millisecond boundary", () => {
 		const observations = [
 			observation({

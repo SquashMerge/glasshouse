@@ -12,6 +12,7 @@ import {
 	CardTitle,
 } from "../../../components/ui/card";
 import { Button } from "../../../components/ui/button";
+import { useCoalescedRefresh } from "../../../hooks/useCoalescedRefresh";
 import {
 	useTraceStream,
 	type ObservationRowLike,
@@ -20,6 +21,7 @@ import {
 	getTraceDetail,
 	normalizeObservationMetadata,
 	type ObservationRow,
+	type TraceDetailResponse,
 	type TraceRow,
 } from "../../../lib/api";
 import {
@@ -93,7 +95,10 @@ export function TraceDetailPage() {
 	const { id } = useParams({ from: "/protected/observability/traces/$id" });
 	const location = useLocation();
 	const project = useOptionalProjectSelection();
-	const projectId = project?.selectedProjectId ?? null;
+	const projectId =
+		project?.isLoading || project?.error
+			? null
+			: (project?.selectedProjectId ?? null);
 	const canCurate = project?.selectedProject?.project_role !== "read_only";
 
 	return (
@@ -145,7 +150,10 @@ function TraceDetailPageContent({
 	const [snapshotTimedOut, setSnapshotTimedOut] = React.useState(false);
 	const [snapshotTruncated, setSnapshotTruncated] = React.useState(false);
 	const [detailOmitted, setDetailOmitted] = React.useState(false);
-	const detailRefreshVersion = React.useRef(0);
+	const pageRequest = React.useRef<AbortController | null>(null);
+	const readSequence = React.useRef(0);
+	const appliedSequence = React.useRef(0);
+	const [refreshFailed, setRefreshFailed] = React.useState(false);
 	const [nextCursor, setNextCursor] = React.useState<string | null>(null);
 	const [loadingMore, setLoadingMore] = React.useState(false);
 	const [loadMoreError, setLoadMoreError] = React.useState<string | null>(null);
@@ -153,6 +161,62 @@ function TraceDetailPageContent({
 	const highlightTimersRef = React.useRef(new Map<string, number>());
 	const highlightVersionsRef = React.useRef(new Map<string, number>());
 	const receivedSnapshotRef = React.useRef(false);
+	React.useLayoutEffect(() => () => pageRequest.current?.abort(), []);
+
+	const inScope = React.useCallback(
+		(row: { trace_id?: unknown; project_id?: unknown }) =>
+			(row.trace_id === undefined || row.trace_id === id) &&
+			(row.project_id === undefined || row.project_id === projectId),
+		[id, projectId],
+	);
+
+	const mergePage = React.useCallback(
+		(page: TraceDetailResponse, sequence: number) => {
+			if (!inScope(page.trace) || !page.observations.every(inScope))
+				throw new Error("Unexpected trace scope");
+			// A continuation that started earlier can still supply missing rows, but
+			// must not roll back a newer summary or a freshly reconciled winner.
+			const stale = sequence < appliedSequence.current;
+			if (!stale) {
+				appliedSequence.current = sequence;
+				setRefreshFailed(false);
+			}
+			const rows = page.observations.map(normalizeStreamObservation);
+			setModel((current) =>
+				createTraceModel({
+					trace: stale ? current.trace : page.trace,
+					observations: [
+						...traceModelObservations(current),
+						...rows.filter(
+							(row) =>
+								!stale || !current.observationsById.has(row.observation_id),
+						),
+					],
+				}),
+			);
+		},
+		[inScope],
+	);
+
+	const refresh = useCoalescedRefresh(
+		validId && projectId ? `${projectId}:${id}` : null,
+		async (signal) => {
+			if (!projectId || !receivedSnapshotRef.current) return;
+			const sequence = ++readSequence.current;
+			try {
+				// Every page carries the logical trace. Refresh just the bounded first
+				// page; the user's continuation and compact-detail state are independent.
+				const page = await getTraceDetail(id, {
+					project_id: projectId,
+					signal,
+				});
+				if (!signal.aborted) mergePage(page, sequence);
+			} catch {
+				if (!signal.aborted && sequence > appliedSequence.current)
+					setRefreshFailed(true);
+			}
+		},
+	);
 
 	const clearHighlightTimers = React.useCallback(() => {
 		for (const timer of highlightTimersRef.current.values())
@@ -187,13 +251,21 @@ function TraceDetailPageContent({
 				next_cursor?: string;
 				detail_omitted?: boolean;
 			}) => {
+				if (
+					(snapshot.trace && !inScope(snapshot.trace)) ||
+					!snapshot.observations.every(inScope)
+				)
+					return;
+				refresh.cancel();
+				pageRequest.current?.abort();
+				setLoadingMore(false);
+				setRefreshFailed(false);
 				const reconnectSnapshot = receivedSnapshotRef.current;
 				receivedSnapshotRef.current = true;
 				setReceivedSnapshot(true);
 				setSnapshotTimedOut(false);
 				setNotFound(false);
 				setRecordingStatus("recording");
-				detailRefreshVersion.current += 1;
 				setDetailOmitted(snapshot.detail_omitted === true);
 				setSnapshotTruncated(
 					snapshot.snapshot_truncated === true ||
@@ -227,8 +299,10 @@ function TraceDetailPageContent({
 				observation: ObservationRowLike;
 				detail_omitted?: boolean;
 			}) => {
+				if (!inScope(observation) || !receivedSnapshotRef.current) return;
 				if (detail_omitted) {
-					detailRefreshVersion.current += 1;
+					pageRequest.current?.abort();
+					setLoadingMore(false);
 					setDetailOmitted(true);
 					setSnapshotTruncated(true);
 					setNextCursor("");
@@ -238,10 +312,15 @@ function TraceDetailPageContent({
 				const observationId = canonicalObservationId(
 					normalizedObservation.observation_id,
 				);
+				// An export can add a new row immediately, but cannot supersede a
+				// retained winner. Only the scoped read knows the conflict rank.
 				setModel((current) =>
-					upsertLiveObservation(current, normalizedObservation),
+					observationId && current.observationsById.has(observationId)
+						? current
+						: upsertLiveObservation(current, normalizedObservation),
 				);
 				if (!observationId) return;
+				refresh.schedule();
 
 				const next = new Map(highlightVersionsRef.current);
 				const version = (next.get(observationId) ?? 0) + 1;
@@ -264,53 +343,58 @@ function TraceDetailPageContent({
 				highlightTimersRef.current.set(observationId, timer);
 			},
 			onStatus: (status: "complete" | "not_found") => {
-				if (status === "not_found") setNotFound(true);
+				if (status === "not_found") {
+					refresh.cancel();
+					pageRequest.current?.abort();
+					setNotFound(true);
+				}
 				if (status === "complete") setRecordingStatus("complete");
 			},
 		}),
-		[clearHighlightTimers],
+		[clearHighlightTimers, inScope, refresh],
 	);
 	const stream = useTraceStream(id, handlers, projectId);
+	React.useLayoutEffect(() => {
+		// Completion also closes the transport, but its last burst still counts.
+		if (stream.paused && !stream.completed) refresh.cancel();
+	}, [refresh, stream.paused, stream.completed]);
 	const loadNextPage = React.useCallback(async () => {
 		if (!projectId || nextCursor === null || loadingMore) return;
-		const version = detailRefreshVersion.current;
+		const sequence = ++readSequence.current;
+		const controller = new AbortController();
+		pageRequest.current = controller;
 		setLoadingMore(true);
 		setLoadMoreError(null);
 		try {
 			const page = await getTraceDetail(id, {
 				project_id: projectId,
 				cursor: nextCursor || undefined,
+				signal: controller.signal,
 			});
-			setModel((current) =>
-				createTraceModel({
-					trace: page.trace ?? current.trace,
-					observations: [
-						...traceModelObservations(current),
-						...page.observations.map(normalizeStreamObservation),
-					],
-				}),
+			if (controller.signal.aborted) return;
+			mergePage(page, sequence);
+			setDetailOmitted(false);
+			setNextCursor(page.next_cursor ?? null);
+			setSnapshotTruncated(
+				page.response_truncated === true || page.next_cursor !== undefined,
 			);
-			if (version === detailRefreshVersion.current) {
-				setDetailOmitted(false);
-				setNextCursor(page.next_cursor ?? null);
-				setSnapshotTruncated(
-					page.response_truncated === true || page.next_cursor !== undefined,
-				);
-			}
 		} catch {
-			setLoadMoreError("Unable to load the next observation page. Try again.");
+			if (!controller.signal.aborted)
+				setLoadMoreError(
+					"Unable to load the next observation page. Try again.",
+				);
 		} finally {
-			setLoadingMore(false);
+			if (!controller.signal.aborted) setLoadingMore(false);
 		}
-	}, [id, loadingMore, nextCursor, projectId]);
+	}, [id, loadingMore, nextCursor, projectId, mergePage]);
 	React.useEffect(() => {
-		if (!validId || receivedSnapshot || notFound) return;
+		if (!validId || !projectId || receivedSnapshot || notFound) return;
 		const timeout = window.setTimeout(
 			() => setSnapshotTimedOut(true),
 			SNAPSHOT_TIMEOUT_MS,
 		);
 		return () => window.clearTimeout(timeout);
-	}, [notFound, receivedSnapshot, validId]);
+	}, [notFound, projectId, receivedSnapshot, validId]);
 	const observations = React.useMemo(
 		() => traceModelObservations(model),
 		[model],
@@ -405,6 +489,11 @@ function TraceDetailPageContent({
 					stream.reconnect();
 				}}
 			/>
+			{refreshFailed && (
+				<p role="alert" className="text-sm text-destructive">
+					Trace updates could not be verified. Use Refresh to reconnect.
+				</p>
+			)}
 			{(snapshotTimedOut || stream.debug.lastError) && !receivedSnapshot && (
 				<div
 					className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"

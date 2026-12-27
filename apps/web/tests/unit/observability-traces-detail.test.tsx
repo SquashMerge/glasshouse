@@ -454,6 +454,107 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 		expect(handleByTraceId.size).toBe(1);
 	});
 
+	it("coalesces live updates in the selected Project, keeps the cursor and ignores stale refreshes", async () => {
+		selectedProjectId = PROJECT_ID;
+		const { rerender } = renderAt(VALID_ID);
+		const callbacks = handleByTraceId.get(VALID_ID)!.callbacks!;
+		const trace = {
+			trace_id: VALID_ID,
+			project_id: PROJECT_ID,
+			name: "initial",
+			start_time: "2026-01-01 00:00:00",
+			status: "ok",
+			duration_ms: 100,
+		} as TraceRow;
+		const winner = {
+			...makeObservation(),
+			project_id: PROJECT_ID,
+			trace_id: VALID_ID,
+		} as unknown as ObservationRow;
+		const correction = { ...winner, name: "losing copy", status: "error" };
+		act(() =>
+			callbacks.onSnapshot({
+				trace,
+				observations: [{ ...winner }],
+				snapshot_truncated: true,
+				next_cursor: "page-two",
+			}),
+		);
+		const comment = within(screen.getByTestId("trace-header")).getByLabelText(
+			"Comment",
+		);
+		fireEvent.input(comment, { target: { value: "unsaved feedback" } });
+		vi.useFakeTimers();
+		act(() => {
+			callbacks.onObservation({
+				observation: { ...correction, project_id: OTHER_PROJECT_ID },
+			});
+			callbacks.onObservation({
+				observation: { ...correction, trace_id: "e".repeat(32) },
+			});
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1000);
+		});
+		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
+		expect(screen.getByTestId("span-row")).not.toHaveTextContent("losing copy");
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			trace: {
+				...trace,
+				name: "canonical",
+				status: "error",
+				duration_ms: 3000,
+				start_time: "2025-12-31T23:59:58.000Z",
+			},
+			observations: [winner],
+			next_cursor: "new-first-page",
+		});
+		act(() => {
+			for (let i = 0; i < 40; i++)
+				callbacks.onObservation({ observation: correction });
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1000);
+		});
+		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(1);
+		expect(mockedGetTraceDetail).toHaveBeenCalledWith(VALID_ID, {
+			project_id: PROJECT_ID,
+			signal: expect.any(AbortSignal),
+		});
+		expect(screen.getByTestId("trace-name")).toHaveTextContent("canonical");
+		expect(screen.getByTestId("trace-summary")).toHaveTextContent("3.00 s");
+		expect(screen.getByTitle("2025-12-31T23:59:58.000Z")).toBeInTheDocument();
+		expect(screen.getByTestId("trace-summary-status")).toHaveTextContent(
+			"Error",
+		);
+		expect(screen.getByTestId("span-row")).toHaveTextContent("root");
+		expect(comment).toHaveValue("unsaved feedback");
+		expect(
+			screen.getByRole("button", { name: "Load remaining observations" }),
+		).toBeEnabled();
+		let finish!: (page: Awaited<ReturnType<typeof getTraceDetail>>) => void;
+		mockedGetTraceDetail.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = resolve;
+				}),
+		);
+		act(() => callbacks.onObservation({ observation: correction }));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1000);
+		});
+		const { signal } = mockedGetTraceDetail.mock.calls[1]![1];
+		expect(signal?.aborted).toBe(false);
+		selectedProjectId = OTHER_PROJECT_ID;
+		rerender(<TraceDetailPage />);
+		expect(signal?.aborted).toBe(true);
+		await act(async () => {
+			finish({ trace, observations: [winner] });
+		});
+		expect(screen.getByTestId("trace-name")).not.toHaveTextContent("initial");
+		expect(screen.queryByTestId("span-row")).not.toBeInTheDocument();
+	});
+
 	it("retains a truncated snapshot cursor and offers to load later pages", async () => {
 		renderAt(VALID_ID);
 		await waitFor(() => expect(handleByTraceId.has(VALID_ID)).toBe(true));
@@ -504,6 +605,7 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 				expect(mockedGetTraceDetail).toHaveBeenCalledWith(VALID_ID, {
 					project_id: PROJECT_ID,
 					cursor: undefined,
+					signal: expect.any(AbortSignal),
 				}),
 			);
 			fireEvent.click(screen.getByRole("tab", { name: "Events" }));
@@ -624,6 +726,7 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 			expect(mockedGetTraceDetail).toHaveBeenLastCalledWith(VALID_ID, {
 				project_id: PROJECT_ID,
 				cursor: "stale-snapshot-cursor",
+				signal: expect.any(AbortSignal),
 			}),
 		);
 	});
@@ -698,6 +801,7 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 			expect(mockedGetTraceDetail).toHaveBeenLastCalledWith(VALID_ID, {
 				project_id: PROJECT_ID,
 				cursor: "reconnect-cursor",
+				signal: expect.any(AbortSignal),
 			}),
 		);
 	});
@@ -779,6 +883,13 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 	});
 
 	it("keeps a repeated live observation highlighted until its latest version expires", async () => {
+		selectedProjectId = PROJECT_ID;
+		for (const name of ["first update", "second update"]) {
+			mockedGetTraceDetail.mockResolvedValueOnce({
+				trace: { trace_id: VALID_ID, project_id: PROJECT_ID } as TraceRow,
+				observations: [makeObservation({ name }) as unknown as ObservationRow],
+			});
+		}
 		renderAt(VALID_ID);
 		await waitFor(() => expect(handleByTraceId.has(VALID_ID)).toBe(true));
 		const handle = handleByTraceId.get(VALID_ID)!;

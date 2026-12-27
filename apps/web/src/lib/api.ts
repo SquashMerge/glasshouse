@@ -2778,7 +2778,7 @@ export interface TraceDetailResponse {
 
 export async function getTraceDetail(
 	traceId: string,
-	params: { project_id: string; cursor?: string },
+	params: { project_id: string; cursor?: string; signal?: AbortSignal },
 ): Promise<TraceDetailResponse> {
 	const qs = buildQs({
 		project_id: params.project_id,
@@ -2786,6 +2786,7 @@ export async function getTraceDetail(
 	});
 	const res = await authedFetch(
 		`/v1/traces/${encodeURIComponent(traceId)}${qs}`,
+		{ signal: params.signal },
 	);
 	if (!res.ok) throw new Error(`getTraceDetail ${res.status}`);
 	const response = (await res.json()) as TraceDetailResponse;

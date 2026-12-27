@@ -166,7 +166,9 @@ Event/link-bearing spans are retained. Each detailed Observation has an `otlp` e
 
 The tree is a bounded presentation: it renders at most 500 nodes per detail view, up to 100 children per object or array, and 12 nested levels. When any limit is reached, the UI identifies how many entries were omitted. These display limits do not change stored telemetry; omitted entries remain part of the retained metadata when available through the API. A limited tree is not evidence that ingestion or storage dropped the omitted data.
 
-Waterfall bars, the elapsed-time ruler and trace summary use one shared relative interval. Exact rows contribute their source nanoseconds; legacy rows contribute only their existing millisecond start/duration. Elapsed display subtracts these coordinates before conversion to numbers, so a 2 ns span crossing a millisecond boundary remains 0.000002 ms rather than 1 ms. Absolute calendar labels remain millisecond precision; legacy source precision is never invented.
+The detail header uses the logical Trace's name, status, start and duration, even when only one Observation page is loaded. An error in an unloaded fragment or a losing copy still makes the Trace an error; it does not change an OK Observation winner. The error count only describes loaded Observations. Where a snapshot lacks a Trace aggregate, the header estimates missing fields from those Observations. An explicit null duration remains unknown. Live updates coalesce into a single authorized first-page read per burst without automatically following continuations or replacing the user's position.
+
+Waterfall bars and the elapsed-time ruler use the relative interval of the loaded Observations, which can differ from the full Trace. Exact rows contribute their source nanoseconds; legacy rows contribute only their existing millisecond start/duration. Elapsed display subtracts these coordinates before conversion to numbers, so a 2 ns span crossing a millisecond boundary remains 0.000002 ms rather than 1 ms. Absolute calendar labels remain millisecond precision; legacy source precision is never invented.
 
 ## Ingestion and query bounds
 

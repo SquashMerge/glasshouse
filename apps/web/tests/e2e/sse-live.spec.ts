@@ -16,7 +16,7 @@ import {
 import { LOCAL_USER, fillLocalPassword } from "./local-auth";
 import { buildTracePayload, hex } from "../fixtures/otlp-traces";
 import { execFileSync } from "node:child_process";
-import type { TraceListResponse } from "../../src/lib/api";
+import type { TraceDetailResponse, TraceListResponse } from "../../src/lib/api";
 
 const USER = process.env.UI_USERNAME ?? "glasshouse";
 const PASS = process.env.UI_PASSWORD ?? "testpassword";
@@ -216,6 +216,50 @@ async function expectList(
 	await expect(page.getByText("Loading more…")).toHaveCount(
 		next_cursor ? 1 : 0,
 	);
+}
+
+async function detailPage(request: APIRequestContext, traceId: string) {
+	const res = await request.get(`${API_BASE}/v1/traces/${traceId}`, {
+		params: { project_id: E2E_PROJECT_ID },
+		headers: { authorization: basicAuthHeader() },
+	});
+	expect(res.status()).toBe(200);
+	return (await res.json()) as TraceDetailResponse;
+}
+
+async function expectDetail(
+	page: Page,
+	{ trace, observations }: TraceDetailResponse,
+) {
+	await expect(page.getByTestId("trace-name")).toHaveText(trace.name);
+	const summary = page.getByTestId("trace-summary");
+	await expect(
+		page
+			.getByTestId("trace-summary-status")
+			.getByText(trace.status === "error" ? "Error" : "OK", { exact: true }),
+	).toBeVisible();
+	await expect(
+		summary.getByText(`${(trace.duration_ms! / 1000).toFixed(2)} s`, {
+			exact: true,
+		}),
+	).toBeVisible();
+	await expect(summary.locator("dd[title]").first()).toHaveAttribute(
+		"title",
+		new Date(trace.start_time).toISOString(),
+	);
+	const rows = page.getByTestId("span-row");
+	await expect(rows).toHaveCount(observations.length);
+	for (const observation of observations) {
+		const row = page.locator(
+			`[data-testid="span-row"][data-observation-id="${observation.observation_id}"]`,
+		);
+		await expect(row).toContainText(observation.name);
+		await expect(
+			row.locator(
+				`[aria-label="${observation.status === "ok" ? "OK" : "Error"}"]`,
+			),
+		).toHaveCount(1);
+	}
 }
 
 const BROWSER_STREAM_FIXTURE_TRACE_ID = "feedfacefeedfacefeedfacefeedface";
@@ -461,6 +505,100 @@ test.describe("Logical trace readback", () => {
 		await toggle.click();
 		await expectList(page, changed);
 	});
+
+	test("detail uses the full trace while an error is beyond the first observation page", async ({
+		page,
+		request,
+	}) => {
+		const { root, child, nanos } = splitTrace(`partial-${hex(8)}`);
+		const earlier = Array.from({ length: 6 }, (_, i) => ({
+			...root,
+			spanId: hex(8),
+			parentSpanId: root.spanId,
+			name: `earlier ${i}`,
+			startTimeUnixNano: nanos(-8900 + i),
+		}));
+		await postTrace(request, exportSpans(root, ...earlier, child));
+		const canonical = await detailPage(request, root.traceId);
+		expect(canonical.next_cursor).toBeTruthy();
+		expect(canonical.trace).toMatchObject({
+			status: "error",
+			duration_ms: 5000,
+		});
+		expect(canonical.observations).toHaveLength(7);
+		expect(canonical.observations.every((row) => row.status === "ok")).toBe(
+			true,
+		);
+		await login(page);
+		await page.goto(`/observability/traces/${root.traceId}`);
+		await expect(
+			page.getByRole("button", { name: "Load remaining observations" }),
+		).toBeVisible();
+		await expectDetail(page, canonical);
+		await page
+			.getByRole("button", { name: "Load remaining observations" })
+			.click();
+		await expect(page.getByTestId("span-row")).toHaveCount(8);
+		await expect(page.getByTestId("span-tree")).toContainText(child.name);
+	});
+
+	for (const live of [false, true]) {
+		test(`${live ? "live" : "initial"} detail keeps an OK observation winner and the longer error trace`, async ({
+			page,
+			request,
+		}) => {
+			const { root, conflict } = splitTrace(`conflict-${hex(8)}`);
+			await postTrace(request, exportSpans(root));
+			if (!live) await postTrace(request, exportSpans(conflict));
+			await login(page);
+			const path = `/v1/traces/${root.traceId}`;
+			const reads: URL[] = [];
+			page.on("request", (req) => {
+				const url = new URL(req.url());
+				if (url.pathname === path || url.pathname === `${path}/events`)
+					reads.push(url);
+			});
+			await page.goto(`/observability/traces/${root.traceId}`);
+			await expect(page.getByTestId("stream-toggle")).toHaveAttribute(
+				"data-state",
+				"on-open",
+			);
+			await expect(page.getByTestId("span-row")).toHaveCount(1);
+			if (live) {
+				await expectDetail(page, await detailPage(request, root.traceId));
+				await postTrace(request, exportSpans(conflict));
+			}
+			const canonical = await detailPage(request, root.traceId);
+			expect(canonical.trace).toMatchObject({
+				name: root.name,
+				status: "error",
+				duration_ms: 8000,
+			});
+			expect(canonical.observations).toMatchObject([
+				{ name: root.name, status: "ok", duration_ms: 1000 },
+			]);
+			await expectDetail(page, canonical);
+			await page.getByTestId("open-trace-json").click();
+			const raw = JSON.parse(
+				await page.getByTestId("trace-raw-json").locator("pre").innerText(),
+			);
+			expect(raw.trace).toEqual(canonical.trace);
+			expect(raw.observations).toMatchObject([
+				{ name: root.name, status: "ok", duration_ms: 1000 },
+			]);
+			expect(reads.some((url) => url.pathname === `${path}/events`)).toBe(true);
+			expect(
+				reads.every(
+					(url) => url.searchParams.get("project_id") === E2E_PROJECT_ID,
+				),
+			).toBe(true);
+			expect(
+				reads
+					.filter((url) => url.pathname === path)
+					.map((url) => url.searchParams.get("cursor")),
+			).toEqual(live ? [null] : []);
+		});
+	}
 
 	test("live retry beyond page one keeps the scoped REST total and cursor", async ({
 		page,
