@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 
 const stream = vi.hoisted(() => ({
+	projectId: "11111111-1111-4111-8111-111111111111",
 	callbacks: null as null | {
 		onSnapshot: (message: {
 			observations: Array<Record<string, unknown>>;
@@ -19,11 +20,22 @@ const stream = vi.hoisted(() => ({
 	},
 }));
 
+vi.mock("../../src/components/ProjectProvider", () => ({
+	useOptionalProjectSelection: () => ({ selectedProjectId: stream.projectId }),
+}));
+
+vi.mock("../../src/lib/api", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../src/lib/api")>()),
+	getOwnFeedback: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("../../src/hooks/useTraceStream", () => ({
 	useTraceStream: (
 		_traceId: string,
 		callbacks: NonNullable<typeof stream.callbacks>,
+		projectId: string | null,
 	) => {
+		expect(projectId).toBe(stream.projectId);
 		stream.callbacks = callbacks;
 		return {
 			status: "open" as const,
@@ -103,7 +115,7 @@ describe("observation metadata API-to-dashboard contract", () => {
 						{
 							observation_id: "a".repeat(32),
 							trace_id: "0123456789abcdef0123456789abcdef",
-							project_id: "11111111-1111-4111-8111-111111111111",
+							project_id: stream.projectId,
 							parent_observation_id: null,
 							type: "generation",
 							name: "llm.generate",
@@ -124,7 +136,7 @@ describe("observation metadata API-to-dashboard contract", () => {
 		);
 
 		const response = await listObservations({
-			project_id: "11111111-1111-4111-111111111111",
+			project_id: stream.projectId,
 		});
 		expect(response.items[0]?.metadata).toEqual(METADATA);
 

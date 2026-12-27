@@ -239,7 +239,7 @@ export function TraceHeader({
 				<div>
 					<dt className="text-xs text-muted-foreground">Status</dt>
 					<dd
-						className="mt-1 flex items-center gap-1.5"
+						className="mt-1 flex flex-wrap items-center gap-1.5"
 						data-testid="trace-summary-status"
 					>
 						<Badge variant={status === "error" ? "destructive" : "secondary"}>
