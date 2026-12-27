@@ -47,7 +47,7 @@ User message
 
 The LLM call is maybe 30% of the actual behavior. The other 70% is routing, tools, prompts, guardrails, and business logic — all of which change independently and can regress independently.
 
-Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to attach numeric, boolean, or categorical results from your own evaluator to a trace or observation. Publishing a score does not require a Glasshouse-managed run, Dataset, SDK, or model provider. Full external run imports and comparisons remain in the [roadmap](docs/02-roadmap.md).
+Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. Full external run imports and comparisons remain in the [roadmap](docs/02-roadmap.md).
 
 ## Planned P4/P5 agent-platform vision (not current behavior)
 
@@ -349,7 +349,9 @@ The receiver supports OTLP/HTTP JSON and protobuf, plus an optional OTLP/gRPC li
 
 ### Check an answer and a tool call
 
-Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace and report `correctness` for the answer and `compliant` for the refund-policy Observation. Expand **API scores** beside **Trace** for the whole answer. Select the marked refund-policy row in **Waterfall** or **Tree** to see just that step’s results below the inspector’s details. **All API scores** opens both scopes together. `POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. These results describe what your evaluator reported; they do not change human feedback or managed Evaluation Run gates.
+Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace and report `correctness` for the answer and `compliant` for the refund-policy Observation. Expand **External scores** beside **Trace** for the whole answer. Select the marked refund-policy row in **Waterfall** or **Tree** to see just that step’s results below the inspector’s details. **All external scores** opens both scopes together.
+
+`POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. External scores describe what your evaluator reported. They are separate from human Feedback and trial measurements in an external run, and do not change managed Evaluation Run gates.
 
 ### Client code generation
 

@@ -128,7 +128,7 @@ async function login(page: Page) {
 	return { projectId, headers, record, holdRead };
 }
 
-test("discovers exact targets in Waterfall and Tree without opening all scores", async ({
+test("discovers exact targets in Waterfall and Tree without opening all external scores", async ({
 	page,
 }) => {
 	const { projectId, headers, record } = await login(page);
@@ -184,19 +184,39 @@ test("discovers exact targets in Waterfall and Tree without opening all scores",
 	});
 	const row = (i: number) =>
 		page.locator(`[role=treeitem][data-observation-id="${spans[i]!.spanId}"]`);
-	const marker = page.getByRole("img", { name: "Has API scores", exact: true });
-	const trace = page.getByRole("button", { name: "Trace API scores" });
-	const results = page.getByRole("region", { name: "Trace API scores" });
+	const marker = page.getByRole("img", {
+		name: "Has external scores",
+		exact: true,
+	});
+	const trace = page.getByRole("button", {
+		name: "Trace external scores",
+		exact: true,
+	});
+	const all = page.getByRole("button", {
+		name: "All external scores",
+		exact: true,
+	});
+	const results = page.getByRole("region", {
+		name: "Trace external scores",
+		exact: true,
+	});
 	const inspector = page.getByTestId("observation-detail");
-	const detail = inspector.getByRole("region", { name: /API scores/ });
+	const detail = inspector.getByRole("region", { name: /External scores/ });
 	const disclosure = detail.getByRole("button", {
-		name: "API scores for this observation",
+		name: "External scores for this observation",
+		exact: true,
 	});
 	for (const width of [1440, 375, 320]) {
 		await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
 		reads.length = probes.length = 0;
 		await page.goto(`/observability/traces/${traceId}`);
 		await expect(trace).toHaveAttribute("aria-expanded", "false");
+		await expect(trace).toHaveText("External scores");
+		await expect(all).toHaveText("All external scores");
+		for (const button of [trace, all]) {
+			await expect(button).toBeInViewport({ ratio: 1 });
+			await expectFits(button, width);
+		}
 		await expectFirstBar(page, width);
 		await expect(marker).toHaveCount(2);
 		await expect(row(1).locator(marker)).toBeVisible();
@@ -228,6 +248,8 @@ test("discovers exact targets in Waterfall and Tree without opening all scores",
 		if (width === 1440) await bar.click();
 		else await bar.tap();
 		await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+		await expect(disclosure).toHaveText("External scores");
+		await expectFits(disclosure, width);
 		await expect(detail).toContainText("compliant");
 		await expect(detail).toContainText("false");
 		await expect(detail).not.toContainText(/correctness|matched/);
@@ -237,9 +259,12 @@ test("discovers exact targets in Waterfall and Tree without opening all scores",
 		).toBe(before);
 		if (width === 1440) await expectStableFocus(bar);
 		else {
-			await inspector
-				.getByRole("button", { name: /View span API scores/ })
-				.tap();
+			const jump = inspector.getByRole("button", {
+				name: /View span external scores/,
+			});
+			await expect(jump).toHaveText("View span external scores ↓");
+			await expectFits(jump, width);
+			await jump.tap();
 			await expectStableFocus(disclosure);
 			await expect(detail.getByText("compliant")).toBeInViewport({ ratio: 1 });
 		}
@@ -247,6 +272,10 @@ test("discovers exact targets in Waterfall and Tree without opening all scores",
 		await expect(page.getByTestId("waterfall-bar")).toHaveCount(0);
 		await expect(marker).toHaveCount(2);
 		await expect(row(1).locator(marker)).toBeVisible();
+		await expect(row(1).locator(marker)).toHaveAttribute(
+			"title",
+			"Has external scores",
+		);
 		await expect(row(2).locator(marker)).toBeVisible();
 		await row(2).press("Enter");
 		await expect(detail.getByRole("listitem")).toHaveCount(5);
@@ -255,7 +284,7 @@ test("discovers exact targets in Waterfall and Tree without opening all scores",
 		await expectStableFocus(row(2));
 		await row(0).tap();
 		await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-		await expect(detail).not.toContainText(/matched|No API scores/);
+		await expect(detail).not.toContainText(/matched|No external scores/);
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expectFits(page.getByRole("main"), width);
 		expect(reads.map((query) => query.get("observation_id"))).toEqual([
@@ -306,11 +335,11 @@ for (const mode of ["Waterfall", "Tree"]) {
 		if (mode === "Tree")
 			await page.getByRole("button", { name: "Tree", exact: true }).click();
 		const row = page.getByRole("treeitem");
-		const marker = row.getByRole("img", { name: "Has API scores" });
+		const marker = row.getByRole("img", { name: "Has external scores" });
 		const inspector = page.getByTestId("observation-detail");
-		const detail = inspector.getByRole("region", { name: /API scores/ });
+		const detail = inspector.getByRole("region", { name: /External scores/ });
 		const disclosure = detail.getByRole("button", {
-			name: "API scores for this observation",
+			name: "External scores for this observation",
 		});
 		await expect(row).toHaveAttribute("aria-selected", "true");
 		await expect(row).toHaveAttribute("data-observation-id", spanId);
@@ -319,7 +348,7 @@ for (const mode of ["Waterfall", "Tree"]) {
 		expect(reads).toEqual([]);
 		await disclosure.click();
 		await expect(detail).toContainText(
-			"No API scores yet for this observation.",
+			"No external scores yet for this observation.",
 		);
 		const target = { trace_id: traceId, observation_id: spanId };
 		const query = { project_id: projectId, ...target, limit: "5" };
@@ -359,14 +388,14 @@ for (const mode of ["Waterfall", "Tree"]) {
 		});
 		await page.getByTestId("refresh-trace").click();
 		await expect(
-			page.getByRole("button", { name: "Trace API scores" }),
+			page.getByRole("button", { name: "Trace external scores" }),
 		).toHaveAttribute("aria-expanded", "false");
 		await expect(disclosure).toHaveAttribute("aria-expanded", "false");
 		expect(reads).toEqual([query, query]);
 	});
 }
 
-test("a support response and its refund check have API scores independent of feedback", async ({
+test("a support response and its refund check have external scores independent of feedback", async ({
 	page,
 }) => {
 	test.setTimeout(60000);
@@ -400,19 +429,26 @@ test("a support response and its refund check have API scores independent of fee
 	await expect(page.getByTestId("trace-header")).toContainText(traceId);
 	const trigger = page
 		.getByTestId("trace-header")
-		.getByRole("button", { name: "All API scores", exact: true });
-	const panel = page.getByRole("dialog", { name: "API scores" });
-	const dismiss = panel.getByRole("button", { name: "Close API scores" });
+		.getByRole("button", { name: "All external scores", exact: true });
+	const panel = page.getByRole("dialog", {
+		name: "External scores",
+		exact: true,
+	});
+	const dismiss = panel.getByRole("button", { name: "Close external scores" });
 	const inspector = page.getByTestId("observation-detail");
-	const scoped = inspector.getByRole("region", { name: /API scores/ });
+	const scoped = inspector.getByRole("region", { name: /External scores/ });
 	const disclosure = inspector.getByRole("button", {
-		name: "API scores for this observation",
+		name: "External scores for this observation",
 	});
 	await expect(disclosure).toHaveAttribute("aria-expanded", "false");
 	await disclosure.click();
-	await expect(scoped).toContainText("No API scores yet for this observation.");
+	await expect(scoped).toContainText(
+		"No external scores yet for this observation.",
+	);
 	await trigger.press("Enter");
-	await expect(panel).toContainText("No API scores yet");
+	await expect(panel).toContainText(
+		"No external scores yet for this trace or its observations.",
+	);
 	await expect(dismiss).toBeFocused();
 	for (const score of [
 		{
@@ -503,7 +539,7 @@ test("a support response and its refund check have API scores independent of fee
 	await page.keyboard.press("Escape");
 	await expectStableFocus(trigger);
 	await expect(
-		lookupRow.getByRole("img", { name: "Has API scores" }),
+		lookupRow.getByRole("img", { name: "Has external scores" }),
 	).toBeVisible();
 	await close.click();
 	await trigger.press("Enter");
@@ -690,15 +726,20 @@ test("a failed refresh keeps score focus inside the dialog for Escape and retry"
 	await page.goto(`/observability/traces/${traceId}`);
 	const trigger = page
 		.getByTestId("trace-header")
-		.getByRole("button", { name: "All API scores", exact: true });
-	const panel = page.getByRole("dialog", { name: "API scores" });
+		.getByRole("button", { name: "All external scores", exact: true });
+	const panel = page.getByRole("dialog", {
+		name: "External scores",
+		exact: true,
+	});
 	const view = panel.getByRole("button", { name: "Open span: refund-policy" });
 	const refresh = panel.getByRole("button", { name: "Refresh scores" });
 	const retry = panel.getByRole("button", { name: "Retry scores" });
 	const alert = panel.getByRole("alert");
 
 	const initial = await holdRead(traceId, () => trigger.press("Enter"));
-	await expect(panel.getByRole("status")).toHaveText("Loading API scores…");
+	await expect(panel.getByRole("status")).toHaveText(
+		"Loading external scores…",
+	);
 	await expect(panel.getByRole("listitem")).toHaveCount(0);
 	await expect(refresh).toBeDisabled();
 	await initial.continue();
@@ -714,7 +755,7 @@ test("a failed refresh keeps score focus inside the dialog for Escape and retry"
 			status: 503,
 			json: { code: "SERVICE_UNAVAILABLE" },
 		});
-		await expect(alert).toContainText("Could not load API scores.");
+		await expect(alert).toContainText("Could not load external scores.");
 		await expect(retry).toBeEnabled();
 		await expect.soft(view).toBeFocused();
 	}
@@ -777,11 +818,11 @@ test("long results scroll inside the dialog without displacing the waterfall", a
 			inspector.getByRole("button", { name: "Thumbs up Observation" }),
 		).toBeEnabled();
 		const bar = page.getByTestId("waterfall-bar").first();
-		await expect(page.getByRole("img", { name: "Has API scores" })).toHaveCount(
-			1,
-		);
 		await expect(
-			page.getByRole("button", { name: "Trace API scores" }),
+			page.getByRole("img", { name: "Has external scores" }),
+		).toHaveCount(1);
+		await expect(
+			page.getByRole("button", { name: "Trace external scores" }),
 		).toHaveCount(0);
 		await expectFirstBar(page, width);
 		expect(reads).toEqual([]);
@@ -808,9 +849,16 @@ test("long results scroll inside the dialog without displacing the waterfall", a
 		await expectFirstBar(page, width);
 		const before = await bar.boundingBox();
 		await page
-			.getByRole("button", { name: "All API scores", exact: true })
+			.getByRole("button", { name: "All external scores", exact: true })
 			.tap();
-		const dialog = page.getByRole("dialog", { name: "API scores" });
+		const dialog = page.getByRole("dialog", {
+			name: "External scores",
+			exact: true,
+		});
+		await expectFits(
+			dialog.getByRole("heading", { name: "External scores", exact: true }),
+			width,
+		);
 		await dialog.getByRole("button", { name: "Load more scores" }).tap();
 		await expect(dialog.getByText(category)).toHaveCount(6);
 		await dialog.getByText("Provenance").last().tap();
@@ -820,7 +868,7 @@ test("long results scroll inside the dialog without displacing the waterfall", a
 		await expectFits(dialog, width);
 		await expect(dialog).toBeInViewport({ ratio: 1 });
 		await expect(
-			dialog.getByRole("button", { name: "Close API scores" }),
+			dialog.getByRole("button", { name: "Close external scores" }),
 		).toBeInViewport({ ratio: 1 });
 		expect(await bar.boundingBox()).toEqual(before);
 		await dialog
@@ -828,7 +876,7 @@ test("long results scroll inside the dialog without displacing the waterfall", a
 			.last()
 			.tap();
 		await expectStableFocus(inspector.getByRole("heading", { name }));
-		await inspector.getByRole("button", { name: /API scores/ }).tap();
+		await inspector.getByRole("button", { name: /External scores/ }).tap();
 		await expect(inspector.getByText(category)).toHaveCount(5);
 		await expectFits(inspector, width);
 		await expectFits(page.getByRole("main"), width);
@@ -885,10 +933,13 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 	});
 	await page.goto(`/observability/traces/${traceId}`);
 	const trigger = page.getByRole("button", {
-		name: "All API scores",
+		name: "All external scores",
 		exact: true,
 	});
-	const panel = page.getByRole("dialog", { name: "API scores" });
+	const panel = page.getByRole("dialog", {
+		name: "External scores",
+		exact: true,
+	});
 	const view = panel.getByRole("button", { name: /Open span/ });
 	const inspector = page.getByTestId("observation-detail");
 	const row = page.getByRole("treeitem", { name: last.name });
@@ -924,7 +975,7 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 	]);
 	await expect(panel).toHaveCount(0);
 	await expectStableFocus(inspector.getByRole("heading", { name: last.name }));
-	await inspector.getByRole("button", { name: /API scores/ }).click();
+	await inspector.getByRole("button", { name: /External scores/ }).click();
 	await expect(inspector).toContainText("late-step");
 	await expect(row).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByTestId("span-row")).toHaveCount(8);
@@ -935,7 +986,9 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 	await selector.selectOption(original);
 	await expect(page.getByTestId("trace-not-found")).toBeVisible();
 	await trigger.click();
-	await expect(panel).toContainText("No API scores yet");
+	await expect(panel).toContainText(
+		"No external scores yet for this trace or its observations.",
+	);
 	await expect(page.getByText("late-step")).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	await selector.selectOption(projectId);

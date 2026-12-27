@@ -337,7 +337,7 @@ An experimental image-only Compose bundle under `deploy/snapshot` accepts operat
 
 New human feedback is attributed from the trusted authorization Actor, never a client-supplied author. A PostgreSQL unique index separates trace from Observation targets and serializes duplicate Actor/Project/target inserts; current-feedback reads reauthorize the Project and filter to that Actor. Legacy feedback authors are unknown and are not guessed or deduplicated. Project-scoped idempotency keys cannot replay another Actor's record, including unattributed legacy records. Feedback remains evidence, not ground truth or an automatic Dataset/deployment change.
 
-#### Externally submitted API scores
+#### External scores on traces and observations
 
 `/v1/scores` accepts untrusted evidence from product principals, never OTLP-only credentials. The Project, telemetry IDs, evaluator/version, category and value are claims. The server derives Organization and durable Actor from authentication. Reads require active `product_read`; submissions, conflicts and replays require active `curation_write`. Cookie precedence, CSRF and the credential/session fence apply. PostgreSQL locks membership before Project, both for replay lookup and again at commit. A unique Organization/Project/Actor/key-digest constraint and immutable row bind a retry to one normalized request. A cursor checksum detects filter changes; it is not a signature or an access grant. Reads always scope the cursor row and results independently.
 

@@ -163,13 +163,13 @@ export function TraceHeader({
 								variant="ghost"
 								size="sm"
 								className="h-6! gap-1! px-1!"
-								aria-label="Trace API scores"
+								aria-label="Trace external scores"
 								aria-controls={scoresId}
 								aria-expanded={scoresOpen}
 								onClick={() => setScoresOpen((open) => !open)}
 							>
 								<LuListChecks aria-hidden="true" className="size-3.5" />
-								API scores
+								External scores
 								<LuChevronDown
 									aria-hidden="true"
 									className={cn("size-3", scoresOpen && "rotate-180")}

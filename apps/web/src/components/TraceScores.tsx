@@ -43,7 +43,7 @@ type ScoreScope = {
 export function TraceOnlyScores(props: ScoreScope) {
 	return (
 		<section
-			aria-label="Trace API scores"
+			aria-label="Trace external scores"
 			className="max-h-72 overflow-y-auto overscroll-contain border-t pt-2 [overflow-wrap:anywhere]"
 		>
 			<ScoreResults {...props} traceOnly />
@@ -73,12 +73,12 @@ export function ObservationScores({
 				type="button"
 				variant="ghost"
 				className="w-full min-h-11 justify-between! px-2!"
-				aria-label="API scores for this observation"
+				aria-label="External scores for this observation"
 				aria-expanded={expanded}
 				aria-controls={content}
 				onClick={() => onExpandedChange(!expanded)}
 			>
-				API scores
+				External scores
 				<LuChevronDown
 					aria-hidden="true"
 					className={cn(
@@ -119,13 +119,13 @@ export function TraceScores({ onDismiss, ...props }: TraceScoreProps) {
 			>
 				<div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-6">
 					<h2 id={title} className="text-lg font-semibold">
-						API scores
+						External scores
 					</h2>
 					<Button
 						type="button"
 						variant="ghost"
 						size="icon"
-						aria-label="Close API scores"
+						aria-label="Close external scores"
 						onClick={onDismiss}
 					>
 						<LuX className="size-4" aria-hidden="true" />
@@ -322,18 +322,18 @@ function ScoreResults({
 			</div>
 			{scores.isError && (
 				<p role="alert" className="text-destructive">
-					Could not load API scores.
+					Could not load external scores.
 					{items.length > 0 && " Showing previously loaded scores."}
 				</p>
 			)}
-			{scores.isPending && <p role="status">Loading API scores…</p>}
+			{scores.isPending && <p role="status">Loading external scores…</p>}
 			{empty && !isFetching && (
 				<p className="text-muted-foreground">
 					{observationId
-						? "No API scores yet for this observation."
+						? "No external scores yet for this observation."
 						: traceOnly
-							? "No API scores yet for this trace."
-							: "No API scores yet for this trace or its observations."}
+							? "No external scores yet for this trace."
+							: "No external scores yet for this trace or its observations."}
 				</p>
 			)}
 			{items.length > 0 && (

@@ -31,7 +31,7 @@ const errors = {
 	404: error("Project, operation, target or score unavailable"),
 };
 const ok = {
-	description: "API score",
+	description: "External score",
 	content: { "application/json": { schema: Score } },
 };
 function scope(c: Context, projectId: string) {
@@ -52,7 +52,7 @@ export const createScore = createRoute({
 	method: "post",
 	path: "/v1/scores",
 	tags: [tag],
-	summary: "Record an API score",
+	summary: "Record an external score",
 	description:
 		"Requires curation_write in an active Project, not an ingestion credential. Maximum 4096 JSON bytes. A new key requires visible telemetry in that Project, including the exact parent trace for an Observation. Same Actor and Project retries compare the typed request without rechecking telemetry. No metadata or caller-supplied provenance.",
 	request: {
@@ -111,13 +111,13 @@ export const getScorePresence = createRoute({
 	method: "get",
 	path: "/v1/scores/targets/presence",
 	tags: [tag],
-	summary: "Check for API scores on a Trace and specified Observations",
+	summary: "Check for external scores on a Trace and specified Observations",
 	description:
-		"Requires product_read. Returns whether the Trace itself has API scores and only requested Observation IDs with their own scores. Does not check telemetry availability.",
+		"Requires product_read. Returns whether the Trace itself has external scores and only requested Observation IDs with their own scores. Does not check telemetry availability.",
 	request: { query: ScorePresenceQuery },
 	responses: {
 		200: {
-			description: "Exact API score presence",
+			description: "Exact external score presence",
 			content: { "application/json": { schema: ScorePresence } },
 		},
 		...errors,
@@ -145,7 +145,7 @@ export const getScore = createRoute({
 	method: "get",
 	path: "/v1/scores/{id}",
 	tags: [tag],
-	summary: "Get an API score in an active Project",
+	summary: "Get an external score in an active Project",
 	request: { params: IdParam, query: ScoreProject },
 	responses: { 200: ok, ...errors },
 });
@@ -168,7 +168,7 @@ export const listScores = createRoute({
 	method: "get",
 	path: "/v1/scores",
 	tags: [tag],
-	summary: "List API scores in an active Project",
+	summary: "List external scores in an active Project",
 	description:
 		"Requires product_read. Exact, case-sensitive filters. trace_id includes Observation scores unless target_type=trace. observation_id requires trace_id. Newest first, then descending score ID. Reuse next_cursor only with the same Project and filters. Live traversal, not a snapshot.",
 	request: { query: ScoreListQuery },

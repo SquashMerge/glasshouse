@@ -517,7 +517,7 @@ function TraceDetailPageContent({
 				onClick={() => setScoresOpen(true)}
 			>
 				<LuListChecks className="size-3.5" aria-hidden="true" />
-				All API scores
+				All external scores
 			</Button>
 			{scoresOpen && (
 				<TraceScores

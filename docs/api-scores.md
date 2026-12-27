@@ -1,6 +1,8 @@
-# Report a score from your own evaluator
+# Submit external scores from your own evaluator
 
-Use this when your support assistant already emits traces and a separate check evaluates the answer or a particular step. A score records what the writer **reported**. Glasshouse checks authorization, request shape and target visibility, not that the evaluator ran or was correct. You do not need a Dataset, managed Evaluation Run, SDK or model provider.
+Use the Scores API to submit external scores for an existing trace or one of its observations (spans). For example, you can check a support assistant’s whole answer and separately score the step that applied a refund policy.
+
+An external score records what the writer **reported**. Glasshouse checks authorization, request shape and target visibility, not that the evaluator ran or was correct. You do not need a Dataset, managed Evaluation Run, SDK or model provider.
 
 ## Try it with synthetic data
 
@@ -56,15 +58,15 @@ print("Verified both scores. Open /observability/traces/" + trace)
 
 ## Inspect the result
 
-Select the same Project and open the printed path in the dashboard. The trace opens on its metadata and **Waterfall**. Expand **API scores** beside **Trace** to see just `correctness` for the whole trace. This is independent of the root span.
+Select the same Project and open the printed path in the dashboard. The trace opens on its metadata and **Waterfall**. Expand **External scores** beside **Trace** to see just `correctness` for the whole trace. This is independent of the root span.
 
-In **Waterfall** or **Tree**, the checklist icon (**Has API scores**) marks a span with its own reports, not a passing result. Select `refund-policy` using its row or bar, even if the inspector already shows it. Its **API scores** open below the detail tabs: `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. On narrow screens use **View span API scores** to jump there. The viewer checks targets in batches as you browse; no mark is not proof that no scores exist. You can always expand the inspector’s **API scores** manually.
+In **Waterfall** or **Tree**, the checklist icon (**Has external scores**) marks a span with its own reports, not a passing result. Select `refund-policy` using its row or bar, even if the inspector already shows it. Its **External scores** open below the detail tabs: `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. On narrow screens use **View span external scores** to jump there. The viewer checks targets in batches as you browse; no mark is not proof that no scores exist. You can always expand the inspector’s **External scores** manually.
 
-Choose **All API scores** in the header for the trace and its Observations, even with the inspector closed. **Open span** closes the dialog and focuses that span’s inspector. Press **Escape** in the dialog or in an inspector opened this way to return to **All API scores**. In any results list, expand **Provenance** for the writer and time, **Refresh scores** after another submission, or **Load more scores** for older results. Refreshing scores or the trace also rechecks the markers. Human feedback is independent.
+Choose **All external scores** in the header for the trace and its Observations, even with the inspector closed. **Open span** closes the dialog and focuses that span’s inspector. Press **Escape** in the dialog or in an inspector opened this way to return to **All external scores**. In any results list, expand **Provenance** for the writer and time, **Refresh scores** after another submission, or **Load more scores** for older results. Refreshing scores or the trace also rechecks the markers.
 
 If newer scores push the focused result off the page, keyboard focus returns to **Refresh scores**. If a refresh or a request for older scores fails, the results already loaded stay visible. Choose **Retry scores** to repeat the failed request.
 
-If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. If the trace itself has expired, authorized Project readers can still open **All API scores** from **Trace not found**.
+If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. If the trace itself has expired, authorized Project readers can still open **All external scores** from **Trace not found**.
 
 This is a real write, not a dry run. Use a disposable Project, not a shared administrator password or an unattended integration. For screenshots, use only synthetic data and collapse provenance. Capture the trace header and waterfall separately from the scores dialog or expanded inspector. Exclude browser chrome, hosts, IPs, unrelated workspace content, account details, credentials, terminals and network tools. Review the crop before sharing.
 
@@ -79,4 +81,6 @@ This is a real write, not a dry run. Use a disposable Project, not a shared admi
 - `GET /v1/scores/targets/presence?project_id=…&trace_id=…&observation_ids=…` checks for reports without reading score pages. Supply up to 100 distinct comma-separated 16-character lowercase hex IDs, or omit `observation_ids` to check only the Trace. The response contains `trace_has_scores` (Trace target only) and `observation_ids` (only the requested Observations with their own scores). This is a live read, not a check for retained telemetry. Repeated selectors and duplicate or malformed IDs return **400**.
 - `GET /v1/traces/{id}?project_id=…&observation_id=…` reads telemetry, not scores. The optional `observation_id` selects exactly one retained observation in the authorized Project and parent trace, using the usual trace detail response and size limits. It returns **404** if unavailable, never a substitute step or a continuation cursor. Combining the selector with `cursor` returns **400**.
 
-Scores are append-only Project records, not [managed evidence](evaluation-run-evidence.md), trials, release gates or `human.feedback`. Telemetry expiry can remove a link without removing the score. Neither telemetry nor feedback retention deletes API scores. Archiving blocks access; permanent Project deletion removes its scores. Whole-instance backups can still contain them. Rolling back the API and view does not require dropping the additive table.
+External scores are standalone, append-only Project records. They are separate from trial measurements in an external run, [managed Evaluation Run evidence](evaluation-run-evidence.md) and human Feedback (`human.feedback`). They do not qualify for release gates.
+
+Telemetry expiry can remove a link without removing the score. Neither telemetry nor feedback retention deletes external scores. Archiving blocks access; permanent Project deletion removes its scores. Whole-instance backups can still contain them. Rolling back the API and view does not require dropping the additive table.

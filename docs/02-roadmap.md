@@ -298,10 +298,10 @@ configured-LLM target where appropriate.
 
 #### P3 — Externally reported evidence
 
-Teams that already run their own evaluators can start with the
-[Scores API and trace view](api-scores.md). This first slice accepts one
-typed result against an existing Trace or Observation. It records who
-submitted it and when, not proof of which check actually ran. No managed
+Teams that run their own evaluators can use the [Scores API](api-scores.md)
+to submit external scores and inspect them in the trace view. Each score is
+a standalone result for an existing Trace or Observation. Glasshouse records
+who submitted it and when, not proof of which check actually ran. No managed
 Run or Dataset is required. This contributes to #63 and #67 without
 completing their broader evaluation and comparison requirements.
 

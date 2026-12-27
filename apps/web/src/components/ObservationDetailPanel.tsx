@@ -395,7 +395,7 @@ export function ObservationDetailPanel({
 							className="px-0! xl:hidden"
 							onClick={onJumpToScores}
 						>
-							View span API scores ↓
+							View span external scores ↓
 						</Button>
 					)}
 					<p className="mt-1 font-mono text-xs text-muted-foreground">

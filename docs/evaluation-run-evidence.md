@@ -8,9 +8,9 @@ Evaluation Runs are inspectable records, not opaque pass percentages. A Run pins
 
 Evidence is read-time bounded. Sensitive-key redaction and size/depth limits always apply; the approved Project governance redaction policy adds its configured keys or all-text mode. A redaction indicator identifies fields affected and the byte bound. Do not treat the SSE event stream as an evidence page.
 
-## Scores reported outside a Run
+## External scores on traces and observations
 
-The [Scores API](api-scores.md) attaches a typed result to existing telemetry, not to a Run task. Even when the Trace came from a managed Run, an API score does not change the Run's evidence, comparison, approvals or gates. Glasshouse verifies the submitting Actor's scope, request shape and target visibility for a new write. It does not verify that the claimed evaluator ran or that its result is honest. These reports do not create human feedback or import external trials.
+The [Scores API](api-scores.md) attaches an external score to an existing Trace or Observation, not to a Run task. Even when the Trace came from a managed Run, an external score does not change the Run's evidence, comparison, approvals or gates. Glasshouse verifies the submitting Actor's scope, request shape and target visibility for a new write. It does not verify that the claimed evaluator ran or that its result is honest. These reports do not create human Feedback or import trial measurements from an external run.
 
 ## Client-reported introspection
 

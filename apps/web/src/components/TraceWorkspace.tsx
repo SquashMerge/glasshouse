@@ -679,8 +679,8 @@ export function TraceWorkspace({
 								{hasScores && (
 									<span
 										role="img"
-										aria-label="Has API scores"
-										title="Has API scores"
+										aria-label="Has external scores"
+										title="Has external scores"
 										className="shrink-0 text-muted-foreground"
 									>
 										<LuListChecks aria-hidden="true" className="size-3.5" />
@@ -721,7 +721,7 @@ export function TraceWorkspace({
 												width: `${Math.max(bar.widthPercent, 0.15)}%`,
 											}}
 											aria-description={
-												hasScores ? "Has API scores" : undefined
+												hasScores ? "Has external scores" : undefined
 											}
 											title={`${observationName(observation)}: ${formatDuration(observation.duration_ms)} (${String(observation.status)})`}
 											aria-label={`Select ${observationName(observation)} waterfall bar`}

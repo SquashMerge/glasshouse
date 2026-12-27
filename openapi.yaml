@@ -19900,7 +19900,7 @@ paths:
       security:
         - sessionCookie: []
         - basicAuth: []
-      summary: List API scores in an active Project
+      summary: List external scores in an active Project
       tags:
         - scores
     post:
@@ -19979,12 +19979,12 @@ paths:
         - csrfHeader: []
           sessionCookie: []
         - basicAuth: []
-      summary: Record an API score
+      summary: Record an external score
       tags:
         - scores
   /v1/scores/targets/presence:
     get:
-      description: Requires product_read. Returns whether the Trace itself has API scores and only requested Observation IDs with their own scores. Does not check telemetry availability.
+      description: Requires product_read. Returns whether the Trace itself has external scores and only requested Observation IDs with their own scores. Does not check telemetry availability.
       parameters:
         - in: query
           name: project_id
@@ -20013,7 +20013,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScorePresence'
-          description: Exact API score presence
+          description: Exact external score presence
         '400':
           content:
             application/json:
@@ -20035,7 +20035,7 @@ paths:
       security:
         - sessionCookie: []
         - basicAuth: []
-      summary: Check for API scores on a Trace and specified Observations
+      summary: Check for external scores on a Trace and specified Observations
       tags:
         - scores
   /v1/scores/{id}:
@@ -20060,7 +20060,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Score'
-          description: API score
+          description: External score
         '400':
           content:
             application/json:
@@ -20082,7 +20082,7 @@ paths:
       security:
         - sessionCookie: []
         - basicAuth: []
-      summary: Get an API score in an active Project
+      summary: Get an external score in an active Project
       tags:
         - scores
   /v1/traces:
