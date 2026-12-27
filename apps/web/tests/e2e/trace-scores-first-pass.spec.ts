@@ -80,14 +80,33 @@ async function login(page: Page) {
 		expect(await read.json()).toEqual(saved);
 		return saved as ApiScore;
 	}
-	return { projectId, headers, record };
+	async function holdRead(traceId: string, action: () => Promise<void>) {
+		const held = Promise.withResolvers<Route>();
+		await page.route(
+			(url) =>
+				url.pathname === "/v1/scores" &&
+				url.searchParams.get("project_id") === projectId &&
+				url.searchParams.get("trace_id") === traceId &&
+				url.searchParams.get("limit") === "5" &&
+				!url.searchParams.has("observation_id") &&
+				!url.searchParams.has("cursor"),
+			(route, request) => {
+				if (request.method() !== "GET") return route.continue();
+				held.resolve(route);
+			},
+			{ times: 1 },
+		);
+		await action();
+		return held.promise;
+	}
+	return { projectId, headers, record, holdRead };
 }
 
 test("a support response and its refund check have API scores independent of feedback", async ({
 	page,
 }) => {
 	test.setTimeout(60000);
-	const { projectId, headers, record } = await login(page);
+	const { projectId, headers, record, holdRead } = await login(page);
 	const traceId = hex(16);
 	const spanId = hex(8);
 	const lookupId = hex(8);
@@ -193,12 +212,24 @@ test("a support response and its refund check have API scores independent of fee
 		value: { type: "categorical", value: "matched" },
 	});
 	const refresh = panel.getByRole("button", { name: "Refresh scores" });
-	await refresh.click();
+	async function refreshWithFocusOn(...controls: Locator[]) {
+		await expect(dismiss).toBeFocused();
+		await page.keyboard.press("Tab");
+		await expect(refresh).toBeFocused();
+		const request = await holdRead(traceId, () => page.keyboard.press("Enter"));
+		const response = await request.fetch();
+		expect(response.status()).toBe(200);
+		for (const control of controls) {
+			await page.keyboard.press("Tab");
+			await expect(control).toBeFocused();
+		}
+		await request.fulfill({ response });
+	}
+	await refreshWithFocusOn(openRefund);
 	await expect(panel.getByRole("listitem")).toHaveCount(3);
-	const view = panel
-		.getByRole("listitem")
-		.filter({ hasText: "order-status" })
-		.getByRole("button", { name: /Open span/ });
+	await expectStableFocus(openRefund);
+	const order = panel.getByRole("listitem").filter({ hasText: "order-status" });
+	const view = order.getByRole("button", { name: /Open span/ });
 	const close = inspector.getByRole("button", { name: "Close inspector" });
 	const heading = inspector.getByRole("heading", { name: "order-lookup" });
 	const refundRow = page.getByRole("treeitem", { name: /refund-policy/ });
@@ -318,10 +349,15 @@ test("a support response and its refund check have API scores independent of fee
 			value: { type: "numeric", value: i },
 		});
 	}
-	await refresh.click();
+	const provenance = order.getByText("Provenance");
+	await refreshWithFocusOn(view, provenance);
 	await expect(panel.getByRole("listitem")).toHaveCount(5);
 	await expect(panel).not.toContainText("order-status");
-	await dismiss.click();
+	await expect(provenance).toHaveCount(0);
+	await expectStableFocus(refresh);
+	await page.keyboard.press("Escape");
+	await expect(panel).toHaveCount(0);
+	await expectStableFocus(trigger);
 	await page.getByRole("button", { name: "Tree", exact: true }).click();
 	await lookupRow.tap();
 	await disclosure.tap();
@@ -362,7 +398,7 @@ test("a support response and its refund check have API scores independent of fee
 test("a failed refresh keeps score focus inside the dialog for Escape and retry", async ({
 	page,
 }) => {
-	const { projectId, headers, record } = await login(page);
+	const { projectId, headers, record, holdRead } = await login(page);
 	const traceId = hex(16);
 	const spanId = hex(8);
 	const ingest = await page.request.post("/v1/traces", {
@@ -385,26 +421,7 @@ test("a failed refresh keeps score focus inside the dialog for Escape and retry"
 	const retry = panel.getByRole("button", { name: "Retry scores" });
 	const alert = panel.getByRole("alert");
 
-	async function holdRead(action: () => Promise<void>) {
-		const held = Promise.withResolvers<Route>();
-		await page.route(
-			(url) =>
-				url.pathname === "/v1/scores" &&
-				url.searchParams.get("project_id") === projectId &&
-				url.searchParams.get("trace_id") === traceId &&
-				!url.searchParams.has("observation_id") &&
-				!url.searchParams.has("cursor"),
-			(route, request) => {
-				if (request.method() !== "GET") return route.continue();
-				held.resolve(route);
-			},
-			{ times: 1 },
-		);
-		await action();
-		return held.promise;
-	}
-
-	const initial = await holdRead(() => trigger.press("Enter"));
+	const initial = await holdRead(traceId, () => trigger.press("Enter"));
 	await expect(panel.getByRole("status")).toHaveText("Loading API scores…");
 	await expect(panel.getByRole("listitem")).toHaveCount(0);
 	await expect(refresh).toBeDisabled();
@@ -414,7 +431,7 @@ test("a failed refresh keeps score focus inside the dialog for Escape and retry"
 		await expect(view).toHaveAccessibleDescription(`Observation ${spanId}`);
 		await page.keyboard.press("Tab");
 		await expect(refresh).toBeFocused();
-		const request = await holdRead(() => page.keyboard.press("Enter"));
+		const request = await holdRead(traceId, () => page.keyboard.press("Enter"));
 		await page.keyboard.press("Tab");
 		await expect(view).toBeFocused();
 		await request.fulfill({

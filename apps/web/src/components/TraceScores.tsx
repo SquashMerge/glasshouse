@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { LuArrowRight, LuChevronDown, LuRefreshCw, LuX } from "react-icons/lu";
 import { listTraceScores } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -209,6 +209,23 @@ function ScoreResults({
 		if (row instanceof HTMLElement) row.focus();
 		else refresh.current?.focus();
 	}, [scores.isFetching, scores.isError, items.length]);
+	const removedFocus = useRef<Element | null>(null);
+	const trackRow = useCallback((row: HTMLLIElement | null) => {
+		if (!row) return;
+		return () => {
+			// Snapshot before removal: Chromium can fire blur while the row is still connected.
+			const active = document.activeElement;
+			if (row.contains(active)) removedFocus.current = active;
+		};
+	}, []);
+	useLayoutEffect(() => {
+		const removed = removedFocus.current;
+		removedFocus.current = null;
+		if (!removed || removed.isConnected) return;
+		const active = document.activeElement;
+		if (active === document.body || active === document.documentElement)
+			refresh.current?.focus();
+	}, [scores.data]);
 	const view: ViewObservation | undefined =
 		onViewObservation &&
 		((targetId, scoreId) => {
@@ -267,6 +284,7 @@ function ScoreResults({
 					{items.map((score) => (
 						<li
 							key={score.id}
+							ref={trackRow}
 							tabIndex={-1}
 							className={cn(
 								"grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-3 last:pb-0 focus-visible:outline-2 focus-visible:outline-ring [overflow-wrap:anywhere]",
