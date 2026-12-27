@@ -146,17 +146,52 @@ test("external runs retain indexed evidence, live trace scope and Project isolat
 			attempt.received_at,
 		);
 	await history.locator("summary").press("Enter");
+	const traceEvents = () =>
+		calls.filter((u) => u.pathname === `/v1/traces/${trace.trace_id}/events`);
+	const expectSelection = async (id: string) => {
+		await expect(
+			main.getByRole("treeitem", { selected: true }),
+		).toHaveAttribute("data-observation-id", id);
+		await expect(main.getByTestId("observation-detail")).toHaveAttribute(
+			"data-observation-id",
+			id,
+		);
+	};
 	await first.getByRole("link", { name: "Open trace" }).click();
 	await expect(page.getByTestId("trace-header")).toContainText(trace.trace_id);
-	await expect(page.getByTestId("observation-detail")).toHaveAttribute(
+	await expectSelection(trace.observation_id);
+	const traceUrl = page.url();
+	const root = main.getByRole("treeitem", { level: 1 });
+	const child = main.getByRole("treeitem", { level: 2 });
+	await expect(child).toHaveAttribute(
 		"data-observation-id",
 		trace.observation_id,
 	);
+	const rootId = (await root.getAttribute("data-observation-id"))!;
+	expect(rootId).toMatch(/^[a-f0-9]{16}$/);
+	expect(rootId).not.toBe(trace.observation_id);
+	await root.getByText("synthetic-routing", { exact: true }).click();
+	await expectSelection(rootId);
+	await root.press("ArrowDown");
+	await expect(child).toBeFocused();
+	await expectSelection(rootId);
+	await page.keyboard.press("Enter");
+	await expectSelection(trace.observation_id);
+	await root.getByTestId("waterfall-bar").click();
+	await expectSelection(rootId);
+	await expect(page).toHaveURL(traceUrl);
+	const initialStreams = traceEvents().length;
+	expect(initialStreams).toBeGreaterThan(0);
 	await page.goBack();
 	await expect(page).toHaveURL(detail);
 	await expect(first).toBeVisible();
 	await page.goForward();
+	await expect(page).toHaveURL(traceUrl);
 	await expect(page.getByTestId("trace-header")).toContainText(trace.trace_id);
+	await expectSelection(trace.observation_id);
+	expect(traceEvents().length).toBeGreaterThan(initialStreams);
+	for (const u of traceEvents())
+		expect(u.searchParams.getAll("project_id")).toEqual([project.id]);
 	await page.goBack();
 	await expect(first).toBeVisible();
 	for (const width of [1024, 375, 320]) {

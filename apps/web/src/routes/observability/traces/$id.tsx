@@ -101,6 +101,7 @@ export function TraceDetailPage() {
 			key={`${id}:${projectId ?? ""}`}
 			id={id}
 			searchStr={location.searchStr}
+			navigationKey={location.state?.__TSR_key}
 			projectId={projectId}
 			canCurate={canCurate}
 		/>
@@ -110,11 +111,13 @@ export function TraceDetailPage() {
 function TraceDetailPageContent({
 	id,
 	searchStr,
+	navigationKey,
 	projectId,
 	canCurate,
 }: {
 	id: string;
 	searchStr: string;
+	navigationKey: string | undefined;
 	projectId: string | null;
 	canCurate: boolean;
 }) {
@@ -123,6 +126,7 @@ function TraceDetailPageContent({
 		// TanStack quotes numeric-looking string IDs to preserve them as strings.
 		return span?.replace(/^"([a-f0-9]{16})"$/, "$1") ?? null;
 	}, [searchStr]);
+	const spanLinkConsumed = React.useRef(false);
 	const validId = TRACE_ID_REGEX.test(id);
 	const [model, setModel] = React.useState<TraceModel<TraceRow>>(() =>
 		createTraceModel<TraceRow>({ observations: [] }),
@@ -175,6 +179,7 @@ function TraceDetailPageContent({
 	}, []);
 
 	const selectObservation = React.useCallback((observationId: string) => {
+		spanLinkConsumed.current = true;
 		setSelectedObservationId(observationId);
 		setInspectorOpen(true);
 	}, []);
@@ -317,17 +322,24 @@ function TraceDetailPageContent({
 		[model],
 	);
 
+	// A fallback leaves the link pending for later pages; an explicit choice wins.
+	React.useEffect(() => {
+		spanLinkConsumed.current = false;
+	}, [navigationKey, spanDeepLink]);
+
 	React.useEffect(() => {
 		if (observations.length === 0) {
 			setSelectedObservationId(null);
 			return;
 		}
 		if (
+			!spanLinkConsumed.current &&
 			spanDeepLink &&
 			observations.some(
 				(observation) => observation.observation_id === spanDeepLink,
 			)
 		) {
+			spanLinkConsumed.current = true;
 			setSelectedObservationId(spanDeepLink);
 			return;
 		}
@@ -342,7 +354,7 @@ function TraceDetailPageContent({
 			observations.find((observation) => !observation.parent_observation_id) ??
 			observations[0];
 		setSelectedObservationId(root?.observation_id ?? null);
-	}, [observations, selectedObservationId, spanDeepLink]);
+	}, [navigationKey, observations, selectedObservationId, spanDeepLink]);
 
 	const selectedObservation = React.useMemo(
 		() =>
