@@ -776,11 +776,14 @@ test.describe("Logical trace readback", () => {
 		});
 	}
 
-	for (const loaded of [true, false]) {
-		test(`live detail reconciles a ${loaded ? "loaded page-two winner" : "previously unseen page-two losing retry"}`, async ({
-			page,
-			request,
-		}) => {
+	for (const scenario of [
+		"loaded page-two winner",
+		"previously unseen page-two losing retry",
+		"loaded page-two winner missed while paused",
+	]) {
+		test(`live detail reconciles a ${scenario}`, async ({ page, request }) => {
+			const loaded = scenario.startsWith("loaded");
+			const paused = scenario.endsWith("paused");
 			const { root, child, nanos } = splitTrace(`offpage-${hex(8)}`);
 			const earlier = Array.from({ length: 6 }, (_, i) => ({
 				...root,
@@ -820,17 +823,21 @@ test.describe("Logical trace readback", () => {
 				await expect(target).toContainText(loser.name);
 				await target.click();
 				await expect(target).toHaveAttribute("data-selected", "true");
+				await expect(page.getByTestId("trace-summary")).toContainText(
+					"1 error in loaded observations",
+				);
 			} else await expect(target).toHaveCount(0);
+			const toggle = page.getByTestId("stream-toggle-button");
+			if (paused) {
+				await toggle.click();
+				await expect(toggle).toHaveAttribute("aria-checked", "false");
+			}
 			const reads: URL[] = [];
 			page.on("request", (req) => {
 				if (new URL(req.url()).pathname === path)
 					reads.push(new URL(req.url()));
 			});
-			const reconciled = page.waitForResponse((res) =>
-				eventStreamRequest(path)(res.request()),
-			);
 			await postTrace(request, exportSpans(loaded ? winner : loser));
-			expect((await reconciled).status()).toBe(200);
 			const first = await detailPage(request, root.traceId);
 			expect(first.next_cursor).toBeTruthy();
 			const second = await detailPage(request, root.traceId, first.next_cursor);
@@ -838,6 +845,16 @@ test.describe("Logical trace readback", () => {
 				{ name: winner.name, status: "ok", observation_id: child.spanId },
 			]);
 			expect(first.trace).toMatchObject({ status: "error", duration_ms: 8000 });
+			if (paused) {
+				await expect(target).toContainText(loser.name);
+				expect(reads).toHaveLength(0);
+				const reopened = page.waitForResponse((res) =>
+					eventStreamRequest(`${path}/events`)(res.request()),
+				);
+				await toggle.click();
+				expect((await reopened).ok()).toBe(true);
+				await expect(next).toBeEnabled();
+			}
 			await expect(target).toContainText(winner.name);
 			await expectDetail(page, {
 				...first,
@@ -846,14 +863,26 @@ test.describe("Logical trace readback", () => {
 			await expect(page.getByTestId("trace-summary")).not.toContainText(
 				"error in loaded",
 			);
-			if (loaded) await expect(target).toHaveAttribute("data-selected", "true");
-			else await expect(next).toBeEnabled();
+			if (loaded) {
+				await expect(target).toHaveAttribute("data-selected", "true");
+				await page.getByRole("tab", { name: "Attributes" }).click();
+				await expect(page.getByTestId("observation-detail")).toContainText(
+					"verified",
+				);
+			} else await expect(next).toBeEnabled();
+			await expect(
+				page.getByText(/Loaded observations may be stale/),
+			).toHaveCount(0);
 			await page.getByTestId("open-trace-json").click();
 			const raw = JSON.parse(
 				await page.getByTestId("trace-raw-json").locator("pre").innerText(),
 			);
-			expect(raw.observations.at(-1)).toEqual(second.observations[0]);
+			expect(raw).toEqual({
+				trace: first.trace,
+				observations: [...first.observations, ...second.observations],
+			});
 			expect(reads).toHaveLength(1);
+			expect(reads[0]?.searchParams.get("project_id")).toBe(E2E_PROJECT_ID);
 			expect(reads[0]?.searchParams.get("observation_ids")).toBe(child.spanId);
 			expect(reads[0]?.searchParams.has("cursor")).toBe(false);
 		});

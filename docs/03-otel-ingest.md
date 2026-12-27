@@ -170,7 +170,9 @@ The detail header uses the logical Trace's name, status, start and duration, eve
 
 `GET /v1/traces/{id}?project_id=…&observation_ids=…` accepts one to seven distinct comma-separated lowercase 16-hex OTLP span IDs. It returns the same logical Trace with only matching canonical Observations, in normal detail order. Missing IDs are omitted. Do not combine this selector with a cursor. A batch that exceeds the 256 KiB response budget fails with `413` instead of returning a partial set; request fewer IDs.
 
-Live detail coalesces updates into one scoped lookup per burst, without advancing the user's cursor. After a partial snapshot, even a previously unseen ID may be an off-page retry, so the UI waits for the retained winner. With a complete snapshot, new IDs can appear immediately. On overflow or a failed check, the page warns that loaded data may be stale. Use **Refresh** to start again at the first page, then load any later pages you need.
+Live detail coalesces updates into one scoped lookup per burst, without advancing the user's cursor. After a partial snapshot, even a previously unseen ID may be an off-page retry, so the UI waits for the retained winner. With a complete snapshot, new IDs can appear immediately.
+
+On resume or reconnect, a complete snapshot replaces all loaded Observations. A partial snapshot supplies a fresh cursor. Glasshouse rechecks loaded rows outside that snapshot together with pending updates in one lookup of up to seven IDs. Those rows may be stale until the check finishes. If the set is too large or verification fails, use **Refresh** to discard the stale rows and cursor and start again at the first page, then load any later pages you need.
 
 When the window regains focus, trace detail is hidden while Glasshouse rechecks your session and Project access. If you return to the same identity and Project, your selected Observation and unsent feedback stay in the page. Changing identity or Project, losing Project access, or reloading the page discards those drafts.
 

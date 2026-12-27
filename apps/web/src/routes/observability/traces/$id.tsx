@@ -46,6 +46,14 @@ const MIN_WORKSPACE_WIDTH = 35;
 const MAX_WORKSPACE_WIDTH = 70;
 const SNAPSHOT_TIMEOUT_MS = 10_000;
 const LIVE_BATCH_SIZE = 7;
+const OTLP_SPAN_ID = /^[0-9a-f]{16}$/;
+
+function queueObservation(ids: Set<string>, id: string) {
+	if (ids.has(id)) return true;
+	if (ids.size >= LIVE_BATCH_SIZE) return false;
+	ids.add(id);
+	return true;
+}
 
 function clampWorkspaceWidth(value: number): number {
 	return Math.min(
@@ -140,6 +148,10 @@ function TraceDetailPageContent({
 	const [model, setModel] = React.useState<TraceModel<TraceRow>>(() =>
 		createTraceModel<TraceRow>({ observations: [] }),
 	);
+	const loaded = React.useRef(model);
+	React.useLayoutEffect(() => {
+		loaded.current = model;
+	}, [model]);
 	const [notFound, setNotFound] = React.useState(false);
 	const [recordingStatus, setRecordingStatus] = React.useState<
 		"recording" | "complete"
@@ -166,7 +178,7 @@ function TraceDetailPageContent({
 	const pendingIds = React.useRef(new Set<string>());
 	const partialHistory = React.useRef(false);
 	const [reloadRequired, setReloadRequired] = React.useState(false);
-	const restart = React.useRef(false);
+	const [checkingRetained, setCheckingRetained] = React.useState(false);
 
 	const [nextCursor, setNextCursor] = React.useState<string | null>(null);
 	const [loadingMore, setLoadingMore] = React.useState(false);
@@ -222,14 +234,10 @@ function TraceDetailPageContent({
 			pendingIds.current = new Set();
 			const restore = () => {
 				for (const key of batch) {
-					if (
-						pendingIds.current.size === LIVE_BATCH_SIZE &&
-						!pendingIds.current.has(key)
-					) {
+					if (!queueObservation(pendingIds.current, key)) {
 						setReloadRequired(true);
 						break;
 					}
-					pendingIds.current.add(key);
 				}
 			};
 			signal.addEventListener("abort", restore);
@@ -244,7 +252,10 @@ function TraceDetailPageContent({
 				if (
 					batch.size &&
 					(page.observations.length !== batch.size ||
-						page.observations.some((row) => !batch.has(row.observation_id)))
+						[...batch].some(
+							(id) =>
+								!page.observations.some((row) => row.observation_id === id),
+						))
 				)
 					throw new Error("Incomplete live detail");
 				mergePage(page, sequence);
@@ -252,6 +263,7 @@ function TraceDetailPageContent({
 				if (!signal.aborted) setReloadRequired(true);
 			} finally {
 				signal.removeEventListener("abort", restore);
+				if (!signal.aborted) setCheckingRetained(false);
 			}
 		},
 	);
@@ -297,22 +309,36 @@ function TraceDetailPageContent({
 				refresh.cancel();
 				pageRequest.current?.abort();
 				setLoadingMore(false);
-				const reconnectSnapshot =
-					receivedSnapshotRef.current && !restart.current;
-				restart.current = false;
 				rowSequences.current.clear();
 				partialHistory.current = Boolean(
 					snapshot.snapshot_truncated ||
 						snapshot.detail_omitted ||
 						snapshot.next_cursor,
 				);
-				if (!reconnectSnapshot) {
-					pendingIds.current.clear();
+				const retain = receivedSnapshotRef.current && partialHistory.current;
+				const previous = retain ? traceModelObservations(loaded.current) : [];
+				const pending = pendingIds.current;
+				if (!retain) {
+					pending.clear();
 					setReloadRequired(false);
+				} else {
+					// A disconnected stream cannot tell us which off-page winners changed.
+					// Check exactly the rows we keep, in the same batch as missed events.
+					const supplied = new Set(
+						snapshot.observations.map((row) => row.observation_id),
+					);
+					for (const key of supplied) pending.delete(key);
+					for (const { observation_id: key } of previous) {
+						if (supplied.has(key)) continue;
+						if (!OTLP_SPAN_ID.test(key) || !queueObservation(pending, key)) {
+							pending.clear();
+							setReloadRequired(true);
+							break;
+						}
+					}
 				}
-				for (const row of snapshot.observations)
-					pendingIds.current.delete(row.observation_id);
-				if (pendingIds.current.size) refresh.schedule();
+				setCheckingRetained(pending.size > 0);
+				if (pending.size) refresh.schedule();
 				receivedSnapshotRef.current = true;
 				setReceivedSnapshot(true);
 				setSnapshotTimedOut(false);
@@ -330,15 +356,13 @@ function TraceDetailPageContent({
 				const snapshotObservations = snapshot.observations.map(
 					normalizeStreamObservation,
 				);
-				setModel((current) =>
+				setModel(
 					createTraceModel({
-						trace: snapshot.trace ?? current.trace,
-						observations: reconnectSnapshot
-							? [...traceModelObservations(current), ...snapshotObservations]
-							: snapshotObservations,
+						trace: snapshot.trace,
+						observations: [...previous, ...snapshotObservations],
 					}),
 				);
-				if (!reconnectSnapshot) {
+				if (!retain) {
 					clearHighlightTimers();
 					highlightVersionsRef.current = new Map();
 					setHighlightVersions(highlightVersionsRef.current);
@@ -375,13 +399,12 @@ function TraceDetailPageContent({
 				}
 				if (!observationId) return;
 				refresh.schedule();
-				if (/^[0-9a-f]{16}$/.test(observationId)) {
-					const pending = pendingIds.current;
-					if (pending.size === LIVE_BATCH_SIZE && !pending.has(observationId)) {
-						setReloadRequired(true);
-						return;
-					}
-					pending.add(observationId);
+				if (
+					OTLP_SPAN_ID.test(observationId) &&
+					!queueObservation(pendingIds.current, observationId)
+				) {
+					setReloadRequired(true);
+					return;
 				}
 
 				const next = new Map(highlightVersionsRef.current);
@@ -552,11 +575,27 @@ function TraceDetailPageContent({
 					</>
 				}
 				onRefresh={() => {
-					restart.current = reloadRequired;
+					if (reloadRequired) {
+						refresh.cancel();
+						pageRequest.current?.abort();
+						pendingIds.current.clear();
+						receivedSnapshotRef.current = false;
+						setReceivedSnapshot(false);
+						setModel(createTraceModel({ observations: [] }));
+						setNextCursor(null);
+						setSnapshotTruncated(false);
+						setCheckingRetained(false);
+						setReloadRequired(false);
+					}
 					setRecordingStatus("recording");
 					stream.reconnect();
 				}}
 			/>
+			{checkingRetained && !reloadRequired && (
+				<p role="status" className="text-sm text-muted-foreground">
+					Loaded observations may be stale until the live check finishes.
+				</p>
+			)}
 			{reloadRequired && (
 				<p role="alert" className="text-sm text-destructive">
 					Some live updates could not be verified. Loaded observations may be
