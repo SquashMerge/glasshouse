@@ -533,7 +533,10 @@ function TraceDetailPageContent({
 				trace={model.trace}
 				recordingStatus={recordingStatus}
 				streamControl={
-					<StreamToggle sse={stream} className="max-sm:[&>button]:gap-1" />
+					<StreamToggle
+						sse={stream}
+						className="max-w-full max-sm:[&>button]:gap-1 max-sm:[&>button>span:last-child]:min-w-0"
+					/>
 				}
 				actions={
 					<>

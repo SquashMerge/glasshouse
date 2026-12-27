@@ -435,7 +435,7 @@ export function TraceWorkspace({
 
 			{viewMode === "waterfall" && (
 				<div
-					className="flex items-center justify-end gap-1 border-b px-3 py-1 @lg:py-1.5"
+					className="flex items-center justify-end gap-1 border-b px-3 py-1 @lg:py-1.5 @max-lg:[&>button]:px-2"
 					role="group"
 					aria-label="Timeline zoom"
 				>

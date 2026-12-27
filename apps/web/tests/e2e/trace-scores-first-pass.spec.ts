@@ -43,6 +43,32 @@ async function expectFits(element: Locator, width: number) {
 	);
 }
 
+async function expectFirstBar(page: Page, width: number) {
+	const bar = page.getByTestId("waterfall-bar").first();
+	await expect(bar).toBeInViewport({ ratio: 1 });
+	const geometry = await bar.evaluate((button) => {
+		const box = button.getBoundingClientRect();
+		const tree = button.closest('[role="tree"]')!;
+		const center = document.elementFromPoint(
+			box.left + box.width / 2,
+			box.top + box.height / 2,
+		);
+		return {
+			bottom: box.bottom,
+			viewport: window.innerHeight,
+			width: box.width,
+			height: box.height,
+			overflow: tree.scrollWidth - tree.clientWidth,
+			hit: center === button,
+		};
+	});
+	expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewport);
+	expect(geometry.height).toBeGreaterThanOrEqual(16);
+	expect(geometry.width).toBeGreaterThan(100);
+	expect(geometry.overflow).toBe(0);
+	expect(geometry.hit, `First bar is actionable at ${width}px`).toBe(true);
+}
+
 async function login(page: Page) {
 	await page.goto("/login");
 	await page.getByLabel(/Username/i).fill(LOCAL_USER);
@@ -260,9 +286,18 @@ test("a support response and its refund check have API scores independent of fee
 			ratio: 1,
 		});
 		await expect(trigger).toBeInViewport({ ratio: 1 });
-		await expect(page.getByTestId("waterfall-bar").first()).toBeInViewport({
-			ratio: 1,
-		});
+		await expectFirstBar(page, width);
+		if (width <= 375) {
+			// Wider system font metrics can wrap both the actions and metadata.
+			await page.evaluate(() => {
+				document.body.style.letterSpacing = "0.5px";
+			});
+			await expectFirstBar(page, width);
+			await expectFits(page.getByRole("main"), width);
+			await page.evaluate(() => {
+				document.body.style.letterSpacing = "";
+			});
+		}
 		await expect(page.getByText("order-status")).toHaveCount(0);
 		await expect(disclosure).toHaveAttribute("aria-expanded", "false");
 		if (width >= 1280)
@@ -501,9 +536,29 @@ test("long results scroll inside the dialog without displacing the waterfall", a
 			inspector.getByRole("button", { name: "Thumbs up Observation" }),
 		).toBeEnabled();
 		const bar = page.getByTestId("waterfall-bar").first();
-		await expect(bar).toBeInViewport({ ratio: 1 });
+		await expectFirstBar(page, width);
 		expect(reads).toEqual([]);
 		await expectFits(page.getByRole("main"), width);
+		await page.getByRole("button", { name: "Zoom in" }).tap();
+		const pane = page.getByTestId("span-tree");
+		const scroll = await pane.evaluate((tree) => {
+			tree.scrollLeft = tree.scrollWidth;
+			return tree.scrollLeft;
+		});
+		expect(scroll).toBeGreaterThan(0);
+		await expectFits(page.getByRole("main"), width);
+		const end = await bar.evaluate((node) => {
+			const rect = node.getBoundingClientRect();
+			return (
+				document.elementFromPoint(
+					rect.right - 4,
+					rect.top + rect.height / 2,
+				) === node
+			);
+		});
+		expect(end).toBe(true);
+		await page.getByTestId("zoom-to-fit").tap();
+		await expectFirstBar(page, width);
 		const before = await bar.boundingBox();
 		await page.getByRole("button", { name: "API scores", exact: true }).tap();
 		const dialog = page.getByRole("dialog", { name: "API scores" });

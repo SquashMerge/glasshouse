@@ -430,7 +430,10 @@ function FeedbackTarget({
 				</span>
 			)}
 			{saved && (
-				<span role="status">
+				<span
+					role="status"
+					className="min-w-0 [overflow-wrap:anywhere] max-sm:flex-1 max-sm:text-xs"
+				>
 					Your feedback: {saved.sentiment}
 					{saved.reason ? ` · ${saved.reason}` : ""}
 					{saved.comment ? ` · ${saved.comment}` : ""}
