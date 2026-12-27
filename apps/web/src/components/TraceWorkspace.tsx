@@ -35,6 +35,7 @@ export interface TraceWorkspaceProps {
 	malformedObservationCount?: number;
 	onCloseInspector?: () => void;
 	focusRequestVersion?: number;
+	revealRequestVersion?: number;
 }
 
 type ViewMode = "waterfall" | "tree";
@@ -76,6 +77,7 @@ export function TraceWorkspace({
 	malformedObservationCount = 0,
 	onCloseInspector,
 	focusRequestVersion = 0,
+	revealRequestVersion = 0,
 }: TraceWorkspaceProps) {
 	const [viewMode, setViewMode] = React.useState<ViewMode>("waterfall");
 	const [query, setQuery] = React.useState("");
@@ -185,6 +187,15 @@ export function TraceWorkspace({
 	React.useEffect(() => {
 		if (focusRequestVersion > 0) focusRow(selectedObservationId ?? rows[0]?.id);
 	}, [focusRequestVersion]);
+
+	React.useEffect(() => {
+		if (!revealRequestVersion || !selectedObservationId) return;
+		setExpandedIds((previous) =>
+			revealSearchAncestors(previous, [selectedObservationId], (id) =>
+				traceTreeAncestorIds(tree, id),
+			),
+		);
+	}, [revealRequestVersion]);
 
 	function toggle(id: string) {
 		setExpandedIds((previous) => {

@@ -264,6 +264,7 @@ export async function getTrace(
 	projectId?: string,
 	signal?: AbortSignal,
 	cursor?: TraceCursor,
+	observationId?: string,
 ): Promise<{
 	trace: TraceRow | null;
 	observations: ObservationRow[];
@@ -273,7 +274,8 @@ export async function getTrace(
 		organization_id: organizationId,
 		trace_id: traceId,
 		project_id: projectId ?? "",
-		limit: MAX_TRACE_DETAIL_OBSERVATIONS + 1,
+		limit: observationId ? 1 : MAX_TRACE_DETAIL_OBSERVATIONS + 1,
+		...(observationId && { observation_id: observationId }),
 	};
 	const traceResult = await client.query({
 		query: `SELECT ${traceColumns} FROM traces WHERE organization_id = {organization_id: String} AND trace_id = {trace_id: String} AND project_id = {project_id: String} LIMIT 1`,
@@ -296,8 +298,11 @@ export async function getTrace(
 	const cursorClause = cursor
 		? " AND (start_time, observation_id) > ({cursor_start_time: DateTime64(3)}, {cursor_id: String})"
 		: "";
+	const targetClause = observationId
+		? " AND observation_id = {observation_id: String}"
+		: "";
 	const obsResult = await client.query({
-		query: `SELECT ${observationFullColumns} FROM observations WHERE organization_id = {organization_id: String} AND trace_id = {trace_id: String} AND project_id = {project_id: String}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
+		query: `SELECT ${observationFullColumns} FROM observations WHERE organization_id = {organization_id: String} AND trace_id = {trace_id: String} AND project_id = {project_id: String}${targetClause}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
 		query_params,
 		format: "JSONEachRow",
 		abort_signal: signal,

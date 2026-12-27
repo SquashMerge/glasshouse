@@ -319,6 +319,56 @@ test("strict targets require the same Project and trace, not just a matching spa
 	).toBe(201);
 });
 
+test("targeted trace detail returns only the exact retained observation within its Project and parent", async () => {
+	const parent = randomBytes(16).toString("hex");
+	const sibling = randomBytes(16).toString("hex");
+	const target = randomBytes(8).toString("hex");
+	await ingest(project, parent, observation);
+	await ingest(project, parent, target);
+	await ingest(project, sibling, observation);
+	await ingest(other, parent, observation);
+	const detail = (
+		projectId: string,
+		traceId: string,
+		spanId = target,
+		authorization = auth,
+	) =>
+		app.request(
+			`/v1/traces/${traceId}?project_id=${projectId}&observation_id=${spanId}`,
+			{ headers: { authorization } },
+		);
+	const response = await detail(project, parent);
+	expect(response.status).toBe(200);
+	const body = await response.json();
+	expect(body.trace).toMatchObject({ trace_id: parent, project_id: project });
+	expect(body.observations).toEqual([
+		expect.objectContaining({
+			project_id: project,
+			trace_id: parent,
+			observation_id: target,
+			name: "refund-policy",
+		}),
+	]);
+	expect(body.observations[0]).not.toHaveProperty("organization_id");
+	expect(body).not.toHaveProperty("next_cursor");
+	for (const denied of [
+		await detail(project, sibling),
+		await detail(other, parent),
+		await detail(project, parent, target, basic(outsider)),
+	]) {
+		expect(denied.status).toBe(404);
+		expect(await denied.text()).not.toContain("refund-policy");
+	}
+	expect((await detail(project, parent, "bad")).status).toBe(400);
+	expect(
+		(await detail(project, parent, `${target}&cursor=unexpected`)).status,
+	).toBe(400);
+	expect(
+		(await detail(project, parent, `${target}&observation_id=${observation}`))
+			.status,
+	).toBe(400);
+});
+
 test("Project and Actor isolate idempotency; a valid OTLP bearer has no score capability", async () => {
 	await ingest(other, trace, observation);
 	const first = await submit(score, "scope");
@@ -350,6 +400,14 @@ test("Project and Actor isolate idempotency; a valid OTLP bearer has no score ca
 		created_by_actor_id: durableActorId(owner.username),
 	});
 	const bearer = `Bearer ${secret}`;
+	expect(
+		(
+			await app.request(
+				`/v1/traces/${trace}?project_id=${project}&observation_id=${observation}`,
+				{ headers: { authorization: bearer } },
+			)
+		).status,
+	).toBe(401);
 	expect((await submit(score, "scope", bearer)).status).toBe(401);
 	expect((await read(`?project_id=${project}`, bearer)).status).toBe(401);
 	expect((await read(`/${id}?project_id=${project}`, bearer)).status).toBe(401);

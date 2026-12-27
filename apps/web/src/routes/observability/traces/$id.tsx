@@ -4,7 +4,7 @@ import { ObservationDetailPanel } from "../../../components/ObservationDetailPan
 import { SseDebugOverlay } from "../../../components/SseDebugOverlay";
 import { StreamToggle } from "../../../components/StreamToggle";
 import { TraceHeader } from "../../../components/TraceHeader";
-import { TraceScores } from "../../../components/TraceScores";
+import { TraceScores, type ScoreLookup } from "../../../components/TraceScores";
 import { TraceWorkspace } from "../../../components/TraceWorkspace";
 import {
 	Card,
@@ -18,6 +18,7 @@ import {
 	type ObservationRowLike,
 } from "../../../hooks/useTraceStream";
 import {
+	ApiError,
 	getTraceDetail,
 	normalizeObservationMetadata,
 	type ObservationRow,
@@ -78,11 +79,16 @@ function NotFound({
 	);
 }
 
+// Compact rows can outlive a snapshot or page. Keep this marker out of copied JSON.
+const compactRow = Symbol("detail omitted");
+
 function normalizeStreamObservation(
 	observation: ObservationRowLike | ObservationRow,
+	compact = false,
 ) {
 	return {
 		...observation,
+		...(compact && { [compactRow]: true }),
 		metadata: normalizeObservationMetadata(
 			observation.metadata,
 			observation.type === "generation",
@@ -142,6 +148,12 @@ function TraceDetailPageContent({
 		initialWorkspaceWidth,
 	);
 	const [focusWorkspaceVersion, setFocusWorkspaceVersion] = React.useState(0);
+	const [focusInspectorVersion, setFocusInspectorVersion] = React.useState(0);
+	const inspectorHeading = React.useRef<HTMLHeadingElement>(null);
+	const scoreTrigger = React.useRef<HTMLButtonElement | null>(null);
+	const lookupController = React.useRef<AbortController | null>(null);
+	const [lookup, setLookup] = React.useState<ScoreLookup | null>(null);
+	const pendingSpan = React.useRef(spanDeepLink);
 	const [receivedSnapshot, setReceivedSnapshot] = React.useState(false);
 	const [snapshotTimedOut, setSnapshotTimedOut] = React.useState(false);
 	const [snapshotTruncated, setSnapshotTruncated] = React.useState(false);
@@ -169,15 +181,106 @@ function TraceDetailPageContent({
 		} catch {}
 	}, [workspaceWidth]);
 
-	const closeInspector = React.useCallback(() => {
-		setInspectorOpen(false);
-		setFocusWorkspaceVersion((version) => version + 1);
+	const cancelLookup = React.useCallback(() => {
+		lookupController.current?.abort();
+		lookupController.current = null;
+		setLookup(null);
 	}, []);
 
-	const selectObservation = React.useCallback((observationId: string) => {
-		setSelectedObservationId(observationId);
-		setInspectorOpen(true);
-	}, []);
+	React.useLayoutEffect(() => {
+		pendingSpan.current = spanDeepLink;
+		scoreTrigger.current = null;
+		setLookup(null);
+		return () => lookupController.current?.abort();
+	}, [spanDeepLink]);
+
+	React.useLayoutEffect(() => {
+		if (!focusInspectorVersion) return;
+		inspectorHeading.current?.focus({ preventScroll: true });
+		inspectorHeading.current?.scrollIntoView?.({
+			block: "start",
+			inline: "nearest",
+		});
+	}, [focusInspectorVersion]);
+
+	const closeInspector = React.useCallback(() => {
+		cancelLookup();
+		setInspectorOpen(false);
+		if (scoreTrigger.current?.isConnected) scoreTrigger.current.focus();
+		else setFocusWorkspaceVersion((version) => version + 1);
+		scoreTrigger.current = null;
+	}, [cancelLookup]);
+
+	const selectObservation = React.useCallback(
+		(observationId: string, trigger?: HTMLButtonElement) => {
+			cancelLookup();
+			pendingSpan.current = null;
+			scoreTrigger.current = trigger ?? null;
+			setSelectedObservationId(observationId);
+			setInspectorOpen(true);
+			if (trigger) setFocusInspectorVersion((version) => version + 1);
+		},
+		[cancelLookup],
+	);
+
+	async function viewObservation(
+		observationId: string,
+		scoreId: string,
+		trigger: HTMLButtonElement,
+	) {
+		if (!projectId || notFound) return;
+		function hasDetail(current: TraceModel<TraceRow>) {
+			const row = current.observationsById.get(observationId);
+			return (
+				row?.trace_id === id &&
+				row.project_id === projectId &&
+				!(compactRow in row)
+			);
+		}
+		if (hasDetail(model)) {
+			selectObservation(observationId, trigger);
+			return;
+		}
+		cancelLookup();
+		const controller = new AbortController();
+		lookupController.current = controller;
+		setLookup({ scoreId, status: "loading" });
+		try {
+			const page = await getTraceDetail(
+				id,
+				{ project_id: projectId, observation_id: observationId },
+				controller.signal,
+			);
+			if (controller.signal.aborted) return;
+			const row = page.observations[0];
+			if (
+				page.trace.trace_id !== id ||
+				page.trace.project_id !== projectId ||
+				page.observations.length !== 1 ||
+				row?.observation_id !== observationId ||
+				row.trace_id !== id ||
+				row.project_id !== projectId
+			) {
+				setLookup({ scoreId, status: "unavailable" });
+				return;
+			}
+			setModel((current) =>
+				hasDetail(current)
+					? current
+					: upsertLiveObservation(current, normalizeStreamObservation(row)),
+			);
+			selectObservation(observationId, trigger);
+		} catch (error) {
+			if (!controller.signal.aborted)
+				setLookup({
+					scoreId,
+					status:
+						error instanceof ApiError && error.status === 404
+							? "unavailable"
+							: "error",
+				});
+		}
+	}
 
 	const handlers = React.useMemo(
 		() => ({
@@ -204,15 +307,16 @@ function TraceDetailPageContent({
 					snapshot.detail_omitted ? "" : (snapshot.next_cursor ?? null),
 				);
 				setLoadMoreError(null);
-				const snapshotObservations = snapshot.observations.map(
-					normalizeStreamObservation,
+				const snapshotObservations = snapshot.observations.map((row) =>
+					normalizeStreamObservation(row, snapshot.detail_omitted),
 				);
 				setModel((current) =>
 					createTraceModel({
 						trace: snapshot.trace ?? current.trace,
-						observations: reconnectSnapshot
-							? [...traceModelObservations(current), ...snapshotObservations]
-							: snapshotObservations,
+						observations:
+							reconnectSnapshot || current.observationsById.size > 0
+								? [...traceModelObservations(current), ...snapshotObservations]
+								: snapshotObservations,
 					}),
 				);
 				if (!reconnectSnapshot) {
@@ -235,7 +339,10 @@ function TraceDetailPageContent({
 					setNextCursor("");
 				}
 				setRecordingStatus("recording");
-				const normalizedObservation = normalizeStreamObservation(observation);
+				const normalizedObservation = normalizeStreamObservation(
+					observation,
+					detail_omitted,
+				);
 				const observationId = canonicalObservationId(
 					normalizedObservation.observation_id,
 				);
@@ -265,11 +372,14 @@ function TraceDetailPageContent({
 				highlightTimersRef.current.set(observationId, timer);
 			},
 			onStatus: (status: "complete" | "not_found") => {
-				if (status === "not_found") setNotFound(true);
+				if (status === "not_found") {
+					cancelLookup();
+					setNotFound(true);
+				}
 				if (status === "complete") setRecordingStatus("complete");
 			},
 		}),
-		[clearHighlightTimers],
+		[clearHighlightTimers, cancelLookup],
 	);
 	const stream = useTraceStream(id, handlers, projectId);
 	const loadNextPage = React.useCallback(async () => {
@@ -287,7 +397,7 @@ function TraceDetailPageContent({
 					trace: page.trace ?? current.trace,
 					observations: [
 						...traceModelObservations(current),
-						...page.observations.map(normalizeStreamObservation),
+						...page.observations.map((row) => normalizeStreamObservation(row)),
 					],
 				}),
 			);
@@ -324,33 +434,27 @@ function TraceDetailPageContent({
 		}
 		if (
 			spanDeepLink &&
-			observations.some(
-				(observation) => observation.observation_id === spanDeepLink,
-			)
+			pendingSpan.current === spanDeepLink &&
+			model.observationsById.has(spanDeepLink)
 		) {
+			pendingSpan.current = null;
 			setSelectedObservationId(spanDeepLink);
 			return;
 		}
 		if (
 			selectedObservationId &&
-			observations.some(
-				(observation) => observation.observation_id === selectedObservationId,
-			)
+			model.observationsById.has(selectedObservationId)
 		)
 			return;
 		const root =
 			observations.find((observation) => !observation.parent_observation_id) ??
 			observations[0];
 		setSelectedObservationId(root?.observation_id ?? null);
-	}, [observations, selectedObservationId, spanDeepLink]);
+	}, [observations, model, selectedObservationId, spanDeepLink]);
 
-	const selectedObservation = React.useMemo(
-		() =>
-			observations.find(
-				(observation) => observation.observation_id === selectedObservationId,
-			) ?? null,
-		[observations, selectedObservationId],
-	);
+	const selectedObservation = selectedObservationId
+		? (model.observationsById.get(selectedObservationId) ?? null)
+		: null;
 
 	function resizeWorkspace(clientX: number) {
 		const bounds = splitContainerRef.current?.getBoundingClientRect();
@@ -370,7 +474,12 @@ function TraceDetailPageContent({
 	}
 
 	const scores = projectId && (
-		<TraceScores projectId={projectId} traceId={id} />
+		<TraceScores
+			projectId={projectId}
+			traceId={id}
+			lookup={lookup}
+			onViewObservation={notFound ? undefined : viewObservation}
+		/>
 	);
 	if (notFound) {
 		return (
@@ -491,6 +600,7 @@ function TraceDetailPageContent({
 					malformedObservationCount={model.malformedObservationCount}
 					onCloseInspector={closeInspector}
 					focusRequestVersion={focusWorkspaceVersion}
+					revealRequestVersion={focusInspectorVersion}
 				/>
 				{inspectorOpen && (
 					<div
@@ -539,6 +649,8 @@ function TraceDetailPageContent({
 				)}
 				{inspectorOpen ? (
 					<ObservationDetailPanel
+						headingRef={inspectorHeading}
+						projectId={projectId}
 						traceId={id}
 						observation={selectedObservation}
 						actions={

@@ -1631,6 +1631,7 @@ export async function listTraceScores(
 	input: {
 		project_id: string;
 		trace_id: string;
+		observation_id?: string;
 		cursor?: string;
 	},
 	signal: AbortSignal,
@@ -2806,17 +2807,22 @@ export interface TraceDetailResponse {
 
 export async function getTraceDetail(
 	traceId: string,
-	params: { project_id: string; cursor?: string },
+	params: { project_id: string; cursor?: string; observation_id?: string },
+	signal?: AbortSignal,
 ): Promise<TraceDetailResponse> {
 	const qs = buildQs({
 		project_id: params.project_id,
 		cursor: params.cursor,
+		observation_id: params.observation_id,
 	});
 	const res = await authedFetch(
 		`/v1/traces/${encodeURIComponent(traceId)}${qs}`,
+		{ signal },
 	);
-	if (!res.ok) throw new Error(`getTraceDetail ${res.status}`);
-	const response = (await res.json()) as TraceDetailResponse;
+	const response = await responseJson<TraceDetailResponse>(
+		res,
+		"getTraceDetail",
+	);
 	return {
 		...response,
 		observations: response.observations.map((observation) => ({

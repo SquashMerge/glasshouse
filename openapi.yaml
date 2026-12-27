@@ -20241,6 +20241,14 @@ paths:
           schema:
             format: uuid
             type: string
+        - description: Return only this retained observation within the requested Project and trace, or 404 if unavailable. Cannot be combined with cursor.
+          in: query
+          name: observation_id
+          required: false
+          schema:
+            description: Return only this retained observation within the requested Project and trace, or 404 if unavailable. Cannot be combined with cursor.
+            pattern: ^[0-9a-f]{16}$
+            type: string
         - description: Opaque, project- and trace-scoped keyset cursor from next_cursor.
           in: query
           name: cursor
@@ -20276,7 +20284,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-          description: Missing or invalid project_id
+          description: Invalid Project, observation or cursor parameters
         '404':
           content:
             application/json:
@@ -20287,7 +20295,7 @@ paths:
                   message:
                     type: string
                 type: object
-          description: Trace not found
+          description: Trace or requested observation not found
         '413':
           content:
             application/json:

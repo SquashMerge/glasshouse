@@ -349,7 +349,7 @@ The receiver supports OTLP/HTTP JSON and protobuf, plus an optional OTLP/gRPC li
 
 ### Check an answer and a tool call
 
-Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace, report `correctness` for the answer and `compliant` for the refund-policy Observation, then read both back in trace detail. `POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. These results describe what your evaluator reported; they do not change human feedback or managed Evaluation Run gates.
+Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace and report `correctness` for the answer and `compliant` for the refund-policy Observation. In trace detail, choose **View observation** on `compliant` to inspect just that step’s API scores. `POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. These results describe what your evaluator reported; they do not change human feedback or managed Evaluation Run gates.
 
 ### Client code generation
 

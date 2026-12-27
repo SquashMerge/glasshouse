@@ -343,6 +343,8 @@ New human feedback is attributed from the trusted authorization Actor, never a c
 
 New writes check only for existence of a matching Trace and, if applicable, Observation under the same Organization, Project and trace ID. The bounded ClickHouse check runs outside membership and Project locks; it cannot be atomic with PostgreSQL. Telemetry can expire between lookup and commit. Reused IDs or dishonest reports can mislead readers: no proof of execution, evaluator identity or correctness is implied. Never use these scores for managed gates, Feedback review or automatic promotion.
 
+A score is not a grant to read telemetry. When the inspector needs an unloaded target, `GET /v1/traces/{id}` with `observation_id` still requires Project `product_read`. It selects at most one retained row by Organization, Project, parent trace and observation ID under the normal detail presentation and byte limits. The inspector reads scores separately with the Project, trace and observation filters; a missing telemetry target does not delete the report.
+
 The [contract](api-scores.md) bounds bodies, identifiers and pages. Identifiers can still encode sensitive data. They are visible to Project readers, not redacted telemetry. Do not put secrets or personal data in fields or retry keys. Keys are hashed for comparison, not protected against guessing. A writer can submit many distinct keys; apply deployment request and storage limits. Values are not copied to lifecycle audit results. Scores remain in PostgreSQL independently of telemetry or Feedback retention, cascade on authorized permanent Project deletion and may persist in protected whole-instance backups until those backups expire.
 
 ## Production deployment path

@@ -19,12 +19,15 @@ import {
 	type ObservationMetadataInput,
 } from "../lib/api";
 import { PromptProvenanceCard } from "./PromptProvenanceCard";
+import { TraceScores } from "./TraceScores";
 import { JsonTree, MAX_JSON_TREE_NODES } from "./JsonTree";
 
 const MAX_JSON_TREE_LIST_ENTRIES = 100;
 
 export interface ObservationDetailPanelProps {
 	observation: CanonicalObservation | null;
+	projectId?: string | null;
+	headingRef?: React.Ref<HTMLHeadingElement>;
 	traceId: string;
 	onClose?: () => void;
 	actions?: React.ReactNode;
@@ -178,6 +181,8 @@ function MetadataList({
 
 export function ObservationDetailPanel({
 	observation,
+	projectId,
+	headingRef,
 	traceId,
 	onClose,
 	actions,
@@ -353,7 +358,7 @@ export function ObservationDetailPanel({
 
 	return (
 		<aside
-			className="rounded-lg border bg-card"
+			className="min-w-0 rounded-lg border bg-card [overflow-wrap:anywhere]"
 			data-testid="observation-detail"
 			data-observation-id={observation.observation_id}
 			onKeyDown={(event) => {
@@ -366,7 +371,11 @@ export function ObservationDetailPanel({
 			<div className="flex flex-wrap items-start justify-between gap-3 border-b p-4">
 				<div className="min-w-0">
 					<div className="flex flex-wrap items-center gap-2">
-						<h2 className="truncate font-semibold">
+						<h2
+							ref={headingRef}
+							tabIndex={-1}
+							className="scroll-mt-8 truncate rounded-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+						>
 							{typeof observation.name === "string" && observation.name
 								? observation.name
 								: "(unnamed)"}
@@ -380,7 +389,7 @@ export function ObservationDetailPanel({
 						{observation.observation_id}
 					</p>
 				</div>
-				<div className="flex items-center gap-2">
+				<div className="flex min-w-0 flex-wrap items-center gap-2">
 					{actions}
 					<Button
 						type="button"
@@ -417,6 +426,13 @@ export function ObservationDetailPanel({
 				</div>
 			)}
 
+			{projectId && (
+				<TraceScores
+					projectId={projectId}
+					traceId={traceId}
+					observationId={observation.observation_id}
+				/>
+			)}
 			<Tabs value={tab} onValueChange={setTab} className="p-4">
 				<TabsList className="h-auto flex-wrap justify-start">
 					<TabsTrigger value="overview">Overview</TabsTrigger>

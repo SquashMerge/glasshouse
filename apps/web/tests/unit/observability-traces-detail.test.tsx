@@ -27,8 +27,10 @@ import {
 import { TraceDetailPage } from "../../src/routes/observability/traces/$id";
 import { ObservationDetailPanel } from "../../src/components/ObservationDetailPanel";
 import {
+	ApiError,
 	getTraceDetail,
 	listTraceScores,
+	type ApiScore,
 	type ObservationRow,
 	type TraceRow,
 } from "../../src/lib/api";
@@ -255,6 +257,9 @@ beforeEach(() => {
 	handleByTraceId.clear();
 	projectIdByTraceId.clear();
 	mockedGetTraceDetail.mockReset();
+	vi.mocked(listTraceScores)
+		.mockReset()
+		.mockResolvedValue({ items: [], next_cursor: null });
 	selectedProjectId = null;
 	selectedProjectRole = "user";
 	setRoute(VALID_ID);
@@ -329,6 +334,357 @@ it("shows paged API scores without an inspector selection and drops them on Proj
 	expect(await screen.findByText("Could not load API scores.")).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Retry scores" }));
 	expect(await screen.findByText(/No API scores yet/)).toBeVisible();
+});
+
+describe("API scores in the observation inspector", () => {
+	const first = "aaaaaaaaaaaaaaaa";
+	const second = "bbbbbbbbbbbbbbbb";
+	const list = vi.mocked(listTraceScores);
+	const empty = { items: [], next_cursor: null };
+	const score = (observation_id: string, name: string): ApiScore => ({
+		id: name,
+		name,
+		project_id: PROJECT_ID,
+		writer_id: "synthetic-writer",
+		created_at: "2026-01-01T00:00:00Z",
+		source: "api",
+		evaluator: { name: "support", version: "v2" },
+		target: { type: "observation", trace_id: VALID_ID, observation_id },
+		value: { type: "categorical", value: "needs_review" },
+	});
+	const scope = { project_id: PROJECT_ID, trace_id: VALID_ID };
+	const root = {
+		...makeObservation({ observation_id: first, name: "question" }),
+		...scope,
+	};
+	const child = {
+		...makeObservation({
+			observation_id: second,
+			parent_observation_id: first,
+			name: "answer",
+		}),
+		...scope,
+	};
+	function snapshot(
+		observations: Array<Record<string, unknown>> = [root, child],
+	) {
+		act(() =>
+			handleByTraceId.get(VALID_ID)!.callbacks!.onSnapshot({ observations }),
+		);
+	}
+	function inspector() {
+		return within(screen.getByTestId("observation-detail"));
+	}
+	beforeEach(() => {
+		selectedProjectId = PROJECT_ID;
+	});
+
+	const firstPage = [
+		root,
+		...Array.from({ length: 6 }, (_, i) => ({
+			...root,
+			observation_id: `a${i}`.padEnd(16, "0"),
+			parent_observation_id: first,
+			name: `step-${i}`,
+		})),
+	];
+	const targetPage = {
+		trace: scope as TraceRow,
+		observations: [child as ObservationRow],
+	};
+	function scoredTrace() {
+		list.mockImplementation(async ({ observation_id }) =>
+			observation_id === first
+				? empty
+				: { ...empty, items: [score(second, "resolution")] },
+		);
+		return renderAt(VALID_ID, first);
+	}
+	const viewButton = () =>
+		screen.findByRole("button", { name: /View observation/ });
+
+	it("opens the exact loaded score target from a closed inspector without losing tree state or reapplying ?span", async () => {
+		scoredTrace();
+		snapshot();
+		fireEvent.click(screen.getByRole("button", { name: "Tree" }));
+		fireEvent.change(screen.getByTestId("trace-search"), {
+			target: { value: "question" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+		expect(screen.queryByRole("treeitem", { name: /answer/ })).toBeNull();
+		fireEvent.click(
+			inspector().getByRole("button", { name: "Close inspector" }),
+		);
+		const button = await viewButton();
+		expect(button).toHaveAccessibleDescription(`Observation ${second}`);
+		fireEvent.click(button);
+		expect(inspector().getByRole("heading", { name: "answer" })).toHaveFocus();
+		expect(await inspector().findByText("resolution")).toBeVisible();
+		expect(screen.getByRole("treeitem", { name: /answer/ })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		expect(screen.getByRole("button", { name: "Tree" })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		expect(screen.getByTestId("trace-search")).toHaveValue("question");
+		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
+		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+		expect(button).toHaveFocus();
+	});
+
+	it("refreshes a previously empty inspector when a new score targets the already selected row", async () => {
+		renderAt(VALID_ID);
+		snapshot();
+		expect(await inspector().findByText(/No API scores yet/)).toBeVisible();
+		list.mockResolvedValue({ ...empty, items: [score(first, "new-result")] });
+		const panel = within(screen.getByRole("region", { name: "API scores" }));
+		fireEvent.click(panel.getByRole("button", { name: "Refresh scores" }));
+		fireEvent.click(await viewButton());
+		expect(await inspector().findByText("new-result")).toBeVisible();
+		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
+	});
+
+	it("opens the newest live version if the target arrives while its lookup is pending", async () => {
+		const delayed =
+			Promise.withResolvers<Awaited<ReturnType<typeof getTraceDetail>>>();
+		mockedGetTraceDetail.mockReturnValueOnce(delayed.promise);
+		scoredTrace();
+		snapshot([root]);
+		fireEvent.click(await viewButton());
+		act(() =>
+			handleByTraceId.get(VALID_ID)!.callbacks!.onObservation({
+				observation: { ...child, name: "latest answer" },
+			}),
+		);
+		await act(async () => delayed.resolve(targetPage));
+		expect(await inspector().findByText("resolution")).toBeVisible();
+		expect(
+			inspector().getByRole("heading", { name: "latest answer" }),
+		).toHaveFocus();
+	});
+
+	it("loads compact targets even after another page was expanded, then reuses their retained detail", async () => {
+		scoredTrace();
+		snapshot(firstPage);
+		act(() =>
+			handleByTraceId.get(VALID_ID)!.callbacks!.onObservation({
+				observation: { ...child, name: "excerpt" },
+				detail_omitted: true,
+			}),
+		);
+		mockedGetTraceDetail
+			.mockResolvedValueOnce({
+				...targetPage,
+				observations: firstPage as ObservationRow[],
+				next_cursor: "more",
+			})
+			.mockResolvedValueOnce(targetPage);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Load full trace details" }),
+		);
+		await screen.findByRole("button", { name: "Load remaining observations" });
+		fireEvent.click(await viewButton());
+		expect(
+			await screen.findByRole("heading", { name: "answer" }),
+		).toHaveFocus();
+		fireEvent.click(await viewButton());
+		expect(await inspector().findByText("resolution")).toBeVisible();
+		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(2);
+	});
+
+	it("retries a failed lookup, rejects mismatched detail and preserves the bounded continuation", async () => {
+		scoredTrace();
+		act(() =>
+			handleByTraceId.get(VALID_ID)!.callbacks!.onSnapshot({
+				observations: firstPage,
+				snapshot_truncated: true,
+				next_cursor: "more-rows",
+			}),
+		);
+		fireEvent.click(
+			inspector().getByRole("button", { name: "Close inspector" }),
+		);
+		mockedGetTraceDetail
+			.mockRejectedValueOnce(new Error("private"))
+			.mockResolvedValueOnce({
+				...targetPage,
+				observations: [
+					{
+						...targetPage.observations[0]!,
+						project_id: OTHER_PROJECT_ID,
+						name: "wrong",
+					},
+				],
+			})
+			.mockResolvedValueOnce(targetPage);
+		fireEvent.click(await viewButton());
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Could not load observation.",
+		);
+		expect(mockedGetTraceDetail).toHaveBeenCalledWith(
+			VALID_ID,
+			{ project_id: PROJECT_ID, observation_id: second },
+			expect.any(AbortSignal),
+		);
+		expect(screen.queryByTestId("observation-detail")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /Retry observation/ }));
+		expect(await screen.findByText(/Observation unavailable/)).toHaveAttribute(
+			"role",
+			"status",
+		);
+		expect(screen.queryByText("wrong")).toBeNull();
+		expect(screen.queryByTestId("observation-detail")).toBeNull();
+		fireEvent.click(await viewButton());
+		expect(
+			await screen.findByRole("heading", { name: "answer" }),
+		).toHaveFocus();
+		expect(await inspector().findByText("resolution")).toBeVisible();
+		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(3);
+		mockedGetTraceDetail.mockResolvedValueOnce(targetPage);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Load remaining observations" }),
+		);
+		expect(mockedGetTraceDetail).toHaveBeenLastCalledWith(VALID_ID, {
+			project_id: PROJECT_ID,
+			cursor: "more-rows",
+		});
+		await waitFor(() =>
+			expect(screen.queryByText(/live snapshot is safely limited/)).toBeNull(),
+		);
+		expect(inspector().getByRole("heading", { name: "answer" })).toBeVisible();
+	});
+
+	it("keeps the score but does not open a missing observation", async () => {
+		scoredTrace();
+		snapshot([root]);
+		mockedGetTraceDetail.mockRejectedValueOnce(
+			new ApiError(404, "NOT_FOUND", "private"),
+		);
+		fireEvent.click(await viewButton());
+		expect(await screen.findByText(/Observation unavailable/)).toHaveAttribute(
+			"role",
+			"status",
+		);
+		expect(
+			inspector().getByRole("heading", { name: "question" }),
+		).toBeVisible();
+		expect(screen.getByText("resolution")).toBeVisible();
+		expect(screen.queryByText("private")).toBeNull();
+	});
+
+	it.each(["row", "trace", "Project"])(
+		"cancels a pending target when changing %s and ignores its late completion",
+		async (change) => {
+			const delayed =
+				Promise.withResolvers<Awaited<ReturnType<typeof getTraceDetail>>>();
+			mockedGetTraceDetail.mockReturnValueOnce(delayed.promise);
+			const page = scoredTrace();
+			snapshot([root]);
+			fireEvent.click(await viewButton());
+			expect(screen.getByText("Loading observation…")).toBeVisible();
+			const signal = mockedGetTraceDetail.mock.calls[0]![2];
+			if (change === "row")
+				fireEvent.click(screen.getByRole("treeitem", { name: /question/ }));
+			else {
+				if (change === "trace") setRoute("f".repeat(32));
+				else selectedProjectId = OTHER_PROJECT_ID;
+				page.rerender(<TraceDetailPage />);
+			}
+			expect(signal?.aborted).toBe(true);
+			await act(async () => delayed.resolve(targetPage));
+			expect(screen.queryByText("answer")).toBeNull();
+			expect(screen.queryByText("Loading observation…")).toBeNull();
+		},
+	);
+
+	it("loads the selected row independently, cancelling a delayed previous result", async () => {
+		const delayed =
+			Promise.withResolvers<Awaited<ReturnType<typeof listTraceScores>>>();
+		list.mockImplementation(async ({ observation_id }) => {
+			if (!observation_id) return empty;
+			if (observation_id === first) return delayed.promise;
+			return { ...empty, items: [score(second, "resolution")] };
+		});
+		renderAt(VALID_ID);
+		snapshot();
+		expect(inspector().getByText("Loading API scores…")).toHaveAttribute(
+			"role",
+			"status",
+		);
+		const pending = list.mock.calls.at(-1)![1];
+		fireEvent.click(screen.getByRole("treeitem", { name: /answer/ }));
+		expect(await inspector().findByText("resolution")).toBeVisible();
+		expect(list).toHaveBeenLastCalledWith(
+			{
+				project_id: PROJECT_ID,
+				trace_id: VALID_ID,
+				observation_id: second,
+				cursor: undefined,
+			},
+			expect.any(AbortSignal),
+		);
+		expect(pending.aborted).toBe(true);
+		await act(async () =>
+			delayed.resolve({ ...empty, items: [score(first, "late")] }),
+		);
+		expect(inspector().queryByText("late")).toBeNull();
+		expect(inspector().getByText("needs_review")).toBeVisible();
+		expect(inspector().getByText("categorical")).toBeVisible();
+		expect(inspector().getByText("support · v2")).toBeVisible();
+		fireEvent.click(inspector().getByText("Writer and time"));
+		expect(inspector().getByText("synthetic-writer")).toBeVisible();
+		expect(
+			inspector().getByText("2026-01-01T00:00:00Z", { selector: "time" }),
+		).toBeVisible();
+		expect(
+			inspector().queryByRole("button", { name: /View observation/ }),
+		).toBeNull();
+	});
+
+	it("refreshes an empty selection, retries errors and paginates beyond five scoped scores", async () => {
+		renderAt(VALID_ID);
+		snapshot();
+		const detail = inspector();
+		expect(
+			await detail.findByText("No API scores yet for this observation."),
+		).toBeVisible();
+		list.mockRejectedValueOnce(new Error("private"));
+		fireEvent.click(detail.getByRole("button", { name: "Refresh scores" }));
+		expect(await detail.findByRole("alert")).toHaveTextContent(
+			"Could not load API scores.",
+		);
+		list.mockResolvedValueOnce({
+			items: Array.from({ length: 5 }, (_, index) =>
+				score(first, `marker-${index}`),
+			),
+			next_cursor: "scoped",
+		});
+		fireEvent.click(detail.getByRole("button", { name: "Retry scores" }));
+		list.mockRejectedValueOnce(new Error("unavailable"));
+		fireEvent.click(
+			await detail.findByRole("button", { name: "Load more scores" }),
+		);
+		list.mockResolvedValueOnce({ ...empty, items: [score(first, "oldest")] });
+		fireEvent.click(
+			await detail.findByRole("button", { name: "Retry scores" }),
+		);
+		expect(await detail.findByText("oldest")).toBeVisible();
+		expect(list).toHaveBeenLastCalledWith(
+			{
+				project_id: PROJECT_ID,
+				trace_id: VALID_ID,
+				observation_id: first,
+				cursor: "scoped",
+			},
+			expect.any(AbortSignal),
+		);
+		expect(detail.getAllByRole("listitem")).toHaveLength(6);
+		expect(
+			detail.queryByRole("button", { name: "Load more scores" }),
+		).toBeNull();
+	});
 });
 
 describe("TraceDetailPage — feedback project readiness", () => {

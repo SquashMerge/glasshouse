@@ -194,7 +194,7 @@ export const getTrace = createRoute({
 			},
 		},
 		404: {
-			description: "Trace not found",
+			description: "Trace or requested observation not found",
 			content: {
 				"application/json": {
 					schema: {
@@ -208,7 +208,7 @@ export const getTrace = createRoute({
 			},
 		},
 		400: {
-			description: "Missing or invalid project_id",
+			description: "Invalid Project, observation or cursor parameters",
 			content: { "application/json": { schema: ErrorEnvelope } },
 		},
 		413: {
@@ -220,11 +220,24 @@ export const getTrace = createRoute({
 
 export async function handleGetTrace(c: Context): Promise<Response> {
 	const traceId = c.req.param("id")!;
-	const { project_id: projectId, cursor: encodedCursor } = (
+	const {
+		project_id: projectId,
+		cursor: encodedCursor,
+		observation_id: observationId,
+	} = (
 		c.req as {
-			valid: (target: "query") => { project_id: string; cursor?: string };
+			valid: (target: "query") => z.infer<typeof TraceDetailQuery>;
 		}
 	).valid("query");
+	if (observationId && encodedCursor) {
+		return c.json(
+			{
+				code: "BAD_REQUEST",
+				message: "observation_id and cursor cannot be combined",
+			},
+			400,
+		);
+	}
 	try {
 		const cursor = decodeTraceCursor(
 			encodedCursor,
@@ -232,21 +245,29 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 			projectId,
 			traceId,
 		);
-		const { trace, observations, next_cursor } = cursor
-			? await queryGetTrace(
-					defaultClient(),
-					trustedTenant(c).organizationId,
-					traceId,
-					projectId,
-					undefined,
-					cursor,
-				)
-			: await queryGetTrace(
-					defaultClient(),
-					trustedTenant(c).organizationId,
-					traceId,
-					projectId,
-				);
+		const { trace, observations, next_cursor } =
+			cursor || observationId
+				? await queryGetTrace(
+						defaultClient(),
+						trustedTenant(c).organizationId,
+						traceId,
+						projectId,
+						c.req.raw.signal,
+						cursor,
+						observationId,
+					)
+				: await queryGetTrace(
+						defaultClient(),
+						trustedTenant(c).organizationId,
+						traceId,
+						projectId,
+					);
+		if (observationId && (!trace || !observations.length)) {
+			return c.json(
+				{ code: "NOT_FOUND", message: "Observation unavailable" },
+				404,
+			);
+		}
 		if (!trace) {
 			return c.json(
 				{ code: "NOT_FOUND", message: `Trace ${traceId} not found` },

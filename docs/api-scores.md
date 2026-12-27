@@ -54,9 +54,15 @@ assert {item["id"] for item in page["items"]} == ids and len(ids) == 2
 print("Verified both scores. Open /observability/traces/" + trace)
 ```
 
-Select the same Project and open the printed path in the dashboard. **API scores** shows both targets even without a selected span. Expand **Writer and time** for provenance. Use **Refresh scores** after another submission; use **Load more scores** for older results. Human feedback is independent.
+## Inspect the result
 
-This is a real write, not a dry run. Use a disposable Project, not a shared administrator password or an unattended integration. For a screenshot, use only this synthetic data, collapse writer details and capture just the **API scores** region. Exclude browser chrome, hosts, IPs, other workspace content, account details, credentials, terminals and network tools. Review the crop before sharing.
+Select the same Project and open the printed path in the dashboard. **API scores**, just below the trace header, lists both kinds of result even when the inspector is closed. `correctness` applies to the entire **Trace**. Choose **View observation** on `compliant` to open and focus `refund-policy`. You can also select that step in **Waterfall** or **Tree**.
+
+The inspector’s **API scores** section should show `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. It loads this step’s scores independently of the trace card. In either list, expand **Writer and time** for provenance, **Refresh scores** after another submission, or **Load more scores** for older results. Human feedback is independent. Press **Escape** in the inspector to return to the score that opened it.
+
+If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. Telemetry may have expired; the stored score remains readable to authorized Project readers.
+
+This is a real write, not a dry run. Use a disposable Project, not a shared administrator password or an unattended integration. For screenshots, use only synthetic data and collapse writer details. On desktop crop to the trace header, score card and open inspector; on narrow screens crop to the inspector heading and its scores. Exclude browser chrome, hosts, IPs, unrelated workspace content, account details, credentials, terminals and network tools. Review the crop before sharing.
 
 ## Contract and retries
 
@@ -66,5 +72,6 @@ This is a real write, not a dry run. Use a disposable Project, not a shared admi
 - A new result returns **201** with the request fields plus `id`, `writer_id` (durable Actor UUID), `source: "api"` and `created_at`. Save a unique key per intended result before sending it. Same Organization, Project, Actor and key with the same typed fields returns **200** and the original result; JSON field order and Project UUID case do not matter. Changed intent returns **409**. These retries do not depend on live telemetry. Use a new key only for new evidence; there is no update endpoint.
 - **400** invalid request or cursor; **401** no valid product identity; **403** origin/CSRF failure; **404** unavailable Project, permission, score or target (including wrong parent); **413** oversized body; **503** temporary telemetry lookup failure. Do not assume a lost response means nothing was written.
 - `GET /v1/scores/{id}?project_id=…` reads one result. `GET /v1/scores?project_id=…` returns `items` newest first, then descending ID. Optional exact, case-sensitive filters: `trace_id`, `target_type` (`trace` or `observation`), `observation_id`, `name`, `evaluator` (name) and `evaluator_version`. A trace ID alone includes Observation scores. An Observation ID requires the trace ID and cannot be combined with `target_type=trace`. Use `limit` 1–100 (default 50); pass `next_cursor` as `cursor` with the same Project and filters until null. This is a live list: restart at the first page to see newer scores.
+- `GET /v1/traces/{id}?project_id=…&observation_id=…` reads telemetry, not scores. The optional `observation_id` selects exactly one retained observation in the authorized Project and parent trace, using the usual trace detail response and size limits. It returns **404** if unavailable, never a substitute step or a continuation cursor. Combining the selector with `cursor` returns **400**.
 
 Scores are append-only Project records, not [managed evidence](evaluation-run-evidence.md), trials, release gates or `human.feedback`. Telemetry expiry can remove a link without removing the score. Neither telemetry nor feedback retention deletes API scores. Archiving blocks access; permanent Project deletion removes its scores. Whole-instance backups can still contain them. Rolling back the API and view does not require dropping the additive table.
