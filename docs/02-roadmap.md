@@ -296,6 +296,20 @@ configured-LLM target where appropriate.
    administrator-approved Evaluation Definition version only after the access,
    dataset, and execution contracts above are complete.
 
+#### P3 — Externally reported evidence
+
+Teams that already run their own evaluators can start with the
+[Scores API and trace view](api-scores.md). This first slice accepts one
+typed result against an existing Trace or Observation. It records who
+submitted it and when, not proof of which check actually ran. No managed
+Run or Dataset is required. This contributes to #63 and #67 without
+completing their broader evaluation and comparison requirements.
+
+Importing external trial results, grouping them into runs, comparing versions
+and validating a benchmark integration remain future work. External reports
+are advisory; they do not replace managed Run evidence or qualify for release
+gates. Session-wide scores are out of scope.
+
 #### P3 non-goals
 
 No evaluator marketplace, arbitrary uploaded code, broad multi-judge scoring,

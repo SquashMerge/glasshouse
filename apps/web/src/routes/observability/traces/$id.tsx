@@ -4,6 +4,7 @@ import { ObservationDetailPanel } from "../../../components/ObservationDetailPan
 import { SseDebugOverlay } from "../../../components/SseDebugOverlay";
 import { StreamToggle } from "../../../components/StreamToggle";
 import { TraceHeader } from "../../../components/TraceHeader";
+import { TraceScores } from "../../../components/TraceScores";
 import { TraceWorkspace } from "../../../components/TraceWorkspace";
 import {
 	Card,
@@ -368,11 +369,17 @@ function TraceDetailPageContent({
 		);
 	}
 
+	const scores = projectId && (
+		<TraceScores projectId={projectId} traceId={id} />
+	);
 	if (notFound) {
 		return (
-			<NotFound>
-				No trace exists for <span className="font-mono">{id}</span>.
-			</NotFound>
+			<div className="space-y-4">
+				<NotFound>
+					Telemetry is unavailable for <span className="font-mono">{id}</span>.
+				</NotFound>
+				{scores}
+			</div>
 		);
 	}
 
@@ -405,6 +412,7 @@ function TraceDetailPageContent({
 					stream.reconnect();
 				}}
 			/>
+			{scores}
 			{(snapshotTimedOut || stream.debug.lastError) && !receivedSnapshot && (
 				<div
 					className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"

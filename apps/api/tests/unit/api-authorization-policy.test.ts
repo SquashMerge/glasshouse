@@ -43,6 +43,16 @@ test("classifies curation writes, executions, and governed promotions at the ser
 		`http://localhost/v1/prompt-optimizations/22222222-2222-4222-8222-222222222222/promote?project_id=${projectId}`,
 		{ method: "POST", headers: { authorization } },
 	);
+	await app.request("/v1/scores", {
+		method: "POST",
+		headers: { authorization, "content-type": "application/json" },
+		body: JSON.stringify({ project_id: projectId }),
+	});
+	for (const path of ["/v1/scores", "/v1/scores/not-an-id"]) {
+		await app.request(`${path}?project_id=${projectId}&limit=bad`, {
+			headers: { authorization },
+		});
+	}
 	await app.request(`http://localhost/v1/experiments`, {
 		method: "POST",
 		headers: { authorization, "content-type": "application/json" },
@@ -61,6 +71,9 @@ test("classifies curation writes, executions, and governed promotions at the ser
 		"curation_write",
 		"curation_write",
 		"governed",
+		"curation_write",
+		"product_read",
+		"product_read",
 		"execute",
 		"ingest",
 	]);

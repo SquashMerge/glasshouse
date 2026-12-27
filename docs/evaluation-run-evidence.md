@@ -8,6 +8,10 @@ Evaluation Runs are inspectable records, not opaque pass percentages. A Run pins
 
 Evidence is read-time bounded. Sensitive-key redaction and size/depth limits always apply; the approved Project governance redaction policy adds its configured keys or all-text mode. A redaction indicator identifies fields affected and the byte bound. Do not treat the SSE event stream as an evidence page.
 
+## Scores reported outside a Run
+
+The [Scores API](api-scores.md) attaches a typed result to existing telemetry, not to a Run task. Even when the Trace came from a managed Run, an API score does not change the Run's evidence, comparison, approvals or gates. Glasshouse verifies the submitting Actor's scope, request shape and target visibility for a new write. It does not verify that the claimed evaluator ran or that its result is honest. These reports do not create human feedback or import external trials.
+
 ## Client-reported introspection
 
 `agent-introspection.v1` is separate supplementary evidence attached to one Run task/invocation. It is explicitly `source: "client_reported"`; Glasshouse did not execute or verify the described agent. It contains strict references and typed summaries only and never changes canonical Run lifecycle, result, comparison, or gate data. See [the normative contract](agent-introspection-contract.md). SSE remains lifecycle notification only and never carries introspection reports.

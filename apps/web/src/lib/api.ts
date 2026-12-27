@@ -1611,6 +1611,37 @@ export async function cancelExperiment(input: {
 		"cancelExperiment",
 	);
 }
+export interface ApiScore {
+	id: string;
+	project_id: string;
+	source: "api";
+	writer_id: string;
+	created_at: string;
+	name: string;
+	evaluator: { name: string; version: string };
+	target:
+		| { type: "trace"; trace_id: string }
+		| { type: "observation"; trace_id: string; observation_id: string };
+	value:
+		| { type: "numeric"; value: number }
+		| { type: "boolean"; value: boolean }
+		| { type: "categorical"; value: string };
+}
+export async function listTraceScores(
+	input: {
+		project_id: string;
+		trace_id: string;
+		cursor?: string;
+	},
+	signal: AbortSignal,
+): Promise<{ items: ApiScore[]; next_cursor: string | null }> {
+	return responseJson(
+		await authedFetch(`/v1/scores${buildQs({ ...input, limit: 5 })}`, {
+			signal,
+		}),
+		"listTraceScores",
+	);
+}
 export async function listFeedback(input: {
 	project_id: string;
 	sentiment?: string;

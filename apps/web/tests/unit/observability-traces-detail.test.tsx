@@ -13,6 +13,7 @@
  *      `data-observation-id`/`data-selected` selectors.
  */
 import * as React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
 	render,
@@ -27,6 +28,7 @@ import { TraceDetailPage } from "../../src/routes/observability/traces/$id";
 import { ObservationDetailPanel } from "../../src/components/ObservationDetailPanel";
 import {
 	getTraceDetail,
+	listTraceScores,
 	type ObservationRow,
 	type TraceRow,
 } from "../../src/lib/api";
@@ -40,6 +42,9 @@ vi.mock("../../src/lib/api", async () => {
 		...actual,
 		getTraceDetail: vi.fn(),
 		getOwnFeedback: vi.fn().mockResolvedValue(null),
+		listTraceScores: vi
+			.fn()
+			.mockResolvedValue({ items: [], next_cursor: null }),
 	};
 });
 
@@ -236,7 +241,14 @@ function makeObservation(
 
 function renderAt(id: string, span?: string): ReturnType<typeof render> {
 	setRoute(id, span);
-	return render(<TraceDetailPage />);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	return render(<TraceDetailPage />, {
+		wrapper: ({ children }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
+	});
 }
 
 beforeEach(() => {
@@ -257,6 +269,67 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+it("shows paged API scores without an inspector selection and drops them on Project change or error", async () => {
+	selectedProjectId = PROJECT_ID;
+	selectedProjectRole = "read_only";
+	const common = {
+		project_id: PROJECT_ID,
+		writer_id: "writer",
+		source: "api" as const,
+		evaluator: { name: "support", version: "v1" },
+		created_at: "2026-01-01T00:00:00Z",
+	};
+	const list = vi.mocked(listTraceScores);
+	list.mockResolvedValueOnce({
+		items: [
+			{
+				...common,
+				id: "one",
+				target: {
+					type: "observation",
+					trace_id: VALID_ID,
+					observation_id: "aaaaaaaaaaaaaaaa",
+				},
+				name: "compliant",
+				value: { type: "boolean", value: false },
+			},
+		],
+		next_cursor: "more",
+	});
+	const page = renderAt(VALID_ID);
+	const panel = within(
+		await screen.findByRole("region", { name: "API scores" }),
+	);
+	expect(await panel.findByText("false")).toBeVisible();
+	expect(panel.getByText("aaaaaaaaaaaaaaaa")).toBeVisible();
+	list.mockResolvedValueOnce({
+		items: [
+			{
+				...common,
+				id: "two",
+				target: { type: "trace", trace_id: VALID_ID },
+				name: "correctness",
+				value: { type: "numeric", value: 0 },
+			},
+		],
+		next_cursor: null,
+	});
+	fireEvent.click(panel.getByRole("button", { name: "Load more scores" }));
+	expect(await panel.findByText("0")).toBeVisible();
+	expect(panel.getByText("compliant")).toBeVisible();
+	expect(list).toHaveBeenLastCalledWith(
+		{ project_id: PROJECT_ID, trace_id: VALID_ID, cursor: "more" },
+		expect.any(AbortSignal),
+	);
+	list.mockRejectedValueOnce(new Error("private"));
+	selectedProjectId = OTHER_PROJECT_ID;
+	page.rerender(<TraceDetailPage />);
+	expect(screen.queryByText("compliant")).toBeNull();
+	expect(await screen.findByText("Could not load API scores.")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Retry scores" }));
+	expect(await screen.findByText(/No API scores yet/)).toBeVisible();
+});
 
 describe("TraceDetailPage — feedback project readiness", () => {
 	it("does not accept a comment that project restoration would discard", async () => {
@@ -1037,8 +1110,30 @@ describe("TraceDetailPage — span detail tabs", () => {
 });
 
 describe("TraceDetailPage — not_found synthetic status", () => {
-	it("renders the 'Trace not found' placeholder when the server returns onStatus('not_found')", async () => {
+	it("keeps independently authorized scores when the original telemetry is no longer available", async () => {
+		selectedProjectId = PROJECT_ID;
+		vi.mocked(listTraceScores).mockResolvedValue({
+			items: [
+				{
+					project_id: PROJECT_ID,
+					id: "historical",
+					writer_id: "writer",
+					source: "api",
+					evaluator: { name: "support", version: "v1" },
+					created_at: "2026-01-01T00:00:00Z",
+					target: {
+						type: "observation",
+						trace_id: VALID_ID,
+						observation_id: "aaaaaaaaaaaaaaaa",
+					},
+					name: "resolution",
+					value: { type: "categorical", value: "needs_review" },
+				},
+			],
+			next_cursor: null,
+		});
 		renderAt(VALID_ID);
+		expect(await screen.findByText("needs_review")).toBeVisible();
 
 		await waitFor(() => expect(handleByTraceId.has(VALID_ID)).toBe(true));
 		const handle = handleByTraceId.get(VALID_ID)!;
@@ -1051,5 +1146,7 @@ describe("TraceDetailPage — not_found synthetic status", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("trace-not-found")).toBeInTheDocument();
 		});
+		expect(screen.getByText("needs_review")).toBeVisible();
+		expect(screen.queryByTestId("trace-header")).toBeNull();
 	});
 });

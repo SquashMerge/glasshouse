@@ -347,6 +347,10 @@ export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production"
 
 The receiver supports OTLP/HTTP JSON and protobuf, plus an optional OTLP/gRPC listener. This is a breaking migration: update clients previously using `/v1/otel/v1/traces`. See [`docs/03-otel-ingest.md`](docs/03-otel-ingest.md) for details and limitations.
 
+### Check an answer and a tool call
+
+Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace, report `correctness` for the answer and `compliant` for the refund-policy Observation, then read both back in trace detail. `POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. These results describe what your evaluator reported; they do not change human feedback or managed Evaluation Run gates.
+
 ### Client code generation
 
 `openapi.yaml` is the tracked canonical OpenAPI artifact. `bun run codegen` regenerates the typed TypeScript and Python clients from it; `bun run openapi:snapshot` updates only the artifact. `bun run openapi:check` regenerates to a temporary file and rejects missing or stale canonical artifacts. `make codegen` and `make openapi-snapshot` provide equivalent generation targets. These commands are idempotent: running them twice produces no diff.

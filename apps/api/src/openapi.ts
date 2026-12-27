@@ -293,6 +293,14 @@ import {
 	handleReviewFeedback,
 } from "./routes/feedback.js";
 import {
+	createScore,
+	getScore,
+	handleCreateScore,
+	handleGetScore,
+	listScores,
+	handleListScores,
+} from "./routes/scores.js";
+import {
 	approvePolicy,
 	createPolicyDraft,
 	getEffectivePolicy,
@@ -561,6 +569,10 @@ register(listDatasetItems, handleListDatasetItems);
 register(listPublishedDatasetItems, handleListPublishedDatasetItems);
 register(addDatasetItem, handleAddDatasetItem);
 register(deleteDatasetItem, handleDeleteDatasetItem);
+
+register(createScore, handleCreateScore);
+register(getScore, handleGetScore);
+register(listScores, handleListScores);
 
 register(createFeedbackRoute, handleCreateFeedback);
 register(listFeedbackRoute, handleListFeedback);
