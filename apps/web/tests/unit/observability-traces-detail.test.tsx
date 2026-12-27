@@ -434,6 +434,19 @@ describe("API scores in the observation inspector", () => {
 		expect(button).toHaveFocus();
 	});
 
+	it("does not let a pending workspace focus steal a quick score reopen", async () => {
+		scoredTrace();
+		snapshot();
+		const view = await viewButton();
+		const close = inspector().getByRole("button", { name: "Close inspector" });
+		act(() => {
+			close.click();
+			view.click();
+		});
+		expect(await inspector().findByText("resolution")).toBeVisible();
+		expect(inspector().getByRole("heading", { name: "answer" })).toHaveFocus();
+	});
+
 	it("refreshes a previously empty inspector when a new score targets the already selected row", async () => {
 		renderAt(VALID_ID);
 		snapshot();

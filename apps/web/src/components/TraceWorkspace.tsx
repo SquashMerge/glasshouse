@@ -184,8 +184,14 @@ export function TraceWorkspace({
 		});
 	}, [rows, selectedObservationId]);
 
-	React.useEffect(() => {
-		if (focusRequestVersion > 0) focusRow(selectedObservationId ?? rows[0]?.id);
+	React.useLayoutEffect(() => {
+		if (!focusRequestVersion) return;
+		// Finish focus restoration on close, before a score can reopen the inspector.
+		const id =
+			selectedObservationId && rowRefs.current.has(selectedObservationId)
+				? selectedObservationId
+				: rows[0]?.id;
+		if (id) rowRefs.current.get(id)?.focus();
 	}, [focusRequestVersion]);
 
 	React.useEffect(() => {

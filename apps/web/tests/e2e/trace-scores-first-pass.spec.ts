@@ -152,6 +152,16 @@ test("a support response and its refund check have API scores independent of fee
 	const heading = inspector.getByRole("heading", { name: "order-lookup" });
 	const refundRow = page.getByRole("treeitem", { name: /refund-policy/ });
 	const lookupRow = page.getByRole("treeitem", { name: /order-lookup/ });
+
+	// A pending return to the workspace must not steal focus after a quick reopen.
+	await page.setViewportSize({ width: 1440, height: 1720 });
+	await close.click();
+	await view.press("Enter");
+	await expect(scoped).toContainText("order-status");
+	await expect(heading).toBeFocused();
+	await refundRow.press("Enter");
+	await expect(scoped).toContainText("compliant");
+
 	for (const width of [1280, 768, 375]) {
 		await page.setViewportSize({ width, height: 800 });
 		await expect(observation.getByText(spanId)).toBeVisible();
