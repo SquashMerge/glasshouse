@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { TraceIdParam } from "../schemas/common.js";
 import { ErrorEnvelope } from "../schemas/common.js";
-import { TraceDetailQuery, TraceEventsQuery } from "../schemas/traces.js";
+import { TraceEventsQuery } from "../schemas/traces.js";
 import { subscribe } from "../lib/event-bus.js";
 import {
 	defaultClient,
@@ -137,7 +137,7 @@ export const streamTraceDetailEvents = createRoute({
 	security: [{ basicAuth: [] }],
 	request: {
 		params: TraceIdParam,
-		query: TraceDetailQuery.pick({ project_id: true }),
+		query: TraceEventsQuery,
 	},
 	responses: {
 		200: StreamResponse,

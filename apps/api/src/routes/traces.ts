@@ -274,7 +274,7 @@ export const getTrace = createRoute({
 			},
 		},
 		400: {
-			description: "Missing or invalid project_id",
+			description: "Invalid Project, cursor or observation selector",
 			content: { "application/json": { schema: ErrorEnvelope } },
 		},
 		413: {
@@ -286,9 +286,13 @@ export const getTrace = createRoute({
 
 export async function handleGetTrace(c: Context): Promise<Response> {
 	const traceId = c.req.param("id")!;
-	const { project_id: projectId, cursor: encodedCursor } = (
+	const {
+		project_id: projectId,
+		cursor: encodedCursor,
+		observation_ids,
+	} = (
 		c.req as {
-			valid: (target: "query") => { project_id: string; cursor?: string };
+			valid: (target: "query") => z.infer<typeof TraceDetailQuery>;
 		}
 	).valid("query");
 	try {
@@ -298,21 +302,23 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 			projectId,
 			traceId,
 		);
-		const { trace, observations, next_cursor } = cursor
-			? await queryGetTrace(
-					defaultClient(),
-					trustedTenant(c).organizationId,
-					traceId,
-					projectId,
-					undefined,
-					cursor,
-				)
-			: await queryGetTrace(
-					defaultClient(),
-					trustedTenant(c).organizationId,
-					traceId,
-					projectId,
-				);
+		const { trace, observations, next_cursor } =
+			cursor || observation_ids
+				? await queryGetTrace(
+						defaultClient(),
+						trustedTenant(c).organizationId,
+						traceId,
+						projectId,
+						c.req.raw.signal,
+						cursor,
+						observation_ids?.split(","),
+					)
+				: await queryGetTrace(
+						defaultClient(),
+						trustedTenant(c).organizationId,
+						traceId,
+						projectId,
+					);
 		if (!trace) {
 			return c.json(
 				{ code: "NOT_FOUND", message: `Trace ${traceId} not found` },
@@ -355,6 +361,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 		);
 		const response = responseFor(bounded.items);
 		if (
+			(observation_ids && response.response_truncated) ||
 			(presentedObservations.length > 0 && bounded.items.length === 0) ||
 			utf8ByteLength(JSON.stringify(response)) > MAX_TRACE_RESPONSE_BYTES
 		) {

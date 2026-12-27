@@ -3,6 +3,7 @@ import { z } from "@hono/zod-openapi";
 import { ErrorEnvelope, NotImplementedError, PageQuery } from "./common.js";
 import { discoveryKeys, discoveryValue } from "../db/trace-discovery.js";
 import { traceTime, traceUTC } from "../db/trace-cursor.js";
+import { MAX_TRACE_DETAIL_OBSERVATIONS } from "../db/trace-payload-bounds.js";
 
 const TraceCursorQuery = z
 	.string()
@@ -153,8 +154,21 @@ export const TraceDetailQuery = z
 		expand: z.string().optional(),
 		project_id: ProjectIdQuery,
 		cursor: TraceDetailCursorQuery,
+		observation_ids: z
+			.string()
+			.max(MAX_TRACE_DETAIL_OBSERVATIONS * 17 - 1)
+			.regex(/^[0-9a-f]{16}(,[0-9a-f]{16})*$/)
+			.refine((value) => {
+				const ids = value.split(",");
+				return ids.length === new Set(ids).size;
+			})
+			.optional()
+			.openapi({
+				description: `Exact lookup of 1–${MAX_TRACE_DETAIL_OBSERVATIONS} distinct comma-separated lowercase OTLP span IDs within this trace. Returns matching canonical observations and the complete trace summary. No cursor; reduce the batch on 413.`,
+			}),
 	})
-	.strict();
+	.strict()
+	.refine((query) => !(query.cursor && query.observation_ids));
 
 export const TraceEventsQuery = z
 	.object({ project_id: ProjectIdQuery })

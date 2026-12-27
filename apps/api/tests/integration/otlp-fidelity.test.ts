@@ -531,6 +531,45 @@ integration(
 				),
 			).toEqual(["foreign"]);
 		}
+		const targetPath = `traces/${ids[0]}`;
+		const target = { observation_ids: root.spanId };
+		const focused = await read(targetPath, target, scope.toUpperCase());
+		expect(focused.trace).toEqual((await read(targetPath, {}, scope)).trace);
+		expect(focused.observations).toMatchObject([
+			{ name: root.name, observation_id: root.spanId },
+		]);
+		expect(focused.next_cursor).toBeUndefined();
+		expect(
+			(
+				await read(
+					targetPath,
+					{ observation_ids: `${root.spanId},${"9".repeat(16)}` },
+					scope,
+				)
+			).observations,
+		).toHaveLength(2);
+		expect(
+			(await read(targetPath, { observation_ids: "f".repeat(16) }, scope))
+				.observations,
+		).toEqual([]);
+		expect(
+			(await read(targetPath, target, otherProject, otherAuth)).observations,
+		).toMatchObject([{ name: "foreign" }]);
+		await read(targetPath, target, scope, otherAuth, 404);
+		for (const invalid of [
+			"",
+			"not-an-id",
+			`${root.spanId},${root.spanId}`,
+			Array.from({ length: 8 }, (_, i) => String(i + 1).repeat(16)).join(","),
+		])
+			await read(
+				targetPath,
+				{ observation_ids: invalid },
+				scope,
+				readAuth,
+				400,
+			);
+		await read(targetPath, { ...target, cursor: "abc" }, scope, readAuth, 400);
 		for (const path of ["traces", "observations"]) {
 			const first = await read(path, { ...filters, limit: "1" }, scope);
 			expect(first.total).toBe(2);

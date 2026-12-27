@@ -2,6 +2,7 @@ import type { ClickHouseClient } from "@clickhouse/client";
 import { clickHouseDateTime } from "./clickhouse-datetime.js";
 import { ch } from "./clickhouse.js";
 import type { TraceCursor } from "./trace-cursor.js";
+import { MAX_TRACE_DETAIL_OBSERVATIONS } from "./trace-payload-bounds.js";
 import {
 	logicalObservations,
 	logicalTraces,
@@ -102,8 +103,6 @@ const OBSERVATION_COLUMNS =
 
 const OBSERVATION_FULL_COLUMNS =
 	"observation_id, trace_id, organization_id, project_id, parent_observation_id, type, name, start_time, end_time, duration_ms, status, model, if(length(observations.input_text) > 8192, substringUTF8(observations.input_text, 1, 2048), observations.input_text) AS input_text, if(length(observations.output_text) > 8192, substringUTF8(observations.output_text, 1, 2048), observations.output_text) AS output_text, input_retained_truncated OR length(observations.input_text) > 8192 AS input_retained_truncated, output_retained_truncated OR length(observations.output_text) > 8192 AS output_retained_truncated, if(length(metadata) <= 16384, metadata, '') AS metadata, length(metadata) > 16384 AS metadata_truncated";
-
-export const MAX_TRACE_DETAIL_OBSERVATIONS = 7;
 
 // Nullable aggregate results can serialize as empty strings after toString.
 const EXACT_COLUMNS = [
@@ -302,6 +301,7 @@ export async function getTrace(
 	projectId: string,
 	signal?: AbortSignal,
 	cursor?: TraceCursor,
+	observationIds?: string[],
 ): Promise<{
 	trace: TraceRow | null;
 	observations: ObservationRow[];
@@ -336,9 +336,16 @@ export async function getTrace(
 	const cursorClause = cursor
 		? " WHERE (start_time, observation_id) > ({cursor_start_time: DateTime64(3)}, {cursor_id: String})"
 		: "";
+	// Identity predicates may prune history before ranking; the summary above
+	// must always cover every fragment, including losing copies.
+	const selection = observationIds
+		? `${selected} AND observation_id IN {observation_ids: Array(String)}`
+		: selected;
 	const obsResult = await client.query({
-		query: `SELECT ${observationFullColumns} FROM ${logicalObservations(selected, true)}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
-		query_params,
+		query: `SELECT ${observationFullColumns} FROM ${logicalObservations(selection, true)}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
+		query_params: observationIds
+			? { ...query_params, observation_ids: observationIds }
+			: query_params,
 		format: "JSONEachRow",
 		abort_signal: signal,
 	});

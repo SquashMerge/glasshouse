@@ -218,9 +218,13 @@ async function expectList(
 	);
 }
 
-async function detailPage(request: APIRequestContext, traceId: string) {
+async function detailPage(
+	request: APIRequestContext,
+	traceId: string,
+	cursor?: string,
+) {
 	const res = await request.get(`${API_BASE}/v1/traces/${traceId}`, {
-		params: { project_id: E2E_PROJECT_ID },
+		params: { project_id: E2E_PROJECT_ID, ...(cursor ? { cursor } : {}) },
 		headers: { authorization: basicAuthHeader() },
 	});
 	expect(res.status()).toBe(200);
@@ -612,6 +616,89 @@ test.describe("Logical trace readback", () => {
 		await expect(page.getByTestId("span-row")).toHaveCount(8);
 		await expect(page.getByTestId("span-tree")).toContainText(child.name);
 	});
+
+	for (const loaded of [true, false]) {
+		test(`live detail reconciles a ${loaded ? "loaded page-two winner" : "previously unseen page-two losing retry"}`, async ({
+			page,
+			request,
+		}) => {
+			const { root, child, nanos } = splitTrace(`offpage-${hex(8)}`);
+			const earlier = Array.from({ length: 6 }, (_, i) => ({
+				...root,
+				parentSpanId: root.spanId,
+				spanId: hex(8),
+				name: `before ${i}`,
+				startTimeUnixNano: nanos(-8900 + i),
+			}));
+			const winner = {
+				...child,
+				name: "retained winner",
+				status: { code: 1 },
+				startTimeUnixNano: nanos(-7500),
+				attributes: [{ key: "revision", value: { stringValue: "verified" } }],
+			};
+			const loser = {
+				...child,
+				name: "losing error",
+				endTimeUnixNano: nanos(-1000),
+			};
+			await postTrace(
+				request,
+				exportSpans(root, ...earlier, loaded ? loser : winner),
+			);
+			await login(page);
+			const path = `/v1/traces/${root.traceId}`;
+			await page.goto(`/observability/traces/${root.traceId}`);
+			const next = page.getByRole("button", {
+				name: "Load remaining observations",
+			});
+			await expect(next).toBeVisible();
+			const target = page.locator(
+				`[data-testid="span-row"][data-observation-id="${child.spanId}"]`,
+			);
+			if (loaded) {
+				await next.click();
+				await expect(target).toContainText(loser.name);
+				await target.click();
+				await expect(target).toHaveAttribute("data-selected", "true");
+			} else await expect(target).toHaveCount(0);
+			const reads: URL[] = [];
+			page.on("request", (req) => {
+				if (new URL(req.url()).pathname === path)
+					reads.push(new URL(req.url()));
+			});
+			const reconciled = page.waitForResponse((res) =>
+				eventStreamRequest(path)(res.request()),
+			);
+			await postTrace(request, exportSpans(loaded ? winner : loser));
+			expect((await reconciled).status()).toBe(200);
+			const first = await detailPage(request, root.traceId);
+			expect(first.next_cursor).toBeTruthy();
+			const second = await detailPage(request, root.traceId, first.next_cursor);
+			expect(second.observations).toMatchObject([
+				{ name: winner.name, status: "ok", observation_id: child.spanId },
+			]);
+			expect(first.trace).toMatchObject({ status: "error", duration_ms: 8000 });
+			await expect(target).toContainText(winner.name);
+			await expectDetail(page, {
+				...first,
+				observations: [...first.observations, ...second.observations],
+			});
+			await expect(page.getByTestId("trace-summary")).not.toContainText(
+				"error in loaded",
+			);
+			if (loaded) await expect(target).toHaveAttribute("data-selected", "true");
+			else await expect(next).toBeEnabled();
+			await page.getByTestId("open-trace-json").click();
+			const raw = JSON.parse(
+				await page.getByTestId("trace-raw-json").locator("pre").innerText(),
+			);
+			expect(raw.observations.at(-1)).toEqual(second.observations[0]);
+			expect(reads).toHaveLength(1);
+			expect(reads[0]?.searchParams.get("observation_ids")).toBe(child.spanId);
+			expect(reads[0]?.searchParams.has("cursor")).toBe(false);
+		});
+	}
 
 	for (const live of [false, true]) {
 		test(`${live ? "live" : "initial"} detail keeps an OK observation winner and the longer error trace`, async ({

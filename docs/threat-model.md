@@ -85,6 +85,8 @@ Resource `glasshouse.project.id` selectors are validated before redaction: dupli
 
 **Trace discovery:** The [exact label filters](03-otel-ingest.md#logical-traces-and-exact-discovery) are product reads, not OTLP bearer operations. Each page checks Project access. Valid Project UUIDs use the same lowercase spelling for storage reads and cursor binding as for authorization. Candidate, canonical and count queries bind both tenant keys. All labels are checked again on one selected Observation; a client can forge session, version, environment, run and trial identifiers, including conflicting copies. Neither a match nor the preferred root proves provenance or execution. The list cursor's scope/filter digest detects mismatched reuse, not intentional tampering. It is not a secret, a grant or a snapshot. Concurrent ingestion and deletion can change positions and counts.
 
+Trace detail's optional `observation_ids` selects at most seven distinct OTLP span IDs, never a different scope or a cursor. Both the logical summary and the matching detail rows retain the Organization, Project and Trace predicates. The 256 KiB response ceiling applies to the whole requested set. The ID cap limits returned rows, not the cost of ranking historical copies or summarizing a large Trace. Do not log these query values.
+
 ### B. Revocation races in requests, streams, and background work (high impact)
 
 **Attacker/event:** a valid actor's role, session, credential, or Project is revoked while a request, SSE stream, queued job, retry, or recovery is active.

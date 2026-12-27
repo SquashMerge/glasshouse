@@ -467,7 +467,7 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 			duration_ms: 100,
 		} as TraceRow;
 		const winner = {
-			...makeObservation(),
+			...makeObservation({ observation_id: "1".repeat(16) }),
 			project_id: PROJECT_ID,
 			trace_id: VALID_ID,
 		} as unknown as ObservationRow;
@@ -507,7 +507,6 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 				start_time: "2025-12-31T23:59:58.000Z",
 			},
 			observations: [winner],
-			next_cursor: "new-first-page",
 		});
 		act(() => {
 			for (let i = 0; i < 40; i++)
@@ -519,6 +518,7 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(1);
 		expect(mockedGetTraceDetail).toHaveBeenCalledWith(VALID_ID, {
 			project_id: PROJECT_ID,
+			observation_ids: [winner.observation_id],
 			signal: expect.any(AbortSignal),
 		});
 		expect(screen.getByTestId("trace-name")).toHaveTextContent("canonical");
@@ -553,6 +553,67 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 		});
 		expect(screen.getByTestId("trace-name")).not.toHaveTextContent("initial");
 		expect(screen.queryByTestId("span-row")).not.toBeInTheDocument();
+	});
+
+	it("bounds distinct live IDs, never inserts unverified off-page copies, and offers a fresh start on overflow", async () => {
+		selectedProjectId = PROJECT_ID;
+		renderAt(VALID_ID);
+		const callbacks = handleByTraceId.get(VALID_ID)!.callbacks!;
+		const trace = { trace_id: VALID_ID, project_id: PROJECT_ID } as TraceRow;
+		const snapshot = {
+			trace,
+			observations: [makeObservation()],
+			snapshot_truncated: true,
+			next_cursor: "next",
+		};
+		const ids = Array.from({ length: 100 }, (_, i) =>
+			(i + 1).toString(16).padStart(16, "0"),
+		);
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			trace,
+			observations: ids
+				.slice(0, 7)
+				.map(
+					(observation_id) =>
+						makeObservation({
+							observation_id,
+							name: "verified",
+						}) as unknown as ObservationRow,
+				),
+		});
+		vi.useFakeTimers();
+		act(() => {
+			callbacks.onSnapshot(snapshot);
+			for (const observation_id of ids)
+				callbacks.onObservation({
+					observation: makeObservation({
+						observation_id,
+						name: "unverified",
+						status: "error",
+					}),
+				});
+		});
+		expect(screen.getAllByTestId("span-row")).toHaveLength(1);
+		expect(screen.getByTestId("trace-summary")).not.toHaveTextContent(
+			"error in loaded",
+		);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(5000);
+		});
+		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(1);
+		expect(mockedGetTraceDetail.mock.calls[0]?.[1]).toMatchObject({
+			project_id: PROJECT_ID,
+			observation_ids: ids.slice(0, 7),
+		});
+		expect(screen.getAllByTestId("span-row")).toHaveLength(8);
+		expect(screen.getByTestId("span-tree")).not.toHaveTextContent("unverified");
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"reload from the first page",
+		);
+		fireEvent.click(screen.getByTestId("refresh-trace"));
+		act(() => callbacks.onSnapshot(snapshot));
+		expect(screen.getAllByTestId("span-row")).toHaveLength(1);
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("retains a truncated snapshot cursor and offers to load later pages", async () => {
@@ -642,12 +703,17 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: "Load full trace details" }),
 		);
+		const newer = makeObservation({
+			observation_id: "3".repeat(16),
+			name: "newer live row",
+		});
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			trace: { trace_id: VALID_ID } as TraceRow,
+			observations: [newer as unknown as ObservationRow],
+		});
 		await act(async () => {
 			callbacks.onObservation({
-				observation: makeObservation({
-					observation_id: "newer",
-					name: "newer live row",
-				}),
+				observation: newer,
 				detail_omitted: true,
 			});
 			resolvePage({
@@ -655,7 +721,11 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 				observations: [makeObservation() as unknown as ObservationRow],
 			});
 		});
-		expect(screen.getByTestId("span-tree")).toHaveTextContent("newer live row");
+		await waitFor(() =>
+			expect(screen.getByTestId("span-tree")).toHaveTextContent(
+				"newer live row",
+			),
+		);
 		expect(
 			screen.getByRole("button", { name: "Load full trace details" }),
 		).toBeEnabled();
@@ -690,12 +760,17 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 			screen.getByRole("button", { name: "Load remaining observations" }),
 		);
 		await screen.findByText("continuation");
+		const live = makeObservation({
+			observation_id: "c".repeat(16),
+			name: "live",
+		});
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			trace: { trace_id: VALID_ID } as TraceRow,
+			observations: [live as unknown as ObservationRow],
+		});
 		await act(async () => {
 			handle.callbacks!.onObservation({
-				observation: makeObservation({
-					observation_id: "c".repeat(32),
-					name: "live",
-				}),
+				observation: live,
 			});
 			handle.callbacks!.onSnapshot({
 				observations: [
@@ -710,8 +785,9 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 			});
 		});
 
-		const rows = await screen.findAllByTestId("span-row");
-		expect(rows).toHaveLength(4);
+		await waitFor(() =>
+			expect(screen.getAllByTestId("span-row")).toHaveLength(4),
+		);
 		expect(screen.getByTestId("span-tree")).toHaveTextContent("continuation");
 		expect(screen.getByTestId("span-tree")).toHaveTextContent("live");
 		expect(screen.getByTestId("span-tree")).toHaveTextContent("reconnect");

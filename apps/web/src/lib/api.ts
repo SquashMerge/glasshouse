@@ -2778,11 +2778,17 @@ export interface TraceDetailResponse {
 
 export async function getTraceDetail(
 	traceId: string,
-	params: { project_id: string; cursor?: string; signal?: AbortSignal },
+	params: {
+		project_id: string;
+		cursor?: string;
+		observation_ids?: string[];
+		signal?: AbortSignal;
+	},
 ): Promise<TraceDetailResponse> {
 	const qs = buildQs({
 		project_id: params.project_id,
 		cursor: params.cursor,
+		observation_ids: params.observation_ids?.join(","),
 	});
 	const res = await authedFetch(
 		`/v1/traces/${encodeURIComponent(traceId)}${qs}`,

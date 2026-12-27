@@ -20155,6 +20155,15 @@ paths:
             minLength: 1
             pattern: ^[A-Za-z0-9_-]+$
             type: string
+        - description: Exact lookup of 1–7 distinct comma-separated lowercase OTLP span IDs within this trace. Returns matching canonical observations and the complete trace summary. No cursor; reduce the batch on 413.
+          in: query
+          name: observation_ids
+          required: false
+          schema:
+            description: Exact lookup of 1–7 distinct comma-separated lowercase OTLP span IDs within this trace. Returns matching canonical observations and the complete trace summary. No cursor; reduce the batch on 413.
+            maxLength: 118
+            pattern: ^[0-9a-f]{16}(,[0-9a-f]{16})*$
+            type: string
       responses:
         '200':
           content:
@@ -20181,7 +20190,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-          description: Missing or invalid project_id
+          description: Invalid Project, cursor or observation selector
         '404':
           content:
             application/json:

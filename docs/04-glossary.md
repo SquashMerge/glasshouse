@@ -33,6 +33,9 @@ Recognized top-level OpenInference kind enum values survive `all_text` for class
 ### Exact discovery
 An authorized, time-bounded live search of canonical Observations and the Traces containing them, not logs or metrics. `observations.discovery` stores allowlisted post-redaction labels from one span and its own resource. Explicit `resource.*` and `attr.*` filters never fall back; normalized session, environment and version prefer span values. An empty array has no discovery coverage. [Contract and historical limits](03-otel-ingest.md#logical-traces-and-exact-discovery).
 
+### Exact Observation lookup
+The optional `observation_ids` selector on REST trace detail returns the canonical rows for up to seven OTLP span IDs in that specific Project and Trace. It does not filter the Trace summary or consume a page cursor. See [trace detail](03-otel-ingest.md#viewing-trace-metadata).
+
 ### Trace cursor
 An opaque `next_cursor` for a live keyset, not a snapshot. List cursors bind endpoint, organization, Project and filters. Traces use `(start_time, trace_id)`; Observations use `(start_time, observation_id, trace_id)`, both descending. Trace-detail and detail-SSE cursors are Project- and trace-scoped (`start_time, observation_id`, ascending).
 

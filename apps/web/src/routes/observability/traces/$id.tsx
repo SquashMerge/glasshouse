@@ -44,6 +44,7 @@ const SPLIT_STORAGE_KEY = "glasshouse.trace-detail.workspace-width";
 const MIN_WORKSPACE_WIDTH = 35;
 const MAX_WORKSPACE_WIDTH = 70;
 const SNAPSHOT_TIMEOUT_MS = 10_000;
+const LIVE_BATCH_SIZE = 7;
 
 function clampWorkspaceWidth(value: number): number {
 	return Math.min(
@@ -153,7 +154,12 @@ function TraceDetailPageContent({
 	const pageRequest = React.useRef<AbortController | null>(null);
 	const readSequence = React.useRef(0);
 	const appliedSequence = React.useRef(0);
-	const [refreshFailed, setRefreshFailed] = React.useState(false);
+	const rowSequences = React.useRef(new Map<string, number>());
+	const pendingIds = React.useRef(new Set<string>());
+	const partialHistory = React.useRef(false);
+	const [reloadRequired, setReloadRequired] = React.useState(false);
+	const restart = React.useRef(false);
+
 	const [nextCursor, setNextCursor] = React.useState<string | null>(null);
 	const [loadingMore, setLoadingMore] = React.useState(false);
 	const [loadMoreError, setLoadMoreError] = React.useState<string | null>(null);
@@ -177,21 +183,20 @@ function TraceDetailPageContent({
 			// A continuation that started earlier can still supply missing rows, but
 			// must not roll back a newer summary or a freshly reconciled winner.
 			const stale = sequence < appliedSequence.current;
-			if (!stale) {
-				appliedSequence.current = sequence;
-				setRefreshFailed(false);
-			}
-			const rows = page.observations.map(normalizeStreamObservation);
+			if (!stale) appliedSequence.current = sequence;
+			// A newer continuation may not include the target of an older read.
+			const rows = page.observations
+				.filter(({ observation_id }) => {
+					if ((rowSequences.current.get(observation_id) ?? 0) > sequence)
+						return false;
+					rowSequences.current.set(observation_id, sequence);
+					return true;
+				})
+				.map(normalizeStreamObservation);
 			setModel((current) =>
 				createTraceModel({
 					trace: stale ? current.trace : page.trace,
-					observations: [
-						...traceModelObservations(current),
-						...rows.filter(
-							(row) =>
-								!stale || !current.observationsById.has(row.observation_id),
-						),
-					],
+					observations: [...traceModelObservations(current), ...rows],
 				}),
 			);
 		},
@@ -202,18 +207,40 @@ function TraceDetailPageContent({
 		validId && projectId ? `${projectId}:${id}` : null,
 		async (signal) => {
 			if (!projectId || !receivedSnapshotRef.current) return;
+			const batch = pendingIds.current;
+			pendingIds.current = new Set();
+			const restore = () => {
+				for (const key of batch) {
+					if (
+						pendingIds.current.size === LIVE_BATCH_SIZE &&
+						!pendingIds.current.has(key)
+					) {
+						setReloadRequired(true);
+						break;
+					}
+					pendingIds.current.add(key);
+				}
+			};
+			signal.addEventListener("abort", restore);
 			const sequence = ++readSequence.current;
 			try {
-				// Every page carries the logical trace. Refresh just the bounded first
-				// page; the user's continuation and compact-detail state are independent.
 				const page = await getTraceDetail(id, {
 					project_id: projectId,
+					...(batch.size && { observation_ids: [...batch] }),
 					signal,
 				});
-				if (!signal.aborted) mergePage(page, sequence);
+				if (signal.aborted) return;
+				if (
+					batch.size &&
+					(page.observations.length !== batch.size ||
+						page.observations.some((row) => !batch.has(row.observation_id)))
+				)
+					throw new Error("Incomplete live detail");
+				mergePage(page, sequence);
 			} catch {
-				if (!signal.aborted && sequence > appliedSequence.current)
-					setRefreshFailed(true);
+				if (!signal.aborted) setReloadRequired(true);
+			} finally {
+				signal.removeEventListener("abort", restore);
 			}
 		},
 	);
@@ -259,8 +286,22 @@ function TraceDetailPageContent({
 				refresh.cancel();
 				pageRequest.current?.abort();
 				setLoadingMore(false);
-				setRefreshFailed(false);
-				const reconnectSnapshot = receivedSnapshotRef.current;
+				const reconnectSnapshot =
+					receivedSnapshotRef.current && !restart.current;
+				restart.current = false;
+				rowSequences.current.clear();
+				partialHistory.current = Boolean(
+					snapshot.snapshot_truncated ||
+						snapshot.detail_omitted ||
+						snapshot.next_cursor,
+				);
+				if (!reconnectSnapshot) {
+					pendingIds.current.clear();
+					setReloadRequired(false);
+				}
+				for (const row of snapshot.observations)
+					pendingIds.current.delete(row.observation_id);
+				if (pendingIds.current.size) refresh.schedule();
 				receivedSnapshotRef.current = true;
 				setReceivedSnapshot(true);
 				setSnapshotTimedOut(false);
@@ -312,15 +353,25 @@ function TraceDetailPageContent({
 				const observationId = canonicalObservationId(
 					normalizedObservation.observation_id,
 				);
-				// An export can add a new row immediately, but cannot supersede a
-				// retained winner. Only the scoped read knows the conflict rank.
-				setModel((current) =>
-					observationId && current.observationsById.has(observationId)
-						? current
-						: upsertLiveObservation(current, normalizedObservation),
-				);
+				// Only a complete snapshot establishes that a new identity wasn't
+				// already retained off-page. Never replace a winner from a live copy.
+				if (!partialHistory.current) {
+					setModel((current) =>
+						observationId && current.observationsById.has(observationId)
+							? current
+							: upsertLiveObservation(current, normalizedObservation),
+					);
+				}
 				if (!observationId) return;
 				refresh.schedule();
+				if (/^[0-9a-f]{16}$/.test(observationId)) {
+					const pending = pendingIds.current;
+					if (pending.size === LIVE_BATCH_SIZE && !pending.has(observationId)) {
+						setReloadRequired(true);
+						return;
+					}
+					pending.add(observationId);
+				}
 
 				const next = new Map(highlightVersionsRef.current);
 				const version = (next.get(observationId) ?? 0) + 1;
@@ -485,13 +536,15 @@ function TraceDetailPageContent({
 					</>
 				}
 				onRefresh={() => {
+					restart.current = reloadRequired;
 					setRecordingStatus("recording");
 					stream.reconnect();
 				}}
 			/>
-			{refreshFailed && (
+			{reloadRequired && (
 				<p role="alert" className="text-sm text-destructive">
-					Trace updates could not be verified. Use Refresh to reconnect.
+					Some live updates could not be verified. Loaded observations may be
+					stale. Use Refresh to reload from the first page.
 				</p>
 			)}
 			{(snapshotTimedOut || stream.debug.lastError) && !receivedSnapshot && (
