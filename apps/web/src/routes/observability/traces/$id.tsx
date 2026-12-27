@@ -118,10 +118,11 @@ function TraceDetailPageContent({
 	projectId: string | null;
 	canCurate: boolean;
 }) {
-	const spanDeepLink = React.useMemo(
-		() => new URLSearchParams(searchStr).get("span"),
-		[searchStr],
-	);
+	const spanDeepLink = React.useMemo(() => {
+		const span = new URLSearchParams(searchStr).get("span");
+		// TanStack quotes numeric-looking string IDs to preserve them as strings.
+		return span?.replace(/^"([a-f0-9]{16})"$/, "$1") ?? null;
+	}, [searchStr]);
 	const validId = TRACE_ID_REGEX.test(id);
 	const [model, setModel] = React.useState<TraceModel<TraceRow>>(() =>
 		createTraceModel<TraceRow>({ observations: [] }),

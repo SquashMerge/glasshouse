@@ -4,6 +4,9 @@
 
 > Glasshouse is designed to make agent behavior visible, inspectable, and testable.
 
+- **Evaluations → Managed** runs a pinned Evaluation against a Dataset version.
+- **Evaluations → External** shows [results reported by your own runner](docs/external-evaluation-results.md). Inspect coverage, pinned versions, retries, typed scores and available traces in the active Project. Recording status is not a release verdict.
+
 **Local dev stack:** PostgreSQL 18.6 + ClickHouse 26.10.2.103 + [Valkey 9.1.3](https://valkey.io) (open-source Redis fork) + Hono + React dashboard, behind `make dev`.
 
 See the [supported datastore contract](docs/datastore-upgrades.md) for version sources and verification. Backup/restore supports the current versions; legacy datastore migration and cross-version restore are unsupported.
@@ -206,6 +209,7 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:5173 | Dashboard (auth-gated; fresh setup or sign-in redirect) |
 | http://localhost:5173/observability | Trace, observation, and log lists (auth-gated) |
 | http://localhost:5173/observability/traces/:id | Trace detail with observation tree (auth-gated) |
+| http://localhost:5173/evaluations/external | Read-only external runs and trial evidence for the selected Project |
 | http://localhost:3000/v1/traces | OTLP HTTP/JSON trace ingest (POST; auth-gated) and product trace list (GET) |
 | http://localhost:3000/v1/logs | OTLP HTTP JSON/protobuf log ingest (POST; auth-gated) and typed product log list (GET) |
 | http://localhost:3000/v1/external-evaluation-runs | [External evaluation results API](docs/external-evaluation-results.md): record and inspect Project-scoped, client-reported attempts and seals (`project_id` required); no managed execution or approval |

@@ -2,6 +2,16 @@
 
 Use `/v1/external-evaluation-runs` to record results produced elsewhere. The API stores `client_reported` evidence, not a managed Evaluation Run. It does not execute a runner, call a provider, verify that work occurred, approve a release or issue an unattended upload token.
 
+## Inspect a run in Glasshouse
+
+Select the Project that received the report, then open **Evaluations → External**. **Managed** is the separate workflow for running a configured Evaluation. External is read-only: an empty list means there are no reports to inspect in this Project. Use the API below to record one.
+
+1. Open a runner’s run link. **Uploading** means the run can still receive attempts. **Sealed partial** means some planned trials were never reported; **Sealed complete** means every trial has an outcome, even if some failed. Neither seal measures quality.
+2. Check **Coverage** and the client-reported **Provenance** pins. Page through **Trials** in plan order. **Not reported** means no attempt was received, unlike an explicit **Unavailable**, **Failed** or **Excluded** outcome. **Inspect attempts** shows receipt times and earlier evidence. The highest attempt index is latest, even when a lower index arrived later. Scores retain their reported types and units; `false` and `0` are measurements.
+3. **Open trace** takes you to the native trace view. A confirmed child reference requests selection of that observation when it is loaded; a trace-only reference opens the trace without selecting a particular child. Resolution is checked when the trial page is read, not continuously. Retention or a permission change can make a trace unavailable afterward. Missing or unresolved references have no link; scores remain readable. Use browser Back to return to the run.
+
+The `/evaluations/external/{runId}` link does not select a Project or grant access. Switching Projects from a run returns to the new Project’s list. Open a saved link only after selecting its Project. Reopen or reload to see newly reported evidence.
+
 ## Report a synthetic result on loopback
 
 Use a disposable local Project and an existing authorized Basic operator identity. Save this as `example.py` and run `python3 example.py` in a private terminal with the development API on `127.0.0.1:3000`. Enter the Project UUID and username at the prompts; the password is read without echo. Do not log headers or put credentials in the script, URLs or shell arguments. The fixed example keys let the same Actor retry this example in the same Project.

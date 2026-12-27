@@ -2,17 +2,17 @@ import {
 	expect,
 	test,
 	type APIRequestContext,
-	type APIResponse,
 	type Page,
 } from "@playwright/test";
-import { LOCAL_USER, fillLocalPassword } from "./local-auth";
+import {
+	API_BASE,
+	apiJson,
+	authorization,
+	loginAndSelectE2eProject,
+	selectProject,
+} from "./project-fixture";
 import { buildFeedbackTracePayload, hex } from "../fixtures/otlp-traces";
 
-const USER = process.env.UI_USERNAME ?? "glasshouse";
-const PASS = process.env.UI_PASSWORD ?? "testpassword";
-const API_BASE = process.env.E2E_API_BASE ?? "http://localhost:3000";
-
-type Project = { id: string; name: string; slug: string };
 type Dataset = { id: string; name: string; project_id: string };
 type DatasetItem = {
 	id: string;
@@ -34,52 +34,8 @@ type Feedback = {
 	dataset_item_id: string | null;
 };
 
-function authorization() {
-	return `Basic ${Buffer.from(`${USER}:${PASS}`).toString("base64")}`;
-}
-
 function unique(prefix: string) {
 	return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-async function apiJson<T>(response: APIResponse, status = 200): Promise<T> {
-	expect(response.status(), "API response status").toBe(status);
-	return (await response.json()) as T;
-}
-
-async function loginAndSelectE2eProject(page: Page): Promise<Project> {
-	await page.goto("/login");
-	await page.getByLabel(/Username/i).fill(LOCAL_USER);
-	await fillLocalPassword(page);
-	await page.getByRole("button", { name: /Sign in/i }).click();
-	await page.waitForURL((url) => url.pathname === "/", { timeout: 5_000 });
-
-	const selector = page.getByTestId("project-selector");
-	await expect(selector).toBeEnabled();
-	await expect(
-		selector.locator("option", { hasText: "E2E Project" }),
-	).toHaveCount(1);
-	await selector.selectOption({ label: "E2E Project" });
-	const id = await selector.inputValue();
-	expect(id).toMatch(
-		/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-	);
-	return { id, name: "E2E Project", slug: "e2e-project" };
-}
-
-async function selectProject(
-	page: Page,
-	name: string,
-	slug: string,
-): Promise<Project> {
-	const selector = page.getByTestId("project-selector");
-	await expect(selector.locator("option", { hasText: name })).toHaveCount(1);
-	await selector.selectOption({ label: name });
-	const id = await selector.inputValue();
-	expect(id).toMatch(
-		/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-	);
-	return { id, name, slug };
 }
 
 async function createDatasetInBrowser(
