@@ -617,6 +617,165 @@ test.describe("Logical trace readback", () => {
 		await expect(page.getByTestId("span-tree")).toContainText(child.name);
 	});
 
+	for (const scope of [
+		"same, authority first",
+		"same, session first",
+		"revoked",
+		"different actor",
+	] as const) {
+		test(`focus rechecks trace drafts and selection: ${scope}`, async ({
+			page,
+			request,
+		}) => {
+			const { root, child } = splitTrace(`focus-${hex(8)}`);
+			const attributes = [
+				{ key: "openinference.span.kind", value: { stringValue: "LLM" } },
+				{ key: "glasshouse.prompt.id", value: { stringValue: "focus-probe" } },
+				{ key: "glasshouse.prompt.version", value: { intValue: "1" } },
+				{
+					key: "glasshouse.prompt.content_hash",
+					value: { stringValue: "a".repeat(64) },
+				},
+			];
+			await postTrace(request, exportSpans(root, { ...child, attributes }));
+			await login(page);
+			await page.goto(`/observability/traces/${root.traceId}`);
+			const target = page
+				.getByTestId("span-row")
+				.filter({ hasText: child.name });
+			const provenance = page.waitForResponse(
+				"**/v1/prompt-provenance/focus-probe?*",
+			);
+			await target.click();
+			expect((await provenance).ok()).toBe(true);
+			await expect(target).toHaveAttribute("data-selected", "true");
+			const header = page.getByTestId("trace-header").getByLabel("Comment");
+			const detail = page
+				.getByTestId("observation-detail")
+				.getByLabel("Comment");
+			await header.fill("unsaved trace draft");
+			await detail.fill("unsaved child draft");
+
+			let releaseAuthority!: () => void;
+			let releaseSession!: () => void;
+			const authority = new Promise<void>((resolve) => {
+				releaseAuthority = resolve;
+			});
+			const session = new Promise<void>((resolve) => {
+				releaseSession = resolve;
+			});
+			const actor_id = crypto.randomUUID();
+			let organization_id: string;
+			await page.route("**/v1/me", async (route) => {
+				const response = await route.fetch();
+				const actor = await response.json();
+				organization_id = actor.organization_id;
+				await authority;
+				if (scope === "revoked") actor.projects = [];
+				if (scope === "different actor") actor.actor_id = actor_id;
+				await route.fulfill({ response, json: actor });
+			});
+			await page.route("**/v1/auth/session", async (route) => {
+				await session;
+				if (scope !== "different actor") return route.continue();
+				await route.fulfill({
+					json: {
+						actor_id,
+						organization_id,
+						authentication: "basic",
+						username: "other",
+						expires_at: null,
+						csrf_token: null,
+					},
+				});
+			});
+			const path = `/v1/traces/${root.traceId}`;
+			let denyStream!: () => void;
+			if (scope === "different actor") {
+				const denied = new Promise<void>((resolve) => {
+					denyStream = resolve;
+				});
+				await page.route(`**${path}/events?*`, async (route) => {
+					await denied;
+					await route.fulfill({ status: 404 });
+				});
+			}
+			let sessionChecked = false;
+			let authorityChecked = false;
+			let resumed = false;
+			const stale: string[] = [];
+			page.on("response", (res) => {
+				const { pathname } = new URL(res.url());
+				if (pathname === "/v1/auth/session") sessionChecked = true;
+				if (pathname === "/v1/me") authorityChecked = true;
+				if (pathname === `${path}/events` && res.ok()) resumed = true;
+			});
+			page.on("request", (req) => {
+				const url = new URL(req.url());
+				if (
+					(!sessionChecked || !authorityChecked || scope === "revoked") &&
+					(url.pathname.startsWith(path) ||
+						url.pathname.startsWith("/v1/prompt-provenance/") ||
+						url.pathname.startsWith("/v1/datasets") ||
+						url.pathname.startsWith("/v1/feedback"))
+				)
+					stale.push(url.pathname);
+			});
+			const gate = page.getByRole("dialog", { name: "Checking session" });
+			await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+			await expect(gate).toBeVisible();
+			await expect(page.getByTestId("project-selector-skeleton")).toHaveCount(
+				1,
+			);
+			await expect(target).toBeHidden();
+			await expect(header).toBeHidden();
+			if (scope === "same, session first") {
+				releaseSession();
+				await expect.poll(() => sessionChecked).toBe(true);
+			} else {
+				releaseAuthority();
+				await expect(page.getByTestId("project-selector")).toHaveValue(
+					scope === "revoked" ? "" : E2E_PROJECT_ID,
+				);
+			}
+			await expect(gate).toBeVisible();
+			await expect(detail).toBeHidden();
+			if (scope === "same, session first") releaseAuthority();
+			else releaseSession();
+			await expect(gate).toHaveCount(0);
+			if (scope.startsWith("same")) {
+				await expect.poll(() => resumed).toBe(true);
+				await expect(header).toHaveValue("unsaved trace draft");
+				await expect(target).toHaveAttribute("data-selected", "true");
+				await expect(detail).toHaveValue("unsaved child draft");
+				await expect(detail).toBeEnabled();
+			} else {
+				if (scope === "revoked")
+					await expect(page.getByTestId("project-selector")).toBeDisabled();
+				await expect(page.getByTestId("span-row")).toHaveCount(0);
+				await expect(page.getByText(root.name, { exact: false })).toHaveCount(
+					0,
+				);
+				expect(
+					await page
+						.locator('input[aria-label="Comment"]')
+						.evaluateAll((inputs) =>
+							inputs
+								.map((input) => (input as HTMLInputElement).value)
+								.filter(Boolean),
+						),
+				).toEqual([]);
+				if (scope === "different actor") {
+					denyStream();
+					await expect(
+						page.getByText("No trace exists for", { exact: false }),
+					).toBeVisible();
+				}
+			}
+			expect(stale).toEqual([]);
+		});
+	}
+
 	for (const loaded of [true, false]) {
 		test(`live detail reconciles a ${loaded ? "loaded page-two winner" : "previously unseen page-two losing retry"}`, async ({
 			page,

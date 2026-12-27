@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as React from "react";
+import { flushSync } from "react-dom";
 import {
 	expireAuthSession,
 	getAuthSession,
@@ -13,6 +14,7 @@ import { Button } from "./ui/button";
 
 const refreshRequiredClients = new WeakSet<object>();
 const lastKnownIdentities = new WeakMap<object, string>();
+export const AuthRevalidationContext = React.createContext(false);
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
 	const navigate = useNavigate();
@@ -140,6 +142,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 				});
 		};
 		const revalidate = () => {
+			// Disable scope-dependent observers before resetQueries can refetch them
+			// with the previous Project, even if /me returns before the session.
+			flushSync(() => setRevalidating(true));
 			checkSession(true);
 		};
 		checkSession();
@@ -176,7 +181,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 				aria-hidden={revalidating || undefined}
 				inert={revalidating}
 			>
-				<React.Fragment key={identity}>{children}</React.Fragment>
+				<AuthRevalidationContext.Provider key={identity} value={revalidating}>
+					{children}
+				</AuthRevalidationContext.Provider>
 			</div>
 			{revalidating && (
 				<dialog

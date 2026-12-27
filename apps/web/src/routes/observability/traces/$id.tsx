@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useLocation, useParams } from "@tanstack/react-router";
+import { AuthRevalidationContext } from "../../../components/AuthGate";
 import { ObservationDetailPanel } from "../../../components/ObservationDetailPanel";
 import { SseDebugOverlay } from "../../../components/SseDebugOverlay";
 import { StreamToggle } from "../../../components/StreamToggle";
@@ -96,11 +97,14 @@ export function TraceDetailPage() {
 	const { id } = useParams({ from: "/protected/observability/traces/$id" });
 	const location = useLocation();
 	const project = useOptionalProjectSelection();
-	const projectId =
-		project?.isLoading || project?.error
-			? null
-			: (project?.selectedProjectId ?? null);
-	const canCurate = project?.selectedProject?.project_role !== "read_only";
+	// A retained Project keeps this component's identity, not its request authority.
+	const projectId = project?.error
+		? null
+		: (project?.selectedProjectId ?? null);
+	const suspended =
+		React.useContext(AuthRevalidationContext) || Boolean(project?.isLoading);
+	const canCurate =
+		!suspended && project?.selectedProject?.project_role !== "read_only";
 
 	return (
 		<TraceDetailPageContent
@@ -108,6 +112,7 @@ export function TraceDetailPage() {
 			id={id}
 			searchStr={location.searchStr}
 			projectId={projectId}
+			suspended={suspended}
 			canCurate={canCurate}
 		/>
 	);
@@ -116,14 +121,17 @@ export function TraceDetailPage() {
 function TraceDetailPageContent({
 	id,
 	searchStr,
-	projectId,
+	projectId: selectedProjectId,
+	suspended,
 	canCurate,
 }: {
 	id: string;
 	searchStr: string;
 	projectId: string | null;
+	suspended: boolean;
 	canCurate: boolean;
 }) {
+	const projectId = suspended ? null : selectedProjectId;
 	const spanDeepLink = React.useMemo(
 		() => new URLSearchParams(searchStr).get("span"),
 		[searchStr],
@@ -167,7 +175,10 @@ function TraceDetailPageContent({
 	const highlightTimersRef = React.useRef(new Map<string, number>());
 	const highlightVersionsRef = React.useRef(new Map<string, number>());
 	const receivedSnapshotRef = React.useRef(false);
-	React.useLayoutEffect(() => () => pageRequest.current?.abort(), []);
+	React.useLayoutEffect(() => {
+		if (suspended) setLoadingMore(false);
+		return () => pageRequest.current?.abort();
+	}, [suspended]);
 
 	const inScope = React.useCallback(
 		(row: { trace_id?: unknown; project_id?: unknown }) =>
@@ -512,7 +523,11 @@ function TraceDetailPageContent({
 	}
 
 	return (
-		<div className="space-y-4" data-testid="trace-detail-page">
+		<div
+			hidden={suspended}
+			className="space-y-4"
+			data-testid="trace-detail-page"
+		>
 			<TraceHeader
 				traceId={id}
 				observations={observations}
@@ -522,13 +537,14 @@ function TraceDetailPageContent({
 				actions={
 					<>
 						<FeedbackControls
-							projectId={projectId}
+							projectId={selectedProjectId}
+							suspended={suspended}
 							traceId={id}
 							label="trace"
 							canCurate={canCurate}
 						/>
 						<AddToDatasetDialog
-							projectId={projectId}
+							projectId={selectedProjectId}
 							traceId={id}
 							label="trace"
 							canCurate={canCurate}
@@ -679,14 +695,15 @@ function TraceDetailPageContent({
 							selectedObservation ? (
 								<>
 									<FeedbackControls
-										projectId={projectId}
+										projectId={selectedProjectId}
+										suspended={suspended}
 										traceId={id}
 										observationId={selectedObservation.observation_id}
 										label="Observation"
 										canCurate={canCurate}
 									/>
 									<AddToDatasetDialog
-										projectId={projectId}
+										projectId={selectedProjectId}
 										traceId={id}
 										observationId={selectedObservation.observation_id}
 										label="Observation"

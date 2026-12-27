@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { useContext } from "react";
+import { AuthRevalidationContext } from "./AuthGate";
 import { useProjectSelection } from "./ProjectProvider";
 import { Badge } from "./ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
@@ -10,7 +12,8 @@ export function PromptProvenanceCard({
 }: {
 	provenance: PromptProvenance | null;
 }) {
-	const { selectedProjectId } = useProjectSelection();
+	const { selectedProjectId, isLoading, error } = useProjectSelection();
+	const suspended = useContext(AuthRevalidationContext) || isLoading || !!error;
 	const statusQuery = useQuery({
 		queryKey: [
 			"prompt-provenance",
@@ -26,7 +29,7 @@ export function PromptProvenanceCard({
 				version: provenance!.version,
 				content_hash: provenance!.content_hash,
 			}),
-		enabled: Boolean(selectedProjectId && provenance),
+		enabled: !suspended && Boolean(selectedProjectId && provenance),
 	});
 
 	return (

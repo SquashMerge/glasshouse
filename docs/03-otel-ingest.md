@@ -172,6 +172,8 @@ The detail header uses the logical Trace's name, status, start and duration, eve
 
 Live detail coalesces updates into one scoped lookup per burst, without advancing the user's cursor. After a partial snapshot, even a previously unseen ID may be an off-page retry, so the UI waits for the retained winner. With a complete snapshot, new IDs can appear immediately. On overflow or a failed check, the page warns that loaded data may be stale. Use **Refresh** to start again at the first page, then load any later pages you need.
 
+When the window regains focus, trace detail is hidden while Glasshouse rechecks your session and Project access. If you return to the same identity and Project, your selected Observation and unsent feedback stay in the page. Changing identity or Project, losing Project access, or reloading the page discards those drafts.
+
 Waterfall bars and the elapsed-time ruler use the relative interval of the loaded Observations, which can differ from the full Trace. Exact rows contribute their source nanoseconds; legacy rows contribute only their existing millisecond start/duration. Elapsed display subtracts these coordinates before conversion to numbers, so a 2 ns span crossing a millisecond boundary remains 0.000002 ms rather than 1 ms. Absolute calendar labels remain millisecond precision; legacy source precision is never invented.
 
 ## Ingestion and query bounds
