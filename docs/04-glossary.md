@@ -12,10 +12,10 @@ The current product name and Licensed Work named by the repository-root BSL 1.1 
 ## Observability
 
 ### Trace
-A request through your agent end-to-end. Top-level observability unit. Schema: `apps/api/src/schemas/traces.ts`.
+A request through your agent end-to-end. A logical Trace is keyed by `(organization_id, project_id, trace_id)`, not by OTLP export. Its identity comes from the preferred root, its time bounds and error status from all retained fragments. `span_rank` is the internal, deterministic root/start/ID/end/summary tie-break on both tables; empty means no recorded rank. Schema: `apps/api/src/schemas/traces.ts`.
 
 ### Observation (preferred over "span")
-One unit of work inside a Trace — one row per OTel span. Schema: `apps/api/src/schemas/traces.ts`. Has a `type`:
+One unit of work inside a Trace. Its logical key adds `observation_id` (OTel span ID) to the Trace key. Retries and conflicting copies count once. Schema: `apps/api/src/schemas/traces.ts`. Has a `type`:
 
 | `type`       | Meaning                          | Detected by (`apps/api/src/db/gen-ai-attrs.ts:78`)                          |
 | ------------ | -------------------------------- | ----------------------------------------------------------------------------- |
@@ -30,8 +30,11 @@ Recognized top-level OpenInference kind enum values survive `all_text` for class
 
 > **Don't say "span" when you mean "observation".** "Span" is reserved for the UI label (the "Spans" tab) and for `observation.type === "span"` specifically.
 
+### Exact discovery
+An authorized, time-bounded live search of canonical Observations and the Traces containing them, not logs or metrics. `observations.discovery` stores allowlisted post-redaction labels from one span and its own resource. Explicit `resource.*` and `attr.*` filters never fall back; normalized session, environment and version prefer span values. An empty array has no discovery coverage. [Contract and historical limits](03-otel-ingest.md#logical-traces-and-exact-discovery).
+
 ### Trace cursor
-An opaque `next_cursor` that preserves an endpoint's stable keyset boundary and is not transferable to another endpoint. Trace and Observation list cursors are Project-scoped (`start_time, id`); Trace-detail and detail-SSE cursors are both Project- and trace-scoped (`start_time, observation_id`).
+An opaque `next_cursor` for a live keyset, not a snapshot. List cursors bind endpoint, organization, Project and filters. Traces use `(start_time, trace_id)`; Observations use `(start_time, observation_id, trace_id)`, both descending. Trace-detail and detail-SSE cursors are Project- and trace-scoped (`start_time, observation_id`, ascending).
 
 ### OTLP detail
 The redacted, bounded `Observation.otlp` envelope exposed by authenticated trace detail/SSE and the inspector's Events, Links, Resource and Context tabs. Retains resource/scope context, schema URLs, attributes, status/message, kind, trace state, flags, source dropped counts, span events and links. Span events are embedded evidence, not extra Observation rows. `truncated` reports retention omissions independently of source dropped counts.
@@ -49,7 +52,7 @@ Metric read cursors bind the authorized Organization, canonical Project UUID and
 
 ## Organization usage dashboard
 
-- `/` — authenticated organization homepage. It summarizes retained Trace and Observation rows for all active and archived Projects, with `24h`, `7d`, `30d`, and `90d` UTC ranges. Counts are grouped by `start_time` and are storage-row counts, not unique events or billing values.
+- `/` — authenticated organization homepage. It summarizes distinct retained Traces and Observations for all active and archived Projects, with `24h`, `7d`, `30d`, and `90d` UTC ranges. Counts are grouped by logical start time, not physical rows or billing values.
 - `GET /v1/organization/usage` — authenticated organization-wide aggregate metadata for the dashboard. Organization scope comes only from the authenticated Actor; Admin, User, and Read-only members receive the same aggregate. It does not authorize trace/Observation detail, query, export, or other Project operations. See `docs/03-otel-ingest.md`.
 - **Data through** — the usage response's `to` timestamp, displayed in UTC as the exclusive query range end. It is neither an ingestion watermark nor a last-update timestamp. **Refresh usage** refetches the selected range without navigation.
 

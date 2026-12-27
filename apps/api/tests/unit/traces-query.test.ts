@@ -31,6 +31,45 @@ function fakeClient() {
 	};
 }
 
+describe("collector query scope", () => {
+	for (const list of [listTraces, listObservations]) {
+		it(`parameterizes labels on both candidate and canonical reads for ${list.name}`, async () => {
+			const { client, queries } = fakeClient();
+			const token = "resource.bench.run_id=case-1";
+			await list(
+				client as never,
+				{
+					organization_id: ORGANIZATION_ID,
+					project_id: PROJECT_ID,
+					discovery: [token],
+					time_from: "2026-10-01T00:00:00Z",
+					time_to: "2026-10-01T02:00:00Z",
+				},
+				10,
+			);
+			expect(queries).toHaveLength(2);
+			for (const { query, query_params } of queries) {
+				expect(query).not.toContain(token);
+				expect(query).not.toContain("otlp");
+				expect(
+					query.match(/has\(discovery, \{label0: String\}\)/g),
+				).toHaveLength(2);
+				expect(
+					query.match(
+						/FROM observations WHERE organization_id = \{organization_id: String\} AND project_id = \{project_id: String\}/g,
+					),
+				).toHaveLength(2);
+				expect(query_params).toMatchObject({
+					organization_id: ORGANIZATION_ID,
+					project_id: PROJECT_ID,
+					label0: token,
+					time_from: "2026-10-01 00:00:00",
+				});
+			}
+		});
+	}
+});
+
 describe("getTrace project scope", () => {
 	it("filters both trace and observations by the selected project", async () => {
 		const { client, queries } = fakeClient();
@@ -72,18 +111,12 @@ describe("getTrace project scope", () => {
 			expect(request).toMatchObject({ abort_signal: controller.signal });
 	});
 
-	it("limits omitted project scope to legacy unscoped rows", async () => {
+	it("rejects missing project scope before any trace read", async () => {
 		const { client, queries } = fakeClient();
-		await getTrace(client as never, ORGANIZATION_ID, TRACE_ID);
-
-		expect(queries[0]).toMatchObject({
-			query: expect.stringContaining("project_id = {project_id: String}"),
-			query_params: {
-				organization_id: ORGANIZATION_ID,
-				trace_id: TRACE_ID,
-				project_id: "",
-			},
-		});
+		await expect(
+			getTrace(client as never, ORGANIZATION_ID, TRACE_ID, ""),
+		).rejects.toThrow("Trace scope is required");
+		expect(queries).toHaveLength(0);
 	});
 });
 

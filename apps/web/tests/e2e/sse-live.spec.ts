@@ -15,6 +15,7 @@ import {
 } from "@playwright/test";
 import { LOCAL_USER, fillLocalPassword } from "./local-auth";
 import { buildTracePayload, hex } from "../fixtures/otlp-traces";
+import { execFileSync } from "node:child_process";
 
 const USER = process.env.UI_USERNAME ?? "glasshouse";
 const PASS = process.env.UI_PASSWORD ?? "testpassword";
@@ -211,6 +212,99 @@ async function waitForHighlightedRows(
 	}
 	return count;
 }
+
+if (process.env.TRACE_CAPTURE === "1")
+	test.use({ launchOptions: { executablePath: "/usr/bin/chromium" } });
+
+test.describe("Logical trace readback", () => {
+	test("split exports appear once in the trace list and both observations are discoverable", async ({
+		page,
+		request,
+	}) => {
+		const traceId = hex(16);
+		const run = hex(8);
+		const name = `Support lookup ${run.slice(0, 6)}`;
+		const now = Date.now();
+		const nanos = (ms: number) => String(BigInt(now + ms) * 1_000_000n);
+		const root = {
+			traceId,
+			spanId: hex(8),
+			name,
+			startTimeUnixNano: nanos(-5000),
+			endTimeUnixNano: nanos(-4000),
+		};
+		const child = {
+			traceId,
+			spanId: hex(8),
+			parentSpanId: root.spanId,
+			name: `Lookup child ${run.slice(0, 6)}`,
+			startTimeUnixNano: nanos(-4500),
+			endTimeUnixNano: nanos(-2000),
+		};
+		for (const span of [child, child, root])
+			await postTrace(request, {
+				resourceSpans: [
+					{
+						resource: {
+							attributes: [
+								{ key: "bench.run_id", value: { stringValue: run } },
+							],
+						},
+						scopeSpans: [{ spans: [span] }],
+					},
+				],
+			});
+		const counts = JSON.parse(
+			execFileSync(
+				"bun",
+				[
+					"--no-env-file",
+					"../../infra/scripts/trace-discovery.ts",
+					E2E_PROJECT_ID,
+					run,
+					new Date(now - 10000).toISOString(),
+					new Date(now).toISOString(),
+				],
+				{
+					encoding: "utf8",
+					env: {
+						PATH: process.env.PATH,
+						UI_USERNAME: USER,
+						UI_PASSWORD: PASS,
+						E2E_API_BASE: API_BASE,
+					},
+				},
+			),
+		);
+		expect(counts).toEqual({ traces: 1, observations: 2, pages: 2 });
+		console.info("Discovery CLI", JSON.stringify(counts));
+		await login(page);
+		if (process.env.TRACE_CAPTURE === "1") {
+			const summary = page.getByRole("region", { name: "Usage summary" });
+			await expect(summary.locator("strong").nth(0)).toHaveText("1");
+			await expect(summary.locator("strong").nth(1)).toHaveText("2");
+			await summary.screenshot({ path: "../../node_modules/.cache/usage.png" });
+		}
+		await page.goto("/observability?tab=traces");
+		const row = page.locator("tbody tr").filter({ hasText: name });
+		await expect(row).toHaveCount(1);
+		await expect(row).toContainText("3000ms");
+		await expect(page.getByText(child.name, { exact: true })).toHaveCount(0);
+		if (process.env.TRACE_CAPTURE === "1") {
+			await expect(page.locator("tbody tr")).toHaveCount(1);
+			await page
+				.locator("table")
+				.screenshot({ path: "../../node_modules/.cache/traces.png" });
+		}
+		await row.click();
+		await expect(page).toHaveURL(
+			new RegExp(`/observability/traces/${traceId}`),
+		);
+		await expect(
+			page.getByText(child.name, { exact: true }).first(),
+		).toBeVisible();
+	});
+});
 
 test.describe("SSE live pages — AC11 walkthrough", () => {
 	test("invalid id renders the 'Trace not found' placeholder (regex gate, no API)", async ({

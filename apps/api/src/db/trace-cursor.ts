@@ -1,8 +1,34 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+
+export function traceUTC(value: string) {
+	return value.includes(" ") ? `${value.replace(" ", "T")}Z` : value;
+}
+
+export const traceTime = z
+	.string()
+	.regex(
+		/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z| \d\d:\d\d:\d\d(?:\.\d{1,3})?)$/,
+	)
+	.refine(
+		(value) =>
+			value.slice(0, 4) >= "1970" &&
+			value.slice(0, 4) <= "2299" &&
+			z.iso.datetime().safeParse(traceUTC(value)).success,
+	);
+
+export function traceCursorBinding(filters: object) {
+	return createHash("sha256")
+		.update(JSON.stringify(filters))
+		.digest("base64url");
+}
+
 export type TraceCursorKind = "traces" | "observations" | "trace-observations";
 
 export interface TraceCursor {
 	start_time: string;
 	id: string;
+	trace?: string;
 }
 
 interface StoredTraceCursor extends TraceCursor {
@@ -10,6 +36,7 @@ interface StoredTraceCursor extends TraceCursor {
 	kind: TraceCursorKind;
 	project_id: string;
 	trace_id?: string;
+	binding?: string;
 }
 
 export class InvalidTraceCursorError extends Error {
@@ -23,12 +50,14 @@ export function encodeTraceCursor(
 	projectId: string,
 	cursor: TraceCursor,
 	traceId?: string,
+	binding?: string,
 ): string {
 	return Buffer.from(
 		JSON.stringify({
 			v: 1,
 			kind,
 			project_id: projectId,
+			binding,
 			...(traceId ? { trace_id: traceId } : {}),
 			...cursor,
 		}),
@@ -40,6 +69,7 @@ export function decodeTraceCursor(
 	kind: TraceCursorKind,
 	projectId: string,
 	traceId?: string,
+	binding?: string,
 ): TraceCursor | undefined {
 	if (!encoded) return undefined;
 	try {
@@ -50,14 +80,21 @@ export function decodeTraceCursor(
 			value.v !== 1 ||
 			value.kind !== kind ||
 			value.project_id !== projectId ||
+			value.binding !== binding ||
 			value.trace_id !== traceId ||
 			typeof value.start_time !== "string" ||
-			value.start_time.length === 0 ||
+			!traceTime.safeParse(value.start_time).success ||
 			typeof value.id !== "string" ||
-			value.id.length === 0
+			value.id.length === 0 ||
+			(kind === "observations" &&
+				(typeof value.trace !== "string" || !value.trace))
 		)
 			throw new InvalidTraceCursorError();
-		return { start_time: value.start_time, id: value.id };
+		return {
+			start_time: value.start_time,
+			id: value.id,
+			...(kind === "observations" ? { trace: value.trace } : {}),
+		};
 	} catch {
 		throw new InvalidTraceCursorError();
 	}

@@ -830,6 +830,10 @@ function buildSpanApiParams(
 	return out;
 }
 
+function observationKey(row: { trace_id: string; observation_id: string }) {
+	return `${row.observation_id}:${row.trace_id}`;
+}
+
 export interface ObservationEvent {
 	observation_id: string;
 	trace_id: string;
@@ -909,8 +913,8 @@ function useSpansData() {
 		const out: ObservationRow[] = [];
 		for (const p of query.data?.pages ?? []) {
 			for (const o of p.items) {
-				if (ids.has(o.observation_id)) continue;
-				ids.add(o.observation_id);
+				if (ids.has(observationKey(o))) continue;
+				ids.add(observationKey(o));
 				out.push(o);
 			}
 		}
@@ -920,7 +924,7 @@ function useSpansData() {
 
 	const paginatedIds = React.useMemo(() => {
 		const s = new Set<string>();
-		for (const o of paginated) s.add(o.observation_id);
+		for (const o of paginated) s.add(observationKey(o));
 		return s;
 	}, [paginated]);
 
@@ -957,7 +961,7 @@ function useSpansData() {
 				if (event.project_id !== selectedProjectId) return;
 				if (!matchesObservationEvent(event, apiParams, debouncedTimeRange))
 					return;
-				const id = event.observation_id;
+				const id = observationKey(event);
 				const row: ObservationRow = {
 					observation_id: event.observation_id,
 					trace_id: event.trace_id,
@@ -1012,8 +1016,7 @@ function useSpansData() {
 	);
 
 	const merged = React.useMemo(
-		() =>
-			mergeByStartDesc((o) => o.observation_id, paginated, activeLiveRows.rows),
+		() => mergeByStartDesc(observationKey, paginated, activeLiveRows.rows),
 		[paginated, activeLiveRows.rows],
 	);
 	const pendingCount = countPending(activeLiveRows.pendingIds, paginatedIds);
@@ -1110,7 +1113,7 @@ export function SpansTab() {
 				onLoadMore={data.fetchNextPage}
 				onRetry={() => void data.refetch()}
 				highlightedVersions={data.highlightVersions}
-				rowKey={(o) => o.observation_id}
+				rowKey={observationKey}
 				onFiltersChange={onFiltersChange}
 				onRowClick={(o) => {
 					navigate({

@@ -394,9 +394,9 @@ export function createTraceEventHandlers(
 		const tenant = trustedTenant(c);
 		const traceId = c.req.param("id")!;
 		const { project_id: projectId } = (
-			c.req as { valid: (target: "query") => { project_id?: string } }
+			c.req as { valid: (target: "query") => { project_id: string } }
 		).valid("query");
-		const expectedProjectId = projectId ?? "";
+		const expectedProjectId = projectId;
 		const bufferedObservations: Array<{ frame: string; bytes: number }> = [];
 		let bufferedObservationBytes = 0;
 		let forwardObservation: ((frame: string) => void) | null = null;

@@ -1,6 +1,8 @@
 // schemas/traces.ts
 import { z } from "@hono/zod-openapi";
 import { ErrorEnvelope, NotImplementedError, PageQuery } from "./common.js";
+import { discoveryKeys, discoveryValue } from "../db/trace-discovery.js";
+import { traceTime, traceUTC } from "../db/trace-cursor.js";
 
 const TraceCursorQuery = z
 	.string()
@@ -13,7 +15,7 @@ const TraceCursorQuery = z
 			name: "cursor",
 			in: "query",
 			description:
-				"Opaque, project-scoped keyset cursor from next_cursor. Do not combine it with a positive v1 offset.",
+				"Opaque keyset cursor from next_cursor. Reuse with the same endpoint, organization, Project and filters. Live results; restart on filter changes. Do not combine with a positive v1 offset.",
 		},
 	});
 
@@ -143,6 +145,7 @@ export const TraceList = z
 const ProjectIdQuery = z
 	.string()
 	.uuid()
+	.toLowerCase()
 	.openapi({ param: { name: "project_id", in: "query" } });
 
 export const TraceDetailQuery = z
@@ -156,7 +159,28 @@ export const TraceDetailQuery = z
 export const TraceEventsQuery = z
 	.object({ project_id: ProjectIdQuery })
 	.strict();
-export const TraceListQuery = PageQuery.extend({
+const filterText = z.string().min(1).max(256).optional();
+const exactLabel = z.string().min(1).max(128).regex(discoveryValue).optional();
+const timeBound = traceTime.optional().openapi({
+	description:
+		"Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.",
+});
+const listQuery = PageQuery.extend({
+	...Object.fromEntries(
+		discoveryKeys.map((key) => [`filter[${key}]`, exactLabel]),
+	),
+	"filter[time.from]": timeBound,
+	"filter[time.to]": timeBound,
+	"filter[env]": exactLabel,
+	"filter[agent_id]": filterText,
+	"filter[name]": filterText,
+	"filter[input_text]": filterText,
+	"filter[status]": z.enum(["ok", "error"]).optional(),
+	"filter[duration]": z
+		.string()
+		.max(32)
+		.regex(/^\s*(?:<=|<|>=|>|=)?\s*\d+(?:\.\d+)?\s*$/)
+		.optional(),
 	limit: PageQuery.shape.limit.openapi({
 		param: {
 			name: "limit",
@@ -175,17 +199,41 @@ export const TraceListQuery = PageQuery.extend({
 	}),
 	project_id: ProjectIdQuery,
 	cursor: TraceCursorQuery,
-})
-	.passthrough()
-	.superRefine((value, context) => {
-		if (value.cursor && (value.offset ?? 0) > 0) {
-			context.addIssue({
-				code: z.ZodIssueCode.custom,
-				message: "cursor and a positive offset cannot be combined",
-				path: ["offset"],
-			});
-		}
-	});
+}).strict();
+
+function validList(value: z.infer<typeof listQuery>, observations: boolean) {
+	if (value.cursor && (value.offset ?? 0) > 0) return false;
+	const from = value["filter[time.from]"];
+	const to = value["filter[time.to]"];
+	const span =
+		from && to
+			? Date.parse(traceUTC(to)) - Date.parse(traceUTC(from))
+			: undefined;
+	if (span !== undefined && span < 0) return false;
+	const count = discoveryKeys.filter((key) =>
+		Object.hasOwn(value, `filter[${key}]`),
+	).length;
+	if (!count && !(observations && value["filter[env]"])) return true;
+	return (
+		count + Number(!!value["filter[env]"]) <= 6 &&
+		span !== undefined &&
+		span <= 7 * 86_400_000
+	);
+}
+export const TraceListQuery = listQuery
+	.extend({ "filter[q]": filterText, "filter[scores]": filterText })
+	.refine(
+		(value) =>
+			validList(value, false) &&
+			!(value["filter[q]"] && value["filter[input_text]"]),
+	);
+export const ObservationListQuery = listQuery
+	.extend({
+		"filter[model]": filterText,
+		"filter[trace_id]": filterText,
+		"filter[type]": z.enum(["span", "event", "generation", "tool"]).optional(),
+	})
+	.refine((value) => validList(value, true));
 
 export const PromptProvenance = z
 	.object({
