@@ -266,6 +266,106 @@ test("discovers exact targets in Waterfall and Tree without opening all scores",
 	}
 });
 
+for (const mode of ["Waterfall", "Tree"]) {
+	test(`${mode} reveals the first score on an already selected root after trace refresh`, async ({
+		page,
+	}) => {
+		const { projectId, headers, record } = await login(page);
+		const traceId = hex(16);
+		const spanId = hex(8);
+		const ingest = await page.request.post("/v1/traces", {
+			headers: { ...headers, "x-glasshouse-project-id": projectId },
+			data: buildTracePayload(projectId, traceId, spanId, 1, "refund-policy"),
+		});
+		expect(ingest.status()).toBe(200);
+		const reads: Record<string, string>[] = [];
+		page.on("request", (request) => {
+			const url = new URL(request.url());
+			if (url.pathname === "/v1/scores")
+				reads.push(Object.fromEntries(url.searchParams));
+		});
+		async function presence() {
+			const result = await page.waitForResponse((response) => {
+				const url = new URL(response.url());
+				return (
+					url.pathname === "/v1/scores/targets/presence" &&
+					url.searchParams.get("project_id") === projectId &&
+					url.searchParams.get("trace_id") === traceId &&
+					url.searchParams.get("observation_ids") === spanId
+				);
+			});
+			expect(result.status()).toBe(200);
+			return result.json();
+		}
+		const initial = presence();
+		await page.goto(`/observability/traces/${traceId}`);
+		expect(await initial).toEqual({
+			trace_has_scores: false,
+			observation_ids: [],
+		});
+		if (mode === "Tree")
+			await page.getByRole("button", { name: "Tree", exact: true }).click();
+		const row = page.getByRole("treeitem");
+		const marker = row.getByRole("img", { name: "Has API scores" });
+		const inspector = page.getByTestId("observation-detail");
+		const detail = inspector.getByRole("region", { name: /API scores/ });
+		const disclosure = detail.getByRole("button", {
+			name: "API scores for this observation",
+		});
+		await expect(row).toHaveAttribute("aria-selected", "true");
+		await expect(row).toHaveAttribute("data-observation-id", spanId);
+		await expect(marker).toHaveCount(0);
+		await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+		expect(reads).toEqual([]);
+		await disclosure.click();
+		await expect(detail).toContainText(
+			"No API scores yet for this observation.",
+		);
+		const target = { trace_id: traceId, observation_id: spanId };
+		const query = { project_id: projectId, ...target, limit: "5" };
+		expect(reads).toEqual([query]);
+
+		await record(projectId, {
+			name: "compliant",
+			target: { type: "observation", ...target },
+			value: { type: "boolean", value: false },
+		});
+		const refreshed = presence();
+		await page.getByTestId("refresh-trace").click();
+		expect(await refreshed).toEqual({
+			trace_has_scores: false,
+			observation_ids: [spanId],
+		});
+		await expect(marker).toBeVisible();
+		await expect(row).toHaveAttribute("aria-selected", "true");
+		const control = mode === "Tree" ? row : row.getByTestId("waterfall-bar");
+		const select = () =>
+			mode === "Tree" ? control.press("Enter") : control.click();
+		await select();
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(inspector).toHaveAttribute("data-observation-id", spanId);
+		await expect(detail).toContainText("compliant");
+		await expect(detail.getByText("false", { exact: true })).toBeVisible();
+		await expect(detail.getByRole("listitem")).toHaveCount(1);
+		await expectStableFocus(control);
+		await select();
+		await expectStableFocus(control);
+
+		await disclosure.click();
+		await record(projectId, {
+			name: "correctness",
+			target: { type: "trace", trace_id: traceId },
+			value: { type: "numeric", value: 0 },
+		});
+		await page.getByTestId("refresh-trace").click();
+		await expect(
+			page.getByRole("button", { name: "Trace API scores" }),
+		).toHaveAttribute("aria-expanded", "false");
+		await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+		expect(reads).toEqual([query, query]);
+	});
+}
+
 test("a support response and its refund check have API scores independent of feedback", async ({
 	page,
 }) => {

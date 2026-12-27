@@ -542,6 +542,34 @@ describe("API scores in the observation inspector", () => {
 		expect(await inspector().findByText("false")).toBeVisible();
 	});
 
+	it("rechecks an empty manual read that finishes after its span becomes marked", async () => {
+		const pending =
+			Promise.withResolvers<Awaited<ReturnType<typeof listTraceScores>>>();
+		list.mockReturnValueOnce(pending.promise).mockResolvedValue({
+			...empty,
+			items: [score(first, "new-result")],
+		});
+		renderAt(VALID_ID);
+		snapshot();
+		expandScores();
+		expect(inspector().getByText("Loading API scores…")).toBeVisible();
+		presence.mockResolvedValue({
+			trace_has_scores: false,
+			observation_ids: [first],
+		});
+		fireEvent.click(screen.getByTestId("refresh-trace"));
+		await screen.findByRole("img", mark);
+		fireEvent.click(screen.getByRole("treeitem", { name: /question/ }));
+		expect(list).toHaveBeenCalledTimes(1);
+		await act(async () => pending.resolve(empty));
+		expect(await inspector().findByText("new-result")).toBeVisible();
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(list).toHaveBeenLastCalledWith(
+			expect.objectContaining({ ...scope, observation_id: first }),
+			expect.any(AbortSignal),
+		);
+	});
+
 	it.each(["trace", "project"])(
 		"rejects late presence after changing %s and unrequested IDs even with matching span names",
 		async (change) => {

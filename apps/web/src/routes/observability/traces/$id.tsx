@@ -482,9 +482,12 @@ function TraceDetailPageContent({
 		observations,
 		selectedObservationId,
 	);
+	const selectedHasScores =
+		selectedObservationId !== null &&
+		presence.scored.has(selectedObservationId);
 	const expanded =
 		scoreSelection?.id === selectedObservationId &&
-		(scoreSelection.expanded ?? presence.scored.has(scoreSelection.id));
+		(scoreSelection.expanded ?? selectedHasScores);
 
 	function resizeWorkspace(clientX: number) {
 		const bounds = splitContainerRef.current?.getBoundingClientRect();
@@ -741,6 +744,7 @@ function TraceDetailPageContent({
 									projectId={projectId}
 									traceId={id}
 									observationId={selectedObservation.observation_id}
+									hasScores={selectedHasScores}
 									expanded={expanded}
 									onExpandedChange={(expanded) =>
 										setScoreSelection({

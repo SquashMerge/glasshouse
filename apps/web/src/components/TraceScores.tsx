@@ -1,5 +1,12 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useId, useLayoutEffect, useRef, type Ref } from "react";
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	type Ref,
+} from "react";
 import { LuArrowRight, LuChevronDown, LuRefreshCw, LuX } from "react-icons/lu";
 import { listTraceScores } from "../lib/api";
 import { cn } from "../lib/utils";
@@ -51,6 +58,7 @@ export function ObservationScores({
 	...props
 }: ScoreScope & {
 	observationId: string;
+	hasScores: boolean;
 	expanded: boolean;
 	onExpandedChange: (open: boolean) => void;
 	triggerRef: Ref<HTMLButtonElement>;
@@ -200,12 +208,14 @@ function ScoreResults({
 	traceOnly = false,
 	onRefreshPresence,
 	observationId,
+	hasScores = false,
 	observationName,
 	onViewObservation,
 	lookup,
 }: ScoreScope & {
 	traceOnly?: boolean;
 	observationId?: string;
+	hasScores?: boolean;
 	observationName?: TraceScoreProps["observationName"];
 	onViewObservation?: ViewObservation;
 	lookup?: ScoreLookup | null;
@@ -230,6 +240,17 @@ function ScoreResults({
 		retry: false,
 	});
 	const items = scores.data?.pages.flatMap((page) => page.items) ?? [];
+	const { isFetching, refetch } = scores;
+	const empty = scores.isSuccess && items.length === 0;
+	const wasMarked = useRef(hasScores);
+	useEffect(() => {
+		// A manual read can predate the first marker, even if it finishes later.
+		if (isFetching) return;
+		const newlyMarked = hasScores && !wasMarked.current;
+		wasMarked.current = hasScores;
+		if (newlyMarked && empty) void refetch();
+	}, [hasScores, isFetching, empty, refetch]);
+
 	const canLoadMore = !scores.isFetching && !scores.isError;
 	const list = useRef<HTMLUListElement>(null);
 	const refresh = useRef<HTMLButtonElement>(null);
@@ -306,7 +327,7 @@ function ScoreResults({
 				</p>
 			)}
 			{scores.isPending && <p role="status">Loading API scores…</p>}
-			{scores.isSuccess && !items.length && (
+			{empty && !isFetching && (
 				<p className="text-muted-foreground">
 					{observationId
 						? "No API scores yet for this observation."
