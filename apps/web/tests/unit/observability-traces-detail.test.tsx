@@ -571,15 +571,13 @@ describe("TraceDetailPage — snapshot + live observations", () => {
 		);
 		mockedGetTraceDetail.mockResolvedValueOnce({
 			trace,
-			observations: ids
-				.slice(0, 7)
-				.map(
-					(observation_id) =>
-						makeObservation({
-							observation_id,
-							name: "verified",
-						}) as unknown as ObservationRow,
-				),
+			observations: ids.slice(0, 7).map(
+				(observation_id) =>
+					makeObservation({
+						observation_id,
+						name: "verified",
+					}) as unknown as ObservationRow,
+			),
 		});
 		vi.useFakeTimers();
 		act(() => {
