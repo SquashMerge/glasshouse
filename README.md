@@ -47,7 +47,7 @@ User message
 
 The LLM call is maybe 30% of the actual behavior. The other 70% is routing, tools, prompts, guardrails, and business logic — all of which change independently and can regress independently.
 
-Most evaluation platforms measure a single LLM call. **Future P4/P5 Glasshouse** is designed to measure the whole agent as one versioned unit after the foundation-first Dataset, Evaluation, identity, and authorization work is complete.
+Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to attach numeric, boolean, or categorical results from your own evaluator to a trace or observation. Publishing a score does not require a Glasshouse-managed run, Dataset, SDK, or model provider. Full external run imports and comparisons remain in the [roadmap](docs/02-roadmap.md).
 
 ## Planned P4/P5 agent-platform vision (not current behavior)
 
