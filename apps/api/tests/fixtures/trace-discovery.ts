@@ -53,7 +53,11 @@ async function run(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
 
 async function capture() {
 	await pool.query(
-		"WITH o AS (INSERT INTO organizations (id,name,slug,default_project_id) VALUES ($1,'Synthetic','synthetic',$2) RETURNING id) INSERT INTO projects (id,name,slug,organization_id) SELECT $2,'E2E Project','default',id FROM o",
+		"WITH o AS (INSERT INTO organizations (id,name,slug,default_project_id) VALUES ($1,'Synthetic','synthetic',$2) RETURNING id) INSERT INTO projects (id,name,slug,organization_id) SELECT $2,'Default Project','default',id FROM o",
+		[organization, randomUUID()],
+	);
+	await pool.query(
+		"INSERT INTO projects (organization_id,id,name,slug) VALUES ($1,$2,'E2E Project','e2e-project')",
 		[organization, project],
 	);
 	const token = secret();

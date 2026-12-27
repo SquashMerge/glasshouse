@@ -16,7 +16,11 @@ import {
 import { LOCAL_USER, fillLocalPassword } from "./local-auth";
 import { buildTracePayload, hex } from "../fixtures/otlp-traces";
 import { execFileSync } from "node:child_process";
-import type { TraceDetailResponse, TraceListResponse } from "../../src/lib/api";
+import type {
+	CurrentActor,
+	TraceDetailResponse,
+	TraceListResponse,
+} from "../../src/lib/api";
 
 const USER = process.env.UI_USERNAME ?? "glasshouse";
 const PASS = process.env.UI_PASSWORD ?? "testpassword";
@@ -659,6 +663,8 @@ test.describe("Logical trace readback", () => {
 			await detail.fill("unsaved child draft");
 
 			const disagreement = scope.includes("disagreement");
+			const changedActor =
+				scope === "different actor" || scope.startsWith("actor disagreement");
 			const sessionFirst = scope.endsWith("session first");
 			let releaseDraft!: () => void;
 			let captures = 0;
@@ -715,11 +721,7 @@ test.describe("Logical trace readback", () => {
 					organization_id = actor.organization_id;
 					await authority;
 					if (scope === "revoked") actor.projects = [];
-					if (
-						scope === "different actor" ||
-						scope.startsWith("actor disagreement")
-					)
-						actor.actor_id = actor_id;
+					if (changedActor) actor.actor_id = actor_id;
 					if (scope.startsWith("organization disagreement"))
 						actor.organization_id = crypto.randomUUID();
 					await route.fulfill({ response, json: actor });
@@ -742,17 +744,22 @@ test.describe("Logical trace readback", () => {
 			});
 			const path = `/v1/traces/${root.traceId}`;
 			let denyStream!: () => void;
+			const streamProjects: (string | null)[] = [];
 			if (scope === "different actor") {
 				const denied = new Promise<void>((resolve) => {
 					denyStream = resolve;
 				});
 				await page.route(`**${path}/events?*`, async (route) => {
+					streamProjects.push(
+						new URL(route.request().url()).searchParams.get("project_id"),
+					);
 					await denied;
 					await route.fulfill({ status: 404 });
 				});
 			}
 			let sessionChecked = false;
 			let authorityChecked = false;
+			let awaitingRetry = disagreement;
 			let resumed = false;
 			const stale: string[] = [];
 			page.on("response", (res) => {
@@ -767,7 +774,7 @@ test.describe("Logical trace readback", () => {
 					(!sessionChecked ||
 						!authorityChecked ||
 						scope === "revoked" ||
-						disagreement) &&
+						awaitingRetry) &&
 					(url.pathname.startsWith(path) ||
 						url.pathname.startsWith("/v1/prompt-provenance/") ||
 						url.pathname.startsWith("/v1/datasets") ||
@@ -776,6 +783,8 @@ test.describe("Logical trace readback", () => {
 					stale.push(url.pathname);
 			});
 			const gate = page.getByRole("dialog", { name: "Checking session" });
+			const selector = page.getByTestId("project-selector");
+			let expectedProject = scope === "revoked" ? "" : E2E_PROJECT_ID;
 			await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 			await expect(gate).toBeVisible();
 			await expect(page.getByTestId("project-selector-skeleton")).toHaveCount(
@@ -787,10 +796,18 @@ test.describe("Logical trace readback", () => {
 				releaseSession();
 				await expect.poll(() => sessionChecked).toBe(true);
 			} else {
+				const checked = page.waitForResponse("**/v1/me");
 				releaseAuthority();
-				await expect(page.getByTestId("project-selector")).toHaveValue(
-					scope === "revoked" ? "" : E2E_PROJECT_ID,
-				);
+				const me: CurrentActor = await (await checked).json();
+				if (changedActor) {
+					expect(me.actor_id).toBe(actor_id);
+					expectedProject = me.default_project_id;
+					expect(expectedProject).not.toBe(E2E_PROJECT_ID);
+					expect(me.projects).toContainEqual(
+						expect.objectContaining({ id: expectedProject, is_default: true }),
+					);
+				}
+				await expect(selector).toHaveValue(expectedProject);
 			}
 			await expect(gate).toBeVisible();
 			await expect(detail).toBeHidden();
@@ -814,16 +831,25 @@ test.describe("Logical trace readback", () => {
 					)
 					.toEqual([]);
 				await expect(page.getByTestId("trace-detail-page")).toHaveCount(0);
+				await expect(page.getByRole("alert")).toContainText(
+					"Session could not be checked.",
+				);
 				expect(stale).toEqual([]);
+				awaitingRetry = false;
+				sessionChecked = false;
+				authorityChecked = false;
 				await page.getByRole("button", { name: "Retry" }).click();
+				await expect(selector).toHaveValue(E2E_PROJECT_ID);
 				await expect(target).toHaveAttribute("data-selected", "false");
 				await expect(header).toHaveValue("");
 				await target.click();
 				await expect(detail).toHaveValue("");
 				await expect(page.getByRole("dialog")).toHaveCount(0);
 				expect(captures).toBe(0);
+				expect(stale).toEqual([]);
 				return;
 			}
+			await expect(selector).toHaveValue(expectedProject);
 			if (scope.startsWith("same")) {
 				await expect.poll(() => resumed).toBe(true);
 				await expect(header).toHaveValue("unsaved trace draft");
@@ -831,8 +857,11 @@ test.describe("Logical trace readback", () => {
 				await expect(detail).toHaveValue("unsaved child draft");
 				await expect(detail).toBeEnabled();
 			} else {
-				if (scope === "revoked")
-					await expect(page.getByTestId("project-selector")).toBeDisabled();
+				if (scope === "revoked") await expect(selector).toBeDisabled();
+				if (scope === "different actor") {
+					await expect.poll(() => streamProjects).toEqual([expectedProject]);
+					await expect(page.getByTestId("trace-detail-page")).toBeVisible();
+				}
 				await expect(page.getByTestId("span-row")).toHaveCount(0);
 				await expect(page.getByText(root.name, { exact: false })).toHaveCount(
 					0,
