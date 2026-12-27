@@ -67,7 +67,8 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
     IF pg_get_indexdef('api_scores_page_idx'::regclass) NOT LIKE '%(organization_id, project_id, created_at DESC, id DESC)'
-        OR pg_get_indexdef('api_scores_trace_page_idx'::regclass) NOT LIKE '%(organization_id, project_id, trace_id, created_at DESC, id DESC)' THEN
+        OR pg_get_indexdef('api_scores_trace_page_idx'::regclass) NOT LIKE '%(organization_id, project_id, trace_id, created_at DESC, id DESC)'
+        OR pg_get_indexdef('api_scores_target_idx'::regclass) NOT LIKE '%(organization_id, project_id, trace_id, observation_id)' THEN
         RAISE EXCEPTION 'incorrect API score index order';
     END IF;
 END $$;

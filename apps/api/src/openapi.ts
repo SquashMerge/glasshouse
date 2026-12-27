@@ -295,8 +295,10 @@ import {
 import {
 	createScore,
 	getScore,
+	getScorePresence,
 	handleCreateScore,
 	handleGetScore,
+	handleGetScorePresence,
 	listScores,
 	handleListScores,
 } from "./routes/scores.js";
@@ -571,6 +573,7 @@ register(addDatasetItem, handleAddDatasetItem);
 register(deleteDatasetItem, handleDeleteDatasetItem);
 
 register(createScore, handleCreateScore);
+register(getScorePresence, handleGetScorePresence);
 register(getScore, handleGetScore);
 register(listScores, handleListScores);
 

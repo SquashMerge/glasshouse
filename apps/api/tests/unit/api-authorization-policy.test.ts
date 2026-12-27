@@ -48,7 +48,11 @@ test("classifies curation writes, executions, and governed promotions at the ser
 		headers: { authorization, "content-type": "application/json" },
 		body: JSON.stringify({ project_id: projectId }),
 	});
-	for (const path of ["/v1/scores", "/v1/scores/not-an-id"]) {
+	for (const path of [
+		"/v1/scores",
+		"/v1/scores/not-an-id",
+		"/v1/scores/targets/presence",
+	]) {
 		await app.request(`${path}?project_id=${projectId}&limit=bad`, {
 			headers: { authorization },
 		});
@@ -72,6 +76,7 @@ test("classifies curation writes, executions, and governed promotions at the ser
 		"curation_write",
 		"governed",
 		"curation_write",
+		"product_read",
 		"product_read",
 		"product_read",
 		"execute",

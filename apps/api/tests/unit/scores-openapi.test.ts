@@ -47,7 +47,22 @@ test("the public score schema separates input from authenticated evidence", asyn
 		{ sessionCookie: [], csrfHeader: [] },
 		{ basicAuth: [] },
 	]);
-	for (const get of [routes.get, doc.paths["/v1/scores/{id}"].get]) {
+	const presence = doc.paths["/v1/scores/targets/presence"]?.get;
+	expect(presence).toBeDefined();
+	expect(presence.parameters).toContainEqual(
+		expect.objectContaining({ name: "trace_id", required: true }),
+	);
+	const validPresence = compile(
+		presence.responses[200].content["application/json"].schema,
+	);
+	const targets = {
+		trace_has_scores: false,
+		observation_ids: ["a".repeat(16)],
+	};
+	expect(validPresence(targets)).toBe(true);
+	expect(validPresence({ ...targets, writer_id: saved.writer_id })).toBe(false);
+	expect(validPresence({ ...targets, observation_ids: ["bad"] })).toBe(false);
+	for (const get of [routes.get, doc.paths["/v1/scores/{id}"].get, presence]) {
 		expect(get.security).toEqual([{ sessionCookie: [] }, { basicAuth: [] }]);
 		expect(get.parameters).toContainEqual(
 			expect.objectContaining({ name: "project_id", required: true }),

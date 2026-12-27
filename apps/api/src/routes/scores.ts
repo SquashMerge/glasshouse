@@ -1,7 +1,12 @@
 import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { pgPool } from "../db/postgres.js";
-import { getApiScore, listApiScores, recordApiScore } from "../db/scores.js";
+import {
+	getApiScore,
+	getApiScorePresence,
+	listApiScores,
+	recordApiScore,
+} from "../db/scores.js";
 import { ErrorEnvelope, IdParam } from "../schemas/common.js";
 import {
 	Score,
@@ -9,6 +14,8 @@ import {
 	ScoreHeader,
 	ScoreList,
 	ScoreListQuery,
+	ScorePresence,
+	ScorePresenceQuery,
 	ScoreProject,
 } from "../schemas/scores.js";
 import { TenantScopeError, trustedTenant } from "../tenancy.js";
@@ -95,6 +102,40 @@ export async function handleCreateScore(
 				503,
 			);
 		return c.json(result.score, result.status);
+	} catch (cause) {
+		return unavailable(c, cause);
+	}
+}
+
+export const getScorePresence = createRoute({
+	method: "get",
+	path: "/v1/scores/targets/presence",
+	tags: [tag],
+	summary: "Check for API scores on a Trace and specified Observations",
+	description:
+		"Requires product_read. Returns whether the Trace itself has API scores and only requested Observation IDs with their own scores. Does not check telemetry availability.",
+	request: { query: ScorePresenceQuery },
+	responses: {
+		200: {
+			description: "Exact API score presence",
+			content: { "application/json": { schema: ScorePresence } },
+		},
+		...errors,
+	},
+});
+export async function handleGetScorePresence(
+	c: Parameters<RouteHandler<typeof getScorePresence>>[0],
+) {
+	try {
+		const query = c.req.valid("query");
+		const presence = await getApiScorePresence(
+			pgPool(),
+			scope(c, query.project_id),
+			query.trace_id,
+			query.observation_ids?.split(",") ?? [],
+		);
+		c.header("Cache-Control", "private, no-store");
+		return c.json(presence);
 	} catch (cause) {
 		return unavailable(c, cause);
 	}

@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import type { Score, ScoreCreate, ScoreListQuery } from "../schemas/scores.js";
+import type {
+	Score,
+	ScoreCreate,
+	ScoreListQuery,
+	ScorePresence,
+} from "../schemas/scores.js";
 import {
 	type ActiveAuthorizedProjectScope,
 	withActiveAuthorizedProjectLock,
@@ -61,6 +66,37 @@ export function getApiScore(db: Pool, scope: Scope, id: string) {
 				[scope.organizationId, scope.projectId, id],
 			);
 			return rows[0] ? present(rows[0]) : null;
+		},
+		"product_read",
+	);
+}
+
+export function getApiScorePresence(
+	db: Pool,
+	scope: Scope,
+	traceId: string,
+	observationIds: string[],
+) {
+	return withActiveAuthorizedProjectLock(
+		db,
+		scope,
+		async (client) => {
+			// LATERAL with LIMIT keeps each probe independent of other targets' history.
+			const { rows } = await client.query<ScorePresence>(
+				`SELECT EXISTS (
+					SELECT 1 FROM api_scores
+					WHERE organization_id=$1 AND project_id=$2 AND trace_id=$3 AND observation_id IS NULL
+				) AS trace_has_scores, ARRAY(
+					SELECT requested.id FROM unnest($4::text[]) AS requested(id)
+					CROSS JOIN LATERAL (
+						SELECT 1 FROM api_scores
+						WHERE organization_id=$1 AND project_id=$2 AND trace_id=$3 AND observation_id=requested.id
+						LIMIT 1
+					) AS hit
+				) AS observation_ids`,
+				[scope.organizationId, scope.projectId, traceId, observationIds],
+			);
+			return rows[0]!;
 		},
 		"product_read",
 	);

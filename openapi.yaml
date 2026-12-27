@@ -8565,6 +8565,21 @@ components:
         - items
         - next_cursor
       type: object
+    ScorePresence:
+      additionalProperties: false
+      properties:
+        observation_ids:
+          items:
+            pattern: ^[0-9a-f]{16}$
+            type: string
+          maxItems: 100
+          type: array
+        trace_has_scores:
+          type: boolean
+      required:
+        - trace_has_scores
+        - observation_ids
+      type: object
     ScoreTarget:
       oneOf:
         - additionalProperties: false
@@ -19965,6 +19980,62 @@ paths:
           sessionCookie: []
         - basicAuth: []
       summary: Record an API score
+      tags:
+        - scores
+  /v1/scores/targets/presence:
+    get:
+      description: Requires product_read. Returns whether the Trace itself has API scores and only requested Observation IDs with their own scores. Does not check telemetry availability.
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: query
+          name: trace_id
+          required: true
+          schema:
+            pattern: ^[0-9a-f]{32}$
+            type: string
+        - description: Up to 100 distinct comma-separated span IDs. Omit for just the Trace.
+          in: query
+          name: observation_ids
+          required: false
+          schema:
+            description: Up to 100 distinct comma-separated span IDs. Omit for just the Trace.
+            maxLength: 1699
+            pattern: ^[0-9a-f]{16}(?:,[0-9a-f]{16}){0,99}$
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScorePresence'
+          description: Exact API score presence
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project, operation, target or score unavailable
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Check for API scores on a Trace and specified Observations
       tags:
         - scores
   /v1/scores/{id}:

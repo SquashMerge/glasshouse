@@ -81,3 +81,27 @@ export type ScoreListQuery = z.infer<typeof ScoreListQuery>;
 export const ScoreList = z
 	.object({ items: z.array(Score).max(100), next_cursor: Cursor.nullable() })
 	.openapi("ScoreList");
+
+export const ScorePresenceQuery = ScoreProject.extend({
+	trace_id: TraceId,
+	observation_ids: z
+		.string()
+		.max(1699)
+		.regex(/^[0-9a-f]{16}(?:,[0-9a-f]{16}){0,99}$/)
+		.refine((value) => {
+			const ids = value.split(",", 101);
+			return new Set(ids).size === ids.length;
+		})
+		.optional()
+		.openapi({
+			description:
+				"Up to 100 distinct comma-separated span IDs. Omit for just the Trace.",
+		}),
+});
+export const ScorePresence = z
+	.strictObject({
+		trace_has_scores: z.boolean(),
+		observation_ids: z.array(SpanId).max(100),
+	})
+	.openapi("ScorePresence");
+export type ScorePresence = z.infer<typeof ScorePresence>;

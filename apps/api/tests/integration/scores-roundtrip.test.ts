@@ -197,6 +197,84 @@ function read(path: string, authorization = auth) {
 	return app.request(`/v1/scores${path}`, { headers: { authorization } });
 }
 
+const presence = (projectId: string, traceId: string, ids: string[] = []) =>
+	`/targets/presence?project_id=${projectId}&trace_id=${traceId}${ids.length ? `&observation_ids=${ids.join(",")}` : ""}`;
+
+test("presence returns only requested exact targets, including older false and zero scores", async () => {
+	const parent = randomBytes(16).toString("hex");
+	const ids = Array.from({ length: 100 }, () => randomBytes(8).toString("hex"));
+	const old = ids[99]!;
+	const sibling = ids[0]!;
+	const request = presence(project, parent, ids);
+	await ingest(project, parent, old);
+	await ingest(other, parent, old);
+	const target = { ...score.target, trace_id: parent, observation_id: old };
+	expect((await submit({ ...score, target }, "old")).status).toBe(201);
+	expect(await (await read(request)).json()).toEqual({
+		trace_has_scores: false,
+		observation_ids: [old],
+	});
+	expect(await (await read(presence(other, parent, ids))).json()).toEqual({
+		trace_has_scores: false,
+		observation_ids: [],
+	});
+	expect(
+		(
+			await submit(
+				{
+					...score,
+					target: { type: "trace", trace_id: parent },
+					value: { type: "numeric", value: 0 },
+				},
+				"zero",
+			)
+		).status,
+	).toBe(201);
+	await pool.query(
+		`INSERT INTO api_scores (organization_id,project_id,writer_id,key_digest,trace_id,observation_id,name,evaluator_name,evaluator_version,numeric_value)
+		 SELECT $1::uuid,$2::uuid,$3::uuid,gen_random_bytes(32),$4,$5,'newer','support','v1',1 FROM generate_series(1,500)
+		 UNION ALL SELECT $1,$2,$3,gen_random_bytes(32),$6,$7,'other-trace','support','v1',1
+		 UNION ALL SELECT $1,$8,$3,gen_random_bytes(32),$4,$7,'other-project','support','v1',1`,
+		[organization, project, userId, parent, observation, trace, sibling, other],
+	);
+	expect(await (await read(request, basic(user))).json()).toEqual({
+		trace_has_scores: true,
+		observation_ids: [old],
+	});
+	expect(await (await read(presence(project, parent))).json()).toEqual({
+		trace_has_scores: true,
+		observation_ids: [],
+	});
+	expect(await (await read(presence(other, parent, ids))).json()).toEqual({
+		trace_has_scores: false,
+		observation_ids: [sibling],
+	});
+	expect((await read(request, basic(outsider))).status).toBe(404);
+	expect((await read(presence(foreignProject, parent, ids))).status).toBe(404);
+	expect((await read(request, "")).status).toBe(401);
+});
+
+test("presence rejects invalid, repeated or oversized selectors", async () => {
+	const path = presence(project, trace);
+	for (const suffix of [
+		`project_id=${project}`,
+		`trace_id=${trace}`,
+		"limit=1",
+		"observation_ids=",
+		`observation_ids=${observation}&observation_ids=${observation}`,
+		`observation_ids=${observation},${observation}`,
+		`observation_ids=${observation},`,
+		"observation_ids=AAAAAAAAAAAAAAAA",
+		"observation_ids=short",
+		`observation_ids=${Array.from({ length: 101 }, (_, i) => i.toString(16).padStart(16, "0")).join(",")}`,
+	])
+		expect((await read(`${path}&${suffix}`)).status).toBe(400);
+	expect((await read(presence(project, "bad"))).status).toBe(400);
+	expect((await read(`/targets/presence?project_id=${project}`)).status).toBe(
+		400,
+	);
+});
+
 test("records false for an ingested Observation and reads back the authenticated writer", async () => {
 	const response = await submit(score, "first");
 	expect(response.status).toBe(201);
@@ -410,6 +488,9 @@ test("Project and Actor isolate idempotency; a valid OTLP bearer has no score ca
 	).toBe(401);
 	expect((await submit(score, "scope", bearer)).status).toBe(401);
 	expect((await read(`?project_id=${project}`, bearer)).status).toBe(401);
+	expect(
+		(await read(presence(project, trace, [observation]), bearer)).status,
+	).toBe(401);
 	expect((await read(`/${id}?project_id=${project}`, bearer)).status).toBe(401);
 	expect((await read(`?project_id=${project}`, "")).status).toBe(401);
 });
@@ -570,7 +651,13 @@ test("cookie wins over Basic, requires CSRF, and cannot replay after logout", as
 	const created = await post(true);
 	expect(created.status).toBe(201);
 	expect(Score.parse(await created.json()).writer_id).toBe(account.actorId);
+	const check = () =>
+		app.request(`/v1/scores${presence(project, trace)}`, {
+			headers: { cookie: `${SESSION_COOKIE}=${session.token}` },
+		});
+	expect((await check()).status).toBe(200);
 	await sessions.logout(principal);
+	expect((await check()).status).toBe(401);
 	expect((await post(true)).status).toBe(401);
 }, 15000);
 
@@ -588,6 +675,36 @@ async function waitForBlock(pattern: string, blocker: number) {
 	}
 	throw new Error("Expected score authorization fence was not observed");
 }
+
+test("presence holds a read-only Actor's Project fence through the actual score query", async () => {
+	const blocker = await pool.connect();
+	try {
+		await pool.query(changeRole, [organization, userId, "read_only"]);
+		await blocker.query("BEGIN");
+		await blocker.query("LOCK TABLE api_scores IN ACCESS EXCLUSIVE MODE");
+		const pid = (await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0]
+			.pid;
+		const path = presence(other, trace, [observation]);
+		const result = read(path, basic(user));
+		const reader = await waitForBlock("SELECT%FROM api_scores%", pid);
+		const archive = pool.query(
+			"UPDATE projects SET status='archived' WHERE id=$1",
+			[other],
+		);
+		await waitForBlock("UPDATE projects%", reader);
+		await blocker.query("COMMIT");
+		expect((await result).status).toBe(200);
+		await archive;
+		expect((await read(path, basic(user))).status).toBe(404);
+	} finally {
+		await blocker.query("ROLLBACK");
+		blocker.release();
+		await pool.query("UPDATE projects SET status='active' WHERE id=$1", [
+			other,
+		]);
+		await pool.query(changeRole, [organization, userId, "user"]);
+	}
+});
 
 test("authorization first: insert holds the writer role until commit, then even replay is denied", async () => {
 	const blocker = await pool.connect();
@@ -714,3 +831,27 @@ test("permanent deletion clears only the deleted Project, with no feedback or au
 		expect(await result.json()).toEqual([{ project_id: project }]);
 	}
 }, 15000);
+
+test("presence ignores human feedback on the same target", async () => {
+	const parent = randomBytes(16).toString("hex");
+	await ingest(project, parent, observation);
+	const feedback = await app.request("/v1/feedback", {
+		method: "POST",
+		headers: {
+			authorization: auth,
+			"content-type": "application/json",
+			"idempotency-key": "human",
+		},
+		body: JSON.stringify({
+			project_id: project,
+			trace_id: parent,
+			observation_id: observation,
+			value: 1,
+			metadata: { feedback: { schema_version: 1, sentiment: "positive" } },
+		}),
+	});
+	expect(feedback.status).toBe(201);
+	expect(
+		await (await read(presence(project, parent, [observation]))).json(),
+	).toEqual({ trace_has_scores: false, observation_ids: [] });
+});
