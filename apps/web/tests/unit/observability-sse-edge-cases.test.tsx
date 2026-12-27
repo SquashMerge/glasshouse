@@ -190,7 +190,7 @@ afterEach(() => {
 // --- Mixed new + update SSE events -----------------------------------------
 
 describe("TracesTab — mixed new + update SSE batches", () => {
-	it("a batch with 2 new + 1 update-for-existing yields total = `10 of 12 traces`", async () => {
+	it("a batch with 2 new + 1 update-for-existing yields 12 canonical traces", async () => {
 		vi.mocked(listTraces).mockResolvedValue({
 			items: Array.from({ length: 10 }, (_, i) => ({
 				trace_id: `t${String(i).padStart(31, "0")}`,
@@ -217,6 +217,16 @@ describe("TracesTab — mixed new + update SSE batches", () => {
 		await screen.findByText("paginated-0", {}, { timeout: 2000 });
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 		await screen.findByText("10 of 10 traces");
+		const list = vi.mocked(listTraces);
+		const { items } = await list.mock.results.at(-1)!.value;
+		list.mockResolvedValueOnce({
+			items: [
+				{ ...items[0]!, trace_id: "m".repeat(32), name: "new-2" },
+				{ ...items[0]!, trace_id: "n".repeat(32), name: "new-1" },
+				...items,
+			],
+			total: 12,
+		});
 
 		act(() => {
 			pushEvent!({
@@ -251,9 +261,6 @@ describe("TracesTab — mixed new + update SSE batches", () => {
 			});
 		});
 
-		// 2 out-of-view SSE ids → extraStreamedCount = 2; the in-view one
-		// (paginated-3) only flags for highlight, not counter. Merged list
-		// includes both paginated + 2 SSE rows = 12.
 		await screen.findByText("12 of 12 traces", {}, { timeout: 2000 });
 	});
 });
@@ -261,7 +268,7 @@ describe("TracesTab — mixed new + update SSE batches", () => {
 // --- Many SSE new ids at high rate (capped visible list) -------------------
 
 describe("SpansTab — high-rate out-of-view SSE events", () => {
-	it("counter advances linearly; the visible SSE list is FIFO-capped", async () => {
+	it("coalesces 250 events into one bounded page with a server total", async () => {
 		vi.mocked(listObservations).mockResolvedValue({
 			items: Array.from({ length: 10 }, (_, i) => ({
 				observation_id: `s${String(i).padStart(31, "0")}`,
@@ -287,8 +294,17 @@ describe("SpansTab — high-rate out-of-view SSE events", () => {
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 		await screen.findByText("10 of 10 spans");
 
-		// Fire 250 out-of-view SSE events. Counter → 10 + 250 = 260. The visible
-		// SSE list stays capped at VISIBLE_SSE_CAP (30).
+		const list = vi.mocked(listObservations);
+		const initial = (await list.mock.results.at(-1)!.value).items[0]!;
+		list.mockClear().mockResolvedValueOnce({
+			items: Array.from({ length: 100 }, (_, i) => ({
+				...initial,
+				observation_id: `f${String(249 - i).padStart(31, "0")}`,
+				name: `fifo-${249 - i}`,
+			})),
+			total: 253,
+			next_cursor: "next",
+		});
 		act(() => {
 			for (let i = 0; i < 250; i++) {
 				pushEvent!({
@@ -305,8 +321,8 @@ describe("SpansTab — high-rate out-of-view SSE events", () => {
 			}
 		});
 
-		await screen.findByText("40 of 260 spans", {}, { timeout: 10000 });
-		// Oldest SSE id was evicted from the visible list; newest is still there.
+		await screen.findByText("100 of 253 spans", {}, { timeout: 3000 });
+		expect(list).toHaveBeenCalledTimes(1);
 		expect(screen.queryByText("fifo-0")).not.toBeInTheDocument();
 		expect(screen.queryByText("fifo-249")).toBeInTheDocument();
 	});
@@ -430,6 +446,15 @@ describe("TracesTab — filter change while SSE rows are present", () => {
 		await screen.findByText("paginated-0", {}, { timeout: 2000 });
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 		await screen.findByText("10 of 10 traces");
+		const list = vi.mocked(listTraces);
+		const { items } = await list.mock.results.at(-1)!.value;
+		list.mockResolvedValueOnce({
+			items: [
+				{ ...items[0]!, trace_id: "z".repeat(32), name: "old-live-row" },
+				...items,
+			],
+			total: 11,
+		});
 
 		act(() => {
 			pushEvent!({
@@ -476,6 +501,10 @@ describe("TracesTab — filter change while SSE rows are present", () => {
 		});
 		expect(screen.queryByText("does-not-match")).not.toBeInTheDocument();
 		expect(screen.getByText("0 of 0 traces")).toBeInTheDocument();
+		list.mockResolvedValueOnce({
+			items: [{ ...items[0]!, trace_id: "y".repeat(32), name: "needle match" }],
+			total: 1,
+		});
 
 		act(() => {
 			pushEvent!({

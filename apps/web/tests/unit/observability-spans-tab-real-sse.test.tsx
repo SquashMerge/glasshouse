@@ -1,7 +1,7 @@
 // Integration test: SpansTab driving the REAL useEventSource hook (no
-// synthetic pushEvent mock). Replaces only authedFetch with a fake stream
+// synthetic pushEvent mock). Replaces authedFetch with a fake stream
 // controller, so the full fetch → reader → parser → onMessage → React
-// state → merge → total chain runs as in production.
+// state → REST refresh → total chain runs as in production.
 //
 // Uses real timers (not fake) because React Query's fetch promises need
 // the microtask queue; fake timers would block them. The hook's 100ms
@@ -203,6 +203,19 @@ describe("SpansTab × real useEventSource — full SSE transport", () => {
 		});
 
 		// Real observation frame.
+		const list = vi.mocked(listObservations);
+		const initial = (await list.mock.results.at(-1)!.value).items[0]!;
+		list.mockResolvedValueOnce({
+			items: [
+				{
+					...initial,
+					observation_id: "b".repeat(32),
+					name: "canonical-wire-row",
+				},
+				initial,
+			],
+			total: 2,
+		});
 		await act(async () => {
 			stream.enqueue(
 				frame("observation", {
@@ -231,7 +244,8 @@ describe("SpansTab × real useEventSource — full SSE transport", () => {
 		// sorted by start_time DESC so it lands above the older paginated row.
 		await waitFor(
 			() => {
-				expect(screen.queryByText("from-the-wire")).toBeInTheDocument();
+				expect(screen.getByText("canonical-wire-row")).toBeInTheDocument();
+				expect(screen.queryByText("from-the-wire")).not.toBeInTheDocument();
 				expect(screen.queryByText("2 of 2 spans")).toBeInTheDocument();
 			},
 			{ timeout: 3000 },

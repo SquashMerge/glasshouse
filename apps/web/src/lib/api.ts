@@ -2722,7 +2722,7 @@ export async function listLogs(params: ListLogsParams): Promise<{
 }
 
 export async function listTraces(
-	params: ListTracesParams,
+	params: ListTracesParams & { signal?: AbortSignal },
 ): Promise<TraceListResponse> {
 	const qs = buildQs({
 		project_id: params.project_id,
@@ -2739,7 +2739,10 @@ export async function listTraces(
 		"filter[time.from]": params.time_from,
 		"filter[time.to]": params.time_to,
 	});
-	return responseJson(await authedFetch(`/v1/traces${qs}`), "listTraces");
+	return responseJson(
+		await authedFetch(`/v1/traces${qs}`, { signal: params.signal }),
+		"listTraces",
+	);
 }
 
 export interface ListObservationsParams {
@@ -2799,7 +2802,7 @@ export async function getTraceDetail(
 }
 
 export async function listObservations(
-	params: ListObservationsParams,
+	params: ListObservationsParams & { signal?: AbortSignal },
 ): Promise<ObservationListResponse> {
 	const qs = buildQs({
 		project_id: params.project_id,
@@ -2817,7 +2820,9 @@ export async function listObservations(
 		"filter[time.from]": params.time_from,
 		"filter[time.to]": params.time_to,
 	});
-	const res = await authedFetch(`/v1/observations${qs}`);
+	const res = await authedFetch(`/v1/observations${qs}`, {
+		signal: params.signal,
+	});
 	if (!res.ok) throw new Error(`listObservations ${res.status}`);
 	const response = (await res.json()) as ObservationListResponse;
 	return {

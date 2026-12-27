@@ -16,6 +16,7 @@ import {
 import { LOCAL_USER, fillLocalPassword } from "./local-auth";
 import { buildTracePayload, hex } from "../fixtures/otlp-traces";
 import { execFileSync } from "node:child_process";
+import type { TraceListResponse } from "../../src/lib/api";
 
 const USER = process.env.UI_USERNAME ?? "glasshouse";
 const PASS = process.env.UI_PASSWORD ?? "testpassword";
@@ -110,6 +111,111 @@ async function postTrace(
 		res.status(),
 		`OTLP ingest should accept payload, got ${res.status()}`,
 	).toBeLessThan(300);
+}
+
+function exportSpans(...spans: Record<string, unknown>[]) {
+	return { resourceSpans: [{ scopeSpans: [{ spans }] }] };
+}
+
+function splitTrace(label: string) {
+	const now = Date.now();
+	const nanos = (ms: number) => String(BigInt(now + ms) * 1_000_000n);
+	const root = {
+		traceId: hex(16),
+		spanId: hex(8),
+		name: `${label} root`,
+		startTimeUnixNano: nanos(-9000),
+		endTimeUnixNano: nanos(-8000),
+	};
+	const child = {
+		traceId: root.traceId,
+		spanId: hex(8),
+		parentSpanId: root.spanId,
+		name: `${label} child`,
+		startTimeUnixNano: nanos(-7000),
+		endTimeUnixNano: nanos(-4000),
+		status: { code: 2 },
+	};
+	const conflict = {
+		...root,
+		name: `${label} losing copy`,
+		startTimeUnixNano: nanos(-6000),
+		endTimeUnixNano: nanos(-1000),
+		status: { code: 2 },
+	};
+	return { root, child, conflict, nanos };
+}
+
+async function subscribeList(page: Page, label: string) {
+	await login(page);
+	const opened = page.waitForResponse((res) =>
+		eventStreamRequest("/v1/traces/events")(res.request()),
+	);
+	await page.goto(`/observability?tab=traces&traces.name=${label}`);
+	expect((await opened).ok()).toBe(true);
+	await expect(page.getByTestId("stream-toggle")).toHaveAttribute(
+		"data-state",
+		"on-open",
+	);
+}
+
+async function tracePage(
+	request: APIRequestContext,
+	name: string,
+	cursor?: string,
+) {
+	const params = {
+		project_id: E2E_PROJECT_ID,
+		"filter[name]": name,
+		...(cursor ? { cursor } : {}),
+	};
+	const res = await request.get(`${API_BASE}/v1/traces`, {
+		params,
+		headers: { authorization: basicAuthHeader() },
+	});
+	expect(res.status()).toBe(200);
+	return (await res.json()) as TraceListResponse;
+}
+
+async function expectList(
+	page: Page,
+	{ items, total, next_cursor }: TraceListResponse,
+) {
+	await expect(
+		page.getByText(
+			`${items.length} of ${total} ${total === 1 ? "trace" : "traces"}`,
+			{ exact: true },
+		),
+	).toBeVisible();
+	const rows = page.locator("tbody tr[aria-label]");
+	const started = await page.evaluate(
+		(times) => times.map((time) => new Date(time).toLocaleString()),
+		items.map((row) => row.start_time),
+	);
+	await expect
+		.poll(() =>
+			rows.evaluateAll((nodes) =>
+				nodes.map((row) => [
+					row.getAttribute("aria-label"),
+					...Array.from(row.querySelectorAll("td"), (cell) => cell.textContent),
+				]),
+			),
+		)
+		.toEqual(
+			items.map((row, i) => [
+				`Open trace ${row.trace_id}`,
+				started[i],
+				row.name,
+				row.agent_id || "—",
+				row.status,
+				`${row.duration_ms}ms`,
+				row.scores_summary || "—",
+				row.input_text || "—",
+			]),
+		);
+	await expect(page.getByText("Loading more…")).toHaveCount(
+		next_cursor ? 1 : 0,
+	);
 }
 
 const BROWSER_STREAM_FIXTURE_TRACE_ID = "feedfacefeedfacefeedfacefeedface";
@@ -303,6 +409,99 @@ test.describe("Logical trace readback", () => {
 		await expect(
 			page.getByText(child.name, { exact: true }).first(),
 		).toBeVisible();
+	});
+
+	for (const rootFirst of [true, false]) {
+		test(`live list reconciles ${rootFirst ? "root then child" : "child then root"}, conflicts and retries`, async ({
+			page,
+			request,
+		}) => {
+			const label = `live-${hex(8)}`;
+			const { root, child, conflict } = splitTrace(label);
+			await subscribeList(page, label);
+			await expect(
+				page.getByText("No traces match the current filters."),
+			).toBeVisible();
+			await postTrace(request, exportSpans(rootFirst ? root : child));
+			await expectList(page, await tracePage(request, label));
+			await postTrace(request, exportSpans(rootFirst ? child : root));
+			const canonical = await tracePage(request, label);
+			expect(canonical.items).toMatchObject([
+				{ name: root.name, status: "error", duration_ms: 5000 },
+			]);
+			await expectList(page, canonical);
+			for (const copy of [conflict, conflict, root])
+				await postTrace(request, exportSpans(copy));
+			const final = await tracePage(request, label);
+			expect(final.items).toMatchObject([
+				{ name: root.name, status: "error", duration_ms: 8000 },
+			]);
+			await expectList(page, final);
+		});
+	}
+
+	test("pause freezes a filtered list and resume reconciles missed exports without another event", async ({
+		page,
+		request,
+	}) => {
+		const label = `filter-${hex(8)}`;
+		const { root, child } = splitTrace(label);
+		await subscribeList(page, label);
+		await postTrace(request, exportSpans(root));
+		await expectList(page, await tracePage(request, label));
+		const toggle = page.getByTestId("stream-toggle-button");
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await postTrace(request, exportSpans({ ...child, name: "outside filter" }));
+		const changed = await tracePage(request, label);
+		expect(changed.items).toMatchObject([
+			{ name: root.name, duration_ms: 5000, status: "error" },
+		]);
+		await expect(page.getByText("1000ms", { exact: true })).toBeVisible();
+		await toggle.click();
+		await expectList(page, changed);
+	});
+
+	test("live retry beyond page one keeps the scoped REST total and cursor", async ({
+		page,
+		request,
+	}) => {
+		const label = `pages-${hex(8)}`;
+		const { root, nanos } = splitTrace(label);
+		const old = exportSpans(root);
+		await postTrace(request, old);
+		const newer = Array.from({ length: 51 }, (_, i) => ({
+			traceId: hex(16),
+			spanId: hex(8),
+			name: `${label} ${i}`,
+			startTimeUnixNano: nanos(-7000 + i),
+			endTimeUnixNano: nanos(-6000 + i),
+		}));
+		await postTrace(request, exportSpans(...newer.slice(0, 50)));
+		await subscribeList(page, label);
+		const initial = await tracePage(request, label);
+		expect(initial.total).toBe(51);
+		expect(initial.items).toHaveLength(50);
+		expect(initial.items.some((item) => item.trace_id === root.traceId)).toBe(
+			false,
+		);
+		await expectList(page, initial);
+		await postTrace(request, old);
+		await postTrace(request, exportSpans(newer[50]!));
+		await expect(
+			page.getByText(newer[50]!.name, { exact: true }),
+		).toBeVisible();
+		const first = await tracePage(request, label);
+		expect(first.total).toBe(52);
+		expect(first.next_cursor).toBeTruthy();
+		await expectList(page, first);
+		const second = await tracePage(request, label, first.next_cursor);
+		expect(second.items.at(-1)?.trace_id).toBe(root.traceId);
+		await page.getByText("Loading more…").scrollIntoViewIfNeeded();
+		await expectList(page, {
+			...second,
+			items: [...first.items, ...second.items],
+		});
 	});
 });
 

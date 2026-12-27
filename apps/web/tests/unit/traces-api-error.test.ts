@@ -43,8 +43,15 @@ describe("listTraces error contract", () => {
 				new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }),
 			);
 
-		await listTraces({ project_id: "project-1", limit: 10, offset: 25 });
+		const { signal } = new AbortController();
+		await listTraces({
+			project_id: "project-1",
+			limit: 10,
+			offset: 25,
+			signal,
+		});
 		await listObservations({
+			signal,
 			project_id: "project-1",
 			limit: 10,
 			offset: 25,
@@ -53,10 +60,12 @@ describe("listTraces error contract", () => {
 		expect(authedFetch).toHaveBeenNthCalledWith(
 			1,
 			"/v1/traces?project_id=project-1&limit=10&offset=25",
+			{ signal },
 		);
 		expect(authedFetch).toHaveBeenNthCalledWith(
 			2,
 			"/v1/observations?project_id=project-1&limit=10&offset=25",
+			{ signal },
 		);
 	});
 });

@@ -1,8 +1,4 @@
-// Tests for the "X of Y" total counter + visible SSE merge on the Spans tab.
-//
-// After this iteration: out-of-view SSE rows ARE inserted into the visible
-// list (FIFO-capped at VISIBLE_SSE_CAP=30), sorted by start_time DESC.
-// The counter advances for every out-of-view SSE id regardless of cap.
+// SSE announces changes; scoped REST determines observation winners and counts.
 
 import {
 	describe,
@@ -168,6 +164,17 @@ describe("SpansTab — total counter + visible SSE merge", () => {
 		await screen.findByText("first-span", {}, { timeout: 2000 });
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 		await screen.findByText("1 of 1 span");
+		const list = vi.mocked(listObservations);
+		const initial = (await list.mock.results.at(-1)!.value).items[0]!;
+		list.mockResolvedValueOnce({
+			items: [
+				{ ...initial, observation_id: "b".repeat(32), name: "newest" },
+				{ ...initial, observation_id: "a".repeat(32), name: "middle" },
+				{ ...initial, observation_id: "c".repeat(32), name: "oldest" },
+				initial,
+			],
+			total: 4,
+		});
 
 		act(() => {
 			pushEvent!({
