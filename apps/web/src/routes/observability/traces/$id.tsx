@@ -1,4 +1,5 @@
 import * as React from "react";
+import { LuListChecks } from "react-icons/lu";
 import { useLocation, useParams } from "@tanstack/react-router";
 import { ObservationDetailPanel } from "../../../components/ObservationDetailPanel";
 import { SseDebugOverlay } from "../../../components/SseDebugOverlay";
@@ -150,7 +151,9 @@ function TraceDetailPageContent({
 	const [focusWorkspaceVersion, setFocusWorkspaceVersion] = React.useState(0);
 	const [focusInspectorVersion, setFocusInspectorVersion] = React.useState(0);
 	const inspectorHeading = React.useRef<HTMLHeadingElement>(null);
-	const scoreTrigger = React.useRef<HTMLButtonElement | null>(null);
+	const scoreTrigger = React.useRef<HTMLButtonElement>(null);
+	const [scoresOpen, setScoresOpen] = React.useState(false);
+	const returnToScores = React.useRef(false);
 	const lookupController = React.useRef<AbortController | null>(null);
 	const [lookup, setLookup] = React.useState<ScoreLookup | null>(null);
 	const pendingSpan = React.useRef(spanDeepLink);
@@ -189,7 +192,7 @@ function TraceDetailPageContent({
 
 	React.useLayoutEffect(() => {
 		pendingSpan.current = spanDeepLink;
-		scoreTrigger.current = null;
+		returnToScores.current = false;
 		setLookup(null);
 		return () => lookupController.current?.abort();
 	}, [spanDeepLink]);
@@ -206,29 +209,27 @@ function TraceDetailPageContent({
 	const closeInspector = React.useCallback(() => {
 		cancelLookup();
 		setInspectorOpen(false);
-		if (scoreTrigger.current?.isConnected) scoreTrigger.current.focus();
+		if (returnToScores.current && scoreTrigger.current)
+			scoreTrigger.current.focus();
 		else setFocusWorkspaceVersion((version) => version + 1);
-		scoreTrigger.current = null;
+		returnToScores.current = false;
 	}, [cancelLookup]);
 
 	const selectObservation = React.useCallback(
-		(observationId: string, trigger?: HTMLButtonElement) => {
+		(observationId: string, fromScores = false) => {
 			cancelLookup();
 			pendingSpan.current = null;
-			scoreTrigger.current = trigger ?? null;
+			returnToScores.current = fromScores;
+			setScoresOpen(false);
 			setSelectedObservationId(observationId);
 			setInspectorOpen(true);
-			if (trigger) setFocusInspectorVersion((version) => version + 1);
+			if (fromScores) setFocusInspectorVersion((version) => version + 1);
 		},
 		[cancelLookup],
 	);
 
-	async function viewObservation(
-		observationId: string,
-		scoreId: string,
-		trigger: HTMLButtonElement,
-	) {
-		if (!projectId || notFound) return;
+	async function viewObservation(observationId: string, scoreId: string) {
+		if (!projectId || notFound || !scoresOpen) return;
 		function hasDetail(current: TraceModel<TraceRow>) {
 			const row = current.observationsById.get(observationId);
 			return (
@@ -238,7 +239,7 @@ function TraceDetailPageContent({
 			);
 		}
 		if (hasDetail(model)) {
-			selectObservation(observationId, trigger);
+			selectObservation(observationId, true);
 			return;
 		}
 		cancelLookup();
@@ -269,7 +270,7 @@ function TraceDetailPageContent({
 					? current
 					: upsertLiveObservation(current, normalizeStreamObservation(row)),
 			);
-			selectObservation(observationId, trigger);
+			selectObservation(observationId, true);
 		} catch (error) {
 			if (!controller.signal.aborted)
 				setLookup({
@@ -473,22 +474,54 @@ function TraceDetailPageContent({
 		);
 	}
 
-	const scores = projectId && (
-		<TraceScores
-			projectId={projectId}
-			traceId={id}
-			lookup={lookup}
-			onViewObservation={notFound ? undefined : viewObservation}
-		/>
+	const scores = projectId && (receivedSnapshot || notFound) && (
+		<>
+			<Button
+				ref={scoreTrigger}
+				type="button"
+				variant="outline"
+				size="sm"
+				aria-haspopup="dialog"
+				onClick={() => setScoresOpen(true)}
+			>
+				<LuListChecks className="size-3.5" aria-hidden="true" />
+				API scores
+			</Button>
+			{scoresOpen && (
+				<TraceScores
+					onDismiss={() => {
+						cancelLookup();
+						setScoresOpen(false);
+						scoreTrigger.current?.focus();
+					}}
+					observationName={(targetId) => {
+						const row = model.observationsById.get(targetId);
+						return !notFound &&
+							row?.trace_id === id &&
+							row.project_id === projectId &&
+							typeof row.name === "string"
+							? row.name
+							: undefined;
+					}}
+					projectId={projectId}
+					traceId={id}
+					lookup={lookup}
+					onViewObservation={notFound ? undefined : viewObservation}
+				/>
+			)}
+		</>
 	);
 	if (notFound) {
 		return (
-			<div className="space-y-4">
-				<NotFound>
-					Telemetry is unavailable for <span className="font-mono">{id}</span>.
-				</NotFound>
-				{scores}
-			</div>
+			<NotFound>
+				<div className="flex flex-wrap items-center gap-3">
+					<span>
+						Telemetry is unavailable for <code className="break-all">{id}</code>
+						.
+					</span>
+					{scores}
+				</div>
+			</NotFound>
 		);
 	}
 
@@ -499,7 +532,9 @@ function TraceDetailPageContent({
 				observations={observations}
 				trace={model.trace}
 				recordingStatus={recordingStatus}
-				streamControl={<StreamToggle sse={stream} />}
+				streamControl={
+					<StreamToggle sse={stream} className="max-sm:[&>button]:gap-1" />
+				}
 				actions={
 					<>
 						<FeedbackControls
@@ -514,6 +549,7 @@ function TraceDetailPageContent({
 							label="trace"
 							canCurate={canCurate}
 						/>
+						{scores}
 					</>
 				}
 				onRefresh={() => {
@@ -521,7 +557,6 @@ function TraceDetailPageContent({
 					stream.reconnect();
 				}}
 			/>
-			{scores}
 			{(snapshotTimedOut || stream.debug.lastError) && !receivedSnapshot && (
 				<div
 					className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
@@ -579,7 +614,7 @@ function TraceDetailPageContent({
 			<div
 				ref={splitContainerRef}
 				className={cn(
-					"grid gap-4",
+					"grid grid-cols-1 gap-4",
 					inspectorOpen
 						? "xl:gap-0 xl:grid-cols-[minmax(0,var(--trace-workspace-width))_0.5rem_minmax(22rem,1fr)]"
 						: "xl:grid-cols-[minmax(0,1fr)_auto]",
@@ -650,7 +685,7 @@ function TraceDetailPageContent({
 				{inspectorOpen ? (
 					<ObservationDetailPanel
 						headingRef={inspectorHeading}
-						projectId={projectId}
+						projectId={receivedSnapshot ? projectId : null}
 						traceId={id}
 						observation={selectedObservation}
 						actions={

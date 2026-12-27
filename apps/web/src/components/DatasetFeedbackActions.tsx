@@ -409,7 +409,7 @@ function FeedbackTarget({
 			</Button>
 			{!saved && (
 				<Input
-					className="h-8 w-full max-w-48"
+					className="h-8 min-w-0 max-w-48 max-sm:flex-1 max-sm:px-2 max-sm:text-xs"
 					placeholder="Optional comment"
 					aria-label="Comment"
 					value={comment}

@@ -1,9 +1,10 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { LuArrowRight, LuChevronDown, LuRefreshCw, LuX } from "react-icons/lu";
 import { listTraceScores } from "../lib/api";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
-import { Card } from "./ui/card";
+import { DialogContent, DialogOverlay } from "./ui/dialog";
 
 function traceScoresKey(
 	projectId: string,
@@ -18,43 +19,135 @@ export type ScoreLookup = {
 	status: "loading" | "unavailable" | "error";
 };
 
-type ViewObservation = (
-	observationId: string,
-	scoreId: string,
-	trigger: HTMLButtonElement,
-) => void;
+type ViewObservation = (observationId: string, scoreId: string) => void;
+
+type ScoreScope = { projectId: string; traceId: string };
+
+export function ObservationScores(
+	props: ScoreScope & { observationId: string },
+) {
+	const [expanded, setExpanded] = useState(false);
+	const label = useId();
+	const content = useId();
+	return (
+		<section className="border-t px-4 py-1" aria-labelledby={label}>
+			<Button
+				id={label}
+				type="button"
+				variant="ghost"
+				className="w-full min-h-11 justify-between! px-2!"
+				aria-label="API scores for this observation"
+				aria-expanded={expanded}
+				aria-controls={content}
+				onClick={() => setExpanded(!expanded)}
+			>
+				API scores
+				<LuChevronDown
+					aria-hidden="true"
+					className={cn(
+						"size-4 text-muted-foreground",
+						expanded && "rotate-180",
+					)}
+				/>
+			</Button>
+			<div id={content} hidden={!expanded} className="pb-3">
+				{expanded && <ScoreResults {...props} />}
+			</div>
+		</section>
+	);
+}
+
+type TraceScoreProps = ScoreScope & {
+	onDismiss: () => void;
+	observationName: (id: string) => string | undefined;
+	onViewObservation?: ViewObservation;
+	lookup: ScoreLookup | null;
+};
+
+export function TraceScores({ onDismiss, ...props }: TraceScoreProps) {
+	const title = useId();
+	return (
+		<DialogOverlay
+			restoreFocus={false}
+			onEscape={onDismiss}
+			onClick={(event) => {
+				if (event.target === event.currentTarget) onDismiss();
+			}}
+		>
+			<DialogContent
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby={title}
+				className="flex max-h-[min(80dvh,40rem)]! max-w-2xl flex-col overflow-hidden! bg-card! p-0!"
+			>
+				<div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-6">
+					<h2 id={title} className="text-lg font-semibold">
+						API scores
+					</h2>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						aria-label="Close API scores"
+						onClick={onDismiss}
+					>
+						<LuX className="size-4" aria-hidden="true" />
+					</Button>
+				</div>
+				<div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6">
+					<ScoreResults {...props} />
+				</div>
+			</DialogContent>
+		</DialogOverlay>
+	);
+}
 
 function ObservationTarget({
 	observationId,
+	name,
 	scoreId,
 	status,
 	onView,
 }: {
 	observationId: string;
+	name?: string;
 	scoreId: string;
 	status?: ScoreLookup["status"];
 	onView?: ViewObservation;
 }) {
 	const targetId = useId();
+	const label =
+		status === "error" || status === "unavailable"
+			? "Retry observation"
+			: "Open span";
 	return (
-		<div className="flex min-w-0 flex-col items-start gap-1">
-			<span id={targetId}>
-				Observation <code className="text-xs">{observationId}</code>
+		<div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs sm:row-span-2 sm:justify-end">
+			<span className="sr-only" id={targetId}>
+				Observation {observationId}
 			</span>
+			{name && (
+				<span
+					className="min-w-0 flex-1 truncate text-muted-foreground sm:text-right"
+					title={name}
+				>
+					{name}
+				</span>
+			)}
 			{onView && (
 				<Button
 					type="button"
-					variant="link"
+					variant="ghost"
 					size="sm"
-					className="min-h-10 px-0 text-sm"
+					className="min-h-11 px-2!"
+					aria-label={name ? `${label}: ${name}` : label}
 					aria-describedby={targetId}
 					aria-disabled={status === "loading"}
-					onClick={(event) => {
-						if (status !== "loading")
-							onView(observationId, scoreId, event.currentTarget);
+					onClick={() => {
+						if (status !== "loading") onView(observationId, scoreId);
 					}}
 				>
-					{status === "error" ? "Retry observation" : "View observation"}
+					{label}
+					<LuArrowRight aria-hidden="true" className="size-4" />
 				</Button>
 			)}
 			{status === "loading" && <span role="status">Loading observation…</span>}
@@ -72,23 +165,20 @@ function ObservationTarget({
 	);
 }
 
-export function TraceScores({
+function ScoreResults({
 	projectId,
 	traceId,
 	observationId,
+	observationName,
 	onViewObservation,
 	lookup,
-}: {
-	projectId: string;
-	traceId: string;
+}: ScoreScope & {
 	observationId?: string;
+	observationName?: TraceScoreProps["observationName"];
 	onViewObservation?: ViewObservation;
 	lookup?: ScoreLookup | null;
 }) {
-	const headingId = useId();
 	const queryClient = useQueryClient();
-	const Container = observationId ? "section" : Card;
-	const Heading = observationId ? "h3" : "h2";
 	const scores = useInfiniteQuery({
 		queryKey: traceScoresKey(projectId, traceId, observationId),
 		initialPageParam: undefined as string | undefined,
@@ -107,54 +197,49 @@ export function TraceScores({
 		retry: false,
 	});
 	const items = scores.data?.pages.flatMap((page) => page.items) ?? [];
+	const list = useRef<HTMLUListElement>(null);
+	const refresh = useRef<HTMLButtonElement>(null);
+	const nextRow = useRef<number | null>(null);
+	useLayoutEffect(() => {
+		// The last page removes its trigger. Keep keyboard focus in the results.
+		if (scores.isFetching || nextRow.current === null) return;
+		const row = list.current?.children.item(nextRow.current);
+		nextRow.current = null;
+		if (row instanceof HTMLElement) row.focus();
+		else refresh.current?.focus();
+	}, [scores.isFetching, scores.isError, items.length]);
 	const view: ViewObservation | undefined =
 		onViewObservation &&
-		((targetId, scoreId, trigger) => {
+		((targetId, scoreId) => {
 			// An already open inspector may predate a newly submitted score.
 			void queryClient.refetchQueries({
 				queryKey: traceScoresKey(projectId, traceId, targetId),
 				type: "active",
 				exact: true,
 			});
-			onViewObservation(targetId, scoreId, trigger);
+			onViewObservation(targetId, scoreId);
 		});
 	return (
-		<Container
-			role="region"
-			aria-labelledby={headingId}
-			className={cn(
-				"min-w-0 space-y-3 bg-card p-4 text-sm",
-				observationId && "border-b",
-			)}
-		>
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				<div>
-					<Heading
-						id={headingId}
-						className={cn("font-semibold", !observationId && "text-lg")}
-					>
-						API scores
-						{observationId && (
-							<span className="sr-only"> for this observation</span>
-						)}
-					</Heading>
-					{!observationId && (
-						<p className="text-muted-foreground">
-							Reported by external evaluators, not verified by Glasshouse.
-						</p>
-					)}
-				</div>
+		<div className="min-w-0 space-y-2 text-sm">
+			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+				{!observationId && (
+					<p>Reported by external evaluators, not verified by Glasshouse.</p>
+				)}
 				<Button
+					ref={refresh}
 					type="button"
-					variant="outline"
+					variant="ghost"
 					size="sm"
-					disabled={scores.isFetching}
-					onClick={() =>
+					className="min-h-9 px-2!"
+					aria-disabled={scores.isFetching || lookup?.status === "loading"}
+					onClick={() => {
+						if (scores.isFetching || lookup?.status === "loading") return;
 						void (scores.isFetchNextPageError
 							? scores.fetchNextPage()
-							: scores.refetch())
-					}
+							: scores.refetch());
+					}}
 				>
+					<LuRefreshCw aria-hidden="true" className="size-3.5" />
 					{scores.isRefetching
 						? "Refreshing scores…"
 						: scores.isError
@@ -172,16 +257,17 @@ export function TraceScores({
 				<p className="text-muted-foreground">
 					{observationId
 						? "No API scores yet for this observation."
-						: "No API scores yet for this trace or its Observations."}
+						: "No API scores yet for this trace or its observations."}
 				</p>
 			) : (
-				<ul className="divide-y border-t">
+				<ul ref={list} className="divide-y border-t">
 					{items.map((score) => (
 						<li
 							key={score.id}
+							tabIndex={-1}
 							className={cn(
-								"grid min-w-0 gap-2 py-3 last:pb-0 [overflow-wrap:anywhere]",
-								!observationId && "md:grid-cols-3 md:items-start md:gap-4",
+								"grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 py-3 last:pb-0 focus-visible:outline-2 focus-visible:outline-ring [overflow-wrap:anywhere]",
+								!observationId && "sm:grid-cols-[minmax(0,1fr)_42%]",
 							)}
 						>
 							<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -195,10 +281,13 @@ export function TraceScores({
 							</div>
 							{!observationId &&
 								(score.target.type === "trace" ? (
-									<span>Trace</span>
+									<span className="pr-2 text-xs text-muted-foreground sm:row-span-2 sm:text-right">
+										Trace
+									</span>
 								) : (
 									<ObservationTarget
 										observationId={score.target.observation_id}
+										name={observationName?.(score.target.observation_id)}
 										scoreId={score.id}
 										status={
 											lookup?.scoreId === score.id ? lookup.status : undefined
@@ -206,15 +295,22 @@ export function TraceScores({
 										onView={view}
 									/>
 								))}
-							<div>
+							<div className="flex flex-wrap items-baseline gap-x-3 text-xs text-muted-foreground">
 								<span>
 									{score.evaluator.name} · {score.evaluator.version}
 								</span>
-								<details className="mt-1 text-xs text-muted-foreground">
-									<summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
-										Writer and time
+								<details className="min-w-0">
+									<summary className="cursor-pointer rounded-sm py-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+										Provenance
 									</summary>
-									<code className="mt-1 block">{score.writer_id}</code>
+									{!observationId && score.target.type === "observation" && (
+										<div>
+											Observation <code>{score.target.observation_id}</code>
+										</div>
+									)}
+									<div>
+										Writer <code>{score.writer_id}</code>
+									</div>
 									<time dateTime={score.created_at}>{score.created_at}</time>
 								</details>
 							</div>
@@ -227,12 +323,20 @@ export function TraceScores({
 					type="button"
 					variant="outline"
 					size="sm"
-					disabled={scores.isFetching}
-					onClick={() => void scores.fetchNextPage()}
+					aria-disabled={scores.isFetching}
+					onBlur={(event) => {
+						if (event.relatedTarget) nextRow.current = null;
+					}}
+					onClick={(event) => {
+						if (scores.isFetching) return;
+						if (document.activeElement === event.currentTarget)
+							nextRow.current = items.length;
+						void scores.fetchNextPage();
+					}}
 				>
 					{scores.isFetchingNextPage ? "Loading scores…" : "Load more scores"}
 				</Button>
 			)}
-		</Container>
+		</div>
 	);
 }

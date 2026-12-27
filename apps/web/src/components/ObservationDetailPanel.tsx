@@ -19,7 +19,7 @@ import {
 	type ObservationMetadataInput,
 } from "../lib/api";
 import { PromptProvenanceCard } from "./PromptProvenanceCard";
-import { TraceScores } from "./TraceScores";
+import { ObservationScores } from "./TraceScores";
 import { JsonTree, MAX_JSON_TREE_NODES } from "./JsonTree";
 
 const MAX_JSON_TREE_LIST_ENTRIES = 100;
@@ -389,7 +389,7 @@ export function ObservationDetailPanel({
 						{observation.observation_id}
 					</p>
 				</div>
-				<div className="flex min-w-0 flex-wrap items-center gap-2">
+				<div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-2">
 					{actions}
 					<Button
 						type="button"
@@ -426,15 +426,8 @@ export function ObservationDetailPanel({
 				</div>
 			)}
 
-			{projectId && (
-				<TraceScores
-					projectId={projectId}
-					traceId={traceId}
-					observationId={observation.observation_id}
-				/>
-			)}
 			<Tabs value={tab} onValueChange={setTab} className="p-4">
-				<TabsList className="h-auto flex-wrap justify-start">
+				<TabsList className="h-auto flex-wrap justify-start max-sm:[&>button]:px-2 max-sm:[&>button]:py-2 max-sm:[&>button]:text-xs">
 					<TabsTrigger value="overview">Overview</TabsTrigger>
 					<TabsTrigger value="input">Input</TabsTrigger>
 					<TabsTrigger value="output">Output</TabsTrigger>
@@ -493,7 +486,7 @@ export function ObservationDetailPanel({
 						]}
 						emptyLabel="No overview data."
 					/>
-					<div className="flex gap-2">
+					<div className="flex flex-wrap gap-2">
 						<Button
 							type="button"
 							size="sm"
@@ -642,6 +635,14 @@ export function ObservationDetailPanel({
 				<div className="px-4 pb-4">
 					<PromptProvenanceCard provenance={promptProvenance} />
 				</div>
+			)}
+			{projectId && (
+				<ObservationScores
+					key={observation.observation_id}
+					projectId={projectId}
+					traceId={traceId}
+					observationId={observation.observation_id}
+				/>
 			)}
 		</aside>
 	);

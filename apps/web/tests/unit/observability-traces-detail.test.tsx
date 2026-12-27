@@ -275,6 +275,13 @@ afterEach(() => {
 // Tests
 // ---------------------------------------------------------------------------
 
+function openScores() {
+	const trigger = screen.getByRole("button", { name: "API scores" });
+	trigger.focus();
+	fireEvent.click(trigger);
+	return within(screen.getByRole("dialog", { name: "API scores" }));
+}
+
 it("shows paged API scores without an inspector selection and drops them on Project change or error", async () => {
 	selectedProjectId = PROJECT_ID;
 	selectedProjectRole = "read_only";
@@ -303,10 +310,16 @@ it("shows paged API scores without an inspector selection and drops them on Proj
 		next_cursor: "more",
 	});
 	const page = renderAt(VALID_ID);
-	const panel = within(
-		await screen.findByRole("region", { name: "API scores" }),
-	);
+	const resolveTrace = () =>
+		act(() =>
+			handleByTraceId
+				.get(VALID_ID)!
+				.callbacks!.onSnapshot({ observations: [] }),
+		);
+	resolveTrace();
+	const panel = openScores();
 	expect(await panel.findByText("false")).toBeVisible();
+	fireEvent.click(panel.getByText("Provenance"));
 	expect(panel.getByText("aaaaaaaaaaaaaaaa")).toBeVisible();
 	list.mockResolvedValueOnce({
 		items: [
@@ -331,7 +344,12 @@ it("shows paged API scores without an inspector selection and drops them on Proj
 	selectedProjectId = OTHER_PROJECT_ID;
 	page.rerender(<TraceDetailPage />);
 	expect(screen.queryByText("compliant")).toBeNull();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByText("API scores")).toBeNull();
+	resolveTrace();
+	openScores();
 	expect(await screen.findByText("Could not load API scores.")).toBeVisible();
+	expect(screen.queryByText("private")).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: "Retry scores" }));
 	expect(await screen.findByText(/No API scores yet/)).toBeVisible();
 });
@@ -400,8 +418,91 @@ describe("API scores in the observation inspector", () => {
 		);
 		return renderAt(VALID_ID, first);
 	}
+	function expandScores() {
+		fireEvent.click(
+			inspector().getByRole("button", {
+				name: "API scores for this observation",
+				expanded: false,
+			}),
+		);
+	}
 	const viewButton = () =>
-		screen.findByRole("button", { name: /View observation/ });
+		openScores().findByRole("button", { name: /Open span/ });
+
+	it("puts metadata and Waterfall first and only reads scores on demand", async () => {
+		const items = Array.from({ length: 5 }, (_, i) =>
+			score(second, `check-${i}`),
+		);
+		list.mockResolvedValue({ ...empty, items });
+		selectedProjectId = null;
+		const page = renderAt(VALID_ID);
+		snapshot();
+		expect(screen.queryByText("API scores")).toBeNull();
+		selectedProjectId = PROJECT_ID;
+		page.rerender(<TraceDetailPage />);
+		expect(screen.queryByText("API scores")).toBeNull();
+		snapshot();
+		const header = screen.getByTestId("trace-header");
+		const trigger = within(header).getByRole("button", { name: "API scores" });
+		expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+		expect(within(header).getByTestId("trace-summary")).toBeVisible();
+		expect(screen.getByRole("button", { name: "Waterfall" })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		expect(screen.getAllByTestId("waterfall-bar")).toHaveLength(2);
+		const disclosure = inspector().getByRole("button", {
+			name: "API scores for this observation",
+			expanded: false,
+		});
+		expect(
+			inspector()
+				.getByTestId("detail-overview")
+				.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		expect(screen.queryByText(/check-/)).toBeNull();
+		expect(list).not.toHaveBeenCalled();
+		const panel = openScores();
+		expect(await panel.findAllByRole("listitem")).toHaveLength(5);
+		expect(list).toHaveBeenCalledExactlyOnceWith(
+			{ ...scope, observation_id: undefined, cursor: undefined },
+			expect.any(AbortSignal),
+		);
+		expect(
+			panel.getByRole("button", { name: "Close API scores" }),
+		).toHaveFocus();
+		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+		expect(trigger).toHaveFocus();
+		expect(screen.queryByText(/check-/)).toBeNull();
+		expect(disclosure).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("cancels a pending jump on dismissal and fences its result across immediate reopen", async () => {
+		const delayed =
+			Promise.withResolvers<Awaited<ReturnType<typeof getTraceDetail>>>();
+		mockedGetTraceDetail.mockReturnValueOnce(delayed.promise);
+		scoredTrace();
+		snapshot([root]);
+		const open = await viewButton();
+		fireEvent.click(open);
+		expect(open).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByText("Loading observation…")).toHaveAttribute(
+			"role",
+			"status",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Close API scores" }));
+		expect(mockedGetTraceDetail.mock.calls[0]![2]?.aborted).toBe(true);
+		expect(screen.getByRole("button", { name: "API scores" })).toHaveFocus();
+		const current = await viewButton();
+		current.focus();
+		await act(async () => delayed.resolve(targetPage));
+		expect(current).toHaveFocus();
+		expect(screen.queryByText("Loading observation…")).toBeNull();
+		expect(screen.queryByText("answer")).toBeNull();
+		expect(
+			inspector().getByRole("heading", { name: "question" }),
+		).toBeVisible();
+	});
 
 	it("opens the exact loaded score target from a closed inspector without losing tree state or reapplying ?span", async () => {
 		scoredTrace();
@@ -418,7 +519,10 @@ describe("API scores in the observation inspector", () => {
 		const button = await viewButton();
 		expect(button).toHaveAccessibleDescription(`Observation ${second}`);
 		fireEvent.click(button);
+		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(inspector().getByRole("heading", { name: "answer" })).toHaveFocus();
+		expect(inspector().queryByText("resolution")).toBeNull();
+		expandScores();
 		expect(await inspector().findByText("resolution")).toBeVisible();
 		expect(screen.getByRole("treeitem", { name: /answer/ })).toHaveAttribute(
 			"aria-selected",
@@ -431,7 +535,7 @@ describe("API scores in the observation inspector", () => {
 		expect(screen.getByTestId("trace-search")).toHaveValue("question");
 		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
 		fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-		expect(button).toHaveFocus();
+		expect(screen.getByRole("button", { name: "API scores" })).toHaveFocus();
 	});
 
 	it("does not let a pending workspace focus steal a quick score reopen", async () => {
@@ -443,6 +547,7 @@ describe("API scores in the observation inspector", () => {
 			close.click();
 			view.click();
 		});
+		expandScores();
 		expect(await inspector().findByText("resolution")).toBeVisible();
 		expect(inspector().getByRole("heading", { name: "answer" })).toHaveFocus();
 	});
@@ -450,11 +555,13 @@ describe("API scores in the observation inspector", () => {
 	it("refreshes a previously empty inspector when a new score targets the already selected row", async () => {
 		renderAt(VALID_ID);
 		snapshot();
+		expandScores();
 		expect(await inspector().findByText(/No API scores yet/)).toBeVisible();
+		const panel = openScores();
+		expect(await panel.findByText(/No API scores yet/)).toBeVisible();
 		list.mockResolvedValue({ ...empty, items: [score(first, "new-result")] });
-		const panel = within(screen.getByRole("region", { name: "API scores" }));
 		fireEvent.click(panel.getByRole("button", { name: "Refresh scores" }));
-		fireEvent.click(await viewButton());
+		fireEvent.click(await panel.findByRole("button", { name: /Open span/ }));
 		expect(await inspector().findByText("new-result")).toBeVisible();
 		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
 	});
@@ -472,6 +579,7 @@ describe("API scores in the observation inspector", () => {
 			}),
 		);
 		await act(async () => delayed.resolve(targetPage));
+		expandScores();
 		expect(await inspector().findByText("resolution")).toBeVisible();
 		expect(
 			inspector().getByRole("heading", { name: "latest answer" }),
@@ -503,6 +611,7 @@ describe("API scores in the observation inspector", () => {
 			await screen.findByRole("heading", { name: "answer" }),
 		).toHaveFocus();
 		fireEvent.click(await viewButton());
+		expandScores();
 		expect(await inspector().findByText("resolution")).toBeVisible();
 		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(2);
 	});
@@ -549,10 +658,11 @@ describe("API scores in the observation inspector", () => {
 		);
 		expect(screen.queryByText("wrong")).toBeNull();
 		expect(screen.queryByTestId("observation-detail")).toBeNull();
-		fireEvent.click(await viewButton());
+		fireEvent.click(screen.getByRole("button", { name: /Retry observation/ }));
 		expect(
 			await screen.findByRole("heading", { name: "answer" }),
 		).toHaveFocus();
+		expandScores();
 		expect(await inspector().findByText("resolution")).toBeVisible();
 		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(3);
 		mockedGetTraceDetail.mockResolvedValueOnce(targetPage);
@@ -568,6 +678,24 @@ describe("API scores in the observation inspector", () => {
 		);
 		expect(inspector().getByRole("heading", { name: "answer" })).toBeVisible();
 	});
+
+	it.each([{ trace_id: "f".repeat(32) }, { observation_id: first }])(
+		"rejects a retained observation with mismatched %o",
+		async (wrong) => {
+			scoredTrace();
+			snapshot([root]);
+			mockedGetTraceDetail.mockResolvedValueOnce({
+				...targetPage,
+				observations: [{ ...targetPage.observations[0]!, ...wrong }],
+			});
+			fireEvent.click(await viewButton());
+			expect(await screen.findByText(/Observation unavailable/)).toBeVisible();
+			expect(
+				inspector().getByRole("heading", { name: "question" }),
+			).toBeVisible();
+			expect(screen.queryByRole("treeitem", { name: /answer/ })).toBeNull();
+		},
+	);
 
 	it("keeps the score but does not open a missing observation", async () => {
 		scoredTrace();
@@ -622,12 +750,14 @@ describe("API scores in the observation inspector", () => {
 		});
 		renderAt(VALID_ID);
 		snapshot();
+		expandScores();
 		expect(inspector().getByText("Loading API scores…")).toHaveAttribute(
 			"role",
 			"status",
 		);
 		const pending = list.mock.calls.at(-1)![1];
 		fireEvent.click(screen.getByRole("treeitem", { name: /answer/ }));
+		expandScores();
 		expect(await inspector().findByText("resolution")).toBeVisible();
 		expect(list).toHaveBeenLastCalledWith(
 			{
@@ -646,19 +776,18 @@ describe("API scores in the observation inspector", () => {
 		expect(inspector().getByText("needs_review")).toBeVisible();
 		expect(inspector().getByText("categorical")).toBeVisible();
 		expect(inspector().getByText("support · v2")).toBeVisible();
-		fireEvent.click(inspector().getByText("Writer and time"));
+		fireEvent.click(inspector().getByText("Provenance"));
 		expect(inspector().getByText("synthetic-writer")).toBeVisible();
 		expect(
 			inspector().getByText("2026-01-01T00:00:00Z", { selector: "time" }),
 		).toBeVisible();
-		expect(
-			inspector().queryByRole("button", { name: /View observation/ }),
-		).toBeNull();
+		expect(inspector().queryByRole("button", { name: /Open span/ })).toBeNull();
 	});
 
 	it("refreshes an empty selection, retries errors and paginates beyond five scoped scores", async () => {
 		renderAt(VALID_ID);
 		snapshot();
+		expandScores();
 		const detail = inspector();
 		expect(
 			await detail.findByText("No API scores yet for this observation."),
@@ -676,13 +805,15 @@ describe("API scores in the observation inspector", () => {
 		});
 		fireEvent.click(detail.getByRole("button", { name: "Retry scores" }));
 		list.mockRejectedValueOnce(new Error("unavailable"));
-		fireEvent.click(
-			await detail.findByRole("button", { name: "Load more scores" }),
-		);
+		const more = await detail.findByRole("button", {
+			name: "Load more scores",
+		});
+		more.focus();
+		fireEvent.click(more);
 		list.mockResolvedValueOnce({ ...empty, items: [score(first, "oldest")] });
-		fireEvent.click(
-			await detail.findByRole("button", { name: "Retry scores" }),
-		);
+		const retry = await detail.findByRole("button", { name: "Retry scores" });
+		expect(retry).toHaveFocus();
+		fireEvent.click(retry);
 		expect(await detail.findByText("oldest")).toBeVisible();
 		expect(list).toHaveBeenLastCalledWith(
 			{
@@ -1502,7 +1633,8 @@ describe("TraceDetailPage — not_found synthetic status", () => {
 			next_cursor: null,
 		});
 		renderAt(VALID_ID);
-		expect(await screen.findByText("needs_review")).toBeVisible();
+		expect(screen.queryByText("needs_review")).toBeNull();
+		expect(listTraceScores).not.toHaveBeenCalled();
 
 		await waitFor(() => expect(handleByTraceId.has(VALID_ID)).toBe(true));
 		const handle = handleByTraceId.get(VALID_ID)!;
@@ -1515,7 +1647,10 @@ describe("TraceDetailPage — not_found synthetic status", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("trace-not-found")).toBeInTheDocument();
 		});
-		expect(screen.getByText("needs_review")).toBeVisible();
+		const panel = openScores();
+		expect(await panel.findByText("needs_review")).toBeVisible();
+		expect(panel.getByText(/Observation unavailable/)).toBeVisible();
+		expect(panel.queryByRole("button", { name: /Open span/ })).toBeNull();
 		expect(screen.queryByTestId("trace-header")).toBeNull();
 	});
 });

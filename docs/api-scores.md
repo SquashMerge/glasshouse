@@ -56,13 +56,13 @@ print("Verified both scores. Open /observability/traces/" + trace)
 
 ## Inspect the result
 
-Select the same Project and open the printed path in the dashboard. **API scores**, just below the trace header, lists both kinds of result even when the inspector is closed. `correctness` applies to the entire **Trace**. Choose **View observation** on `compliant` to open and focus `refund-policy`. You can also select that step in **Waterfall** or **Tree**.
+Select the same Project and open the printed path in the dashboard. The trace opens on its metadata and **Waterfall**. Choose **API scores** in the header to see results for the trace and its Observations, even when the inspector is closed. `correctness` applies to the entire **Trace**. Choose **Open span** on `compliant` to close the dialog and focus `refund-policy` in the inspector. You can also select that step in **Waterfall** or **Tree**.
 
-The inspector’s **API scores** section should show `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. It loads this step’s scores independently of the trace card. In either list, expand **Writer and time** for provenance, **Refresh scores** after another submission, or **Load more scores** for older results. Human feedback is independent. Press **Escape** in the inspector to return to the score that opened it.
+Expand **API scores** below the inspector’s detail tabs to load only this step’s results. You should see `compliant` (`false`, boolean, `support-checks · v1`), not `correctness`. In either list, expand **Provenance** for the writer and time, **Refresh scores** after another submission, or **Load more scores** for older results. Human feedback is independent. Press **Escape** in the dialog or in an inspector opened via **Open span** to return to the header’s **API scores** button.
 
-If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. Telemetry may have expired; the stored score remains readable to authorized Project readers.
+If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. If the trace itself has expired, authorized Project readers can still open **API scores** from **Trace not found**.
 
-This is a real write, not a dry run. Use a disposable Project, not a shared administrator password or an unattended integration. For screenshots, use only synthetic data and collapse writer details. On desktop crop to the trace header, score card and open inspector; on narrow screens crop to the inspector heading and its scores. Exclude browser chrome, hosts, IPs, unrelated workspace content, account details, credentials, terminals and network tools. Review the crop before sharing.
+This is a real write, not a dry run. Use a disposable Project, not a shared administrator password or an unattended integration. For screenshots, use only synthetic data and collapse provenance. Capture the trace header and waterfall separately from the scores dialog or expanded inspector. Exclude browser chrome, hosts, IPs, unrelated workspace content, account details, credentials, terminals and network tools. Review the crop before sharing.
 
 ## Contract and retries
 

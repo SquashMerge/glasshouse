@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
 	buildFeedbackTracePayload,
 	buildTracePayload,
@@ -8,6 +8,34 @@ import type { ApiScore } from "../../src/lib/api";
 import { fillLocalPassword, LOCAL_USER } from "./local-auth";
 
 test.use({ hasTouch: true });
+
+async function expectStableFocus(target: Locator) {
+	await expect(target).toBeFocused();
+	// Include the deferred dialog cleanup and the next paint, not just the click.
+	await target.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				setTimeout(() => requestAnimationFrame(() => resolve()), 0),
+			),
+	);
+	await expect(target).toBeFocused();
+	await expect(target).toBeInViewport({ ratio: 1 });
+}
+
+async function expectFits(element: Locator, width: number) {
+	const overflow = await element.evaluate((node) => {
+		const rect = node.getBoundingClientRect();
+		return Math.max(
+			node.scrollWidth - node.clientWidth,
+			rect.right - window.innerWidth,
+			-rect.left,
+			document.documentElement.scrollWidth - window.innerWidth,
+		);
+	});
+	expect(overflow, `No horizontal overflow at ${width}px`).toBeLessThanOrEqual(
+		0,
+	);
+}
 
 async function login(page: Page) {
 	await page.goto("/login");
@@ -52,6 +80,7 @@ async function login(page: Page) {
 test("a support response and its refund check have API scores independent of feedback", async ({
 	page,
 }) => {
+	test.setTimeout(60000);
 	const { projectId, headers, record } = await login(page);
 	const traceId = hex(16);
 	const spanId = hex(8);
@@ -80,16 +109,22 @@ test("a support response and its refund check have API scores independent of fee
 	expect(ingest.status()).toBe(200);
 	await page.goto(`/observability/traces/${traceId}`);
 	await expect(page.getByTestId("trace-header")).toContainText(traceId);
-	const panel = page.getByRole("region", { name: "API scores", exact: true });
+	const trigger = page
+		.getByTestId("trace-header")
+		.getByRole("button", { name: "API scores", exact: true });
+	const panel = page.getByRole("dialog", { name: "API scores" });
+	const dismiss = panel.getByRole("button", { name: "Close API scores" });
 	const inspector = page.getByTestId("observation-detail");
 	const scoped = inspector.getByRole("region", { name: /API scores/ });
-	await expect(panel).toContainText("No API scores yet");
+	const disclosure = inspector.getByRole("button", {
+		name: "API scores for this observation",
+	});
+	await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+	await disclosure.click();
 	await expect(scoped).toContainText("No API scores yet for this observation.");
-	expect(
-		await panel.evaluate((element) =>
-			element.previousElementSibling?.getAttribute("data-testid"),
-		),
-	).toBe("trace-header");
+	await trigger.press("Enter");
+	await expect(panel).toContainText("No API scores yet");
+	await expect(dismiss).toBeFocused();
 	for (const score of [
 		{
 			name: "correctness",
@@ -119,8 +154,13 @@ test("a support response and its refund check have API scores independent of fee
 	await expect(response.getByText("0.95")).toBeVisible();
 	await expect(response).toContainText("support-checks · v1");
 	await expect(observation.getByText("false")).toBeVisible();
-	await expect(observation).toContainText(`Observation ${spanId}`);
-	await observation.getByRole("button", { name: "View observation" }).click();
+	const openRefund = observation.getByRole("button", { name: /Open span/ });
+	await expect(openRefund).toHaveAccessibleDescription(`Observation ${spanId}`);
+	await openRefund.click();
+	await expect(panel).toHaveCount(0);
+	await expectStableFocus(
+		inspector.getByRole("heading", { name: "refund-policy" }),
+	);
 	await expect(scoped).toContainText("compliant");
 	await expect(scoped).not.toContainText("correctness");
 	const feedback = page.getByRole("button", { name: "Thumbs up trace" });
@@ -128,7 +168,12 @@ test("a support response and its refund check have API scores independent of fee
 	await expect(feedback).toHaveAttribute("aria-pressed", "true");
 	await page.reload();
 	await expect(feedback).toHaveAttribute("aria-pressed", "true");
+	await trigger.click();
 	await expect(panel.getByRole("listitem")).toHaveCount(2);
+	await page.keyboard.press("Shift+Tab");
+	await expect(response.getByText("Provenance")).toBeFocused();
+	await page.keyboard.press("Tab");
+	await expect(dismiss).toBeFocused();
 	await expect(response.getByRole("link")).toHaveCount(0);
 	await expect(response.getByRole("button")).toHaveCount(0);
 	const target = {
@@ -147,39 +192,59 @@ test("a support response and its refund check have API scores independent of fee
 	const view = panel
 		.getByRole("listitem")
 		.filter({ hasText: "order-status" })
-		.getByRole("button", { name: "View observation" });
+		.getByRole("button", { name: /Open span/ });
 	const close = inspector.getByRole("button", { name: "Close inspector" });
 	const heading = inspector.getByRole("heading", { name: "order-lookup" });
 	const refundRow = page.getByRole("treeitem", { name: /refund-policy/ });
 	const lookupRow = page.getByRole("treeitem", { name: /order-lookup/ });
 
-	// A pending return to the workspace must not steal focus after a quick reopen.
-	await page.setViewportSize({ width: 1440, height: 1720 });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.keyboard.press("Escape");
+	await expectStableFocus(trigger);
 	await close.click();
+	await trigger.press("Enter");
+	await page.keyboard.press("Escape");
+	await page.keyboard.press("Enter");
+	await expectStableFocus(dismiss);
 	await view.press("Enter");
+	await expectStableFocus(heading);
+	await disclosure.press("Enter");
 	await expect(scoped).toContainText("order-status");
-	await expect(heading).toBeFocused();
 	await refundRow.press("Enter");
+	await disclosure.click();
 	await expect(scoped).toContainText("compliant");
 
-	for (const width of [1280, 768, 375]) {
-		await page.setViewportSize({ width, height: 800 });
-		await expect(observation.getByText(spanId)).toBeVisible();
+	for (const width of [1440, 1280, 768, 375, 320]) {
+		const height = width === 1440 ? 900 : width <= 375 ? 812 : 800;
+		await page.setViewportSize({ width, height });
+		await page.goto(`/observability/traces/${traceId}`);
+		await expect(feedback).toHaveAttribute("aria-pressed", "true");
+		await expect(page.getByTestId("trace-summary")).toBeInViewport({
+			ratio: 1,
+		});
+		await expect(trigger).toBeInViewport({ ratio: 1 });
+		await expect(page.getByTestId("waterfall-bar").first()).toBeInViewport({
+			ratio: 1,
+		});
+		await expect(page.getByText("order-status")).toHaveCount(0);
+		await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+		if (width >= 1280)
+			await expect(
+				inspector.getByText("Trace ID", { exact: true }),
+			).toBeInViewport();
+		await expectFits(page.getByRole("main"), width);
+		const workspace = page.getByTestId("trace-workspace");
+		const before = await workspace.boundingBox();
+		await trigger.tap();
+		await expect(panel).toBeInViewport({ ratio: 1 });
+		await expect(observation.getByText("refund-policy")).toBeVisible();
 		await expect(response.getByText("0.95")).toBeVisible();
-		await expect
-			.poll(
-				() =>
-					panel.evaluate((element) => {
-						const bounds = element.getBoundingClientRect();
-						return Math.max(
-							element.scrollWidth - element.clientWidth,
-							bounds.right - window.innerWidth,
-							-bounds.left,
-						);
-					}),
-				{ message: `API scores fit at ${width}px` },
-			)
-			.toBeLessThanOrEqual(0);
+		expect(await workspace.boundingBox()).toEqual(before);
+		await observation.getByText("Provenance").tap();
+		await expect(observation.getByText(spanId, { exact: true })).toBeVisible();
+		await expectFits(panel, width);
+		await dismiss.tap();
+		await expectStableFocus(trigger);
 		await close.click();
 		await expect(inspector).toHaveCount(0);
 		if (width === 375) {
@@ -189,34 +254,45 @@ test("a support response and its refund check have API scores independent of fee
 			await expect(lookupRow).toHaveCount(0);
 		}
 		if (width === 1280) {
+			await trigger.press("Enter");
 			await refresh.focus();
 			await page.keyboard.press("Tab");
 			await expect(view).toBeFocused();
 			await page.keyboard.press("Enter");
-		} else await view.tap();
-		await expect(heading).toBeFocused();
-		await expect(heading).toBeInViewport({ ratio: 1 });
+		} else {
+			await trigger.tap();
+			await view.tap();
+		}
+		await expect(panel).toHaveCount(0);
+		await expectStableFocus(heading);
 		await expect(inspector).toHaveAttribute("data-observation-id", lookupId);
 		await expect(lookupRow).toHaveAttribute("aria-selected", "true");
+		await expect(inspector.getByTestId("detail-overview")).toBeVisible();
+		await inspector.getByRole("tab", { name: "Metadata" }).tap();
+		await expect(inspector.getByTestId("detail-metadata")).toBeVisible();
+		await disclosure.tap();
+		await expect(
+			inspector.getByRole("tab", { name: "Metadata" }),
+		).toHaveAttribute("aria-selected", "true");
+		await expect(inspector).toHaveAttribute("data-observation-id", lookupId);
 		await expect(scoped.getByRole("listitem")).toHaveCount(1);
+		await scoped.getByText("order-status").scrollIntoViewIfNeeded();
 		await expect(scoped.getByText("order-status")).toBeInViewport();
 		await expect(scoped).toContainText("matched");
 		await expect(scoped).toContainText("categorical");
 		await expect(scoped).toContainText("support-checks · v1");
 		await expect(scoped).not.toContainText(/compliant|correctness/);
-		await scoped.getByText("Writer and time").click();
+		await scoped.getByText("Provenance").click();
 		await expect(scoped.getByText(saved.writer_id)).toBeVisible();
 		await expect(scoped.getByText(saved.created_at)).toBeVisible();
 		for (const element of [page.getByRole("main"), inspector, scoped]) {
-			expect(
-				await element.evaluate((node) => node.scrollWidth - node.clientWidth),
-				`No overflow at ${width}px`,
-			).toBeLessThanOrEqual(0);
+			await expectFits(element, width);
 		}
 		await page.keyboard.press("Escape");
-		await expect(view).toBeFocused();
+		await expectStableFocus(trigger);
 		await refundRow.press("Enter");
 		await expect(inspector).toHaveAttribute("data-observation-id", spanId);
+		await disclosure.tap();
 		await expect(scoped.getByRole("listitem")).toHaveCount(1);
 		await expect(scoped).toContainText("compliant");
 		await expect(scoped).toContainText("false");
@@ -224,6 +300,8 @@ test("a support response and its refund check have API scores independent of fee
 		await expect(feedback).toHaveAttribute("aria-pressed", "true");
 	}
 	await page.setViewportSize({ width: 1280, height: 800 });
+	await trigger.click();
+	await expect(panel.getByRole("listitem")).toHaveCount(3);
 	for (let i = 0; i < 5; i++) {
 		await record(projectId, {
 			name: `match-${i}`,
@@ -234,8 +312,10 @@ test("a support response and its refund check have API scores independent of fee
 	await refresh.click();
 	await expect(panel.getByRole("listitem")).toHaveCount(5);
 	await expect(panel).not.toContainText("order-status");
+	await dismiss.click();
 	await page.getByRole("button", { name: "Tree", exact: true }).click();
 	await lookupRow.tap();
+	await disclosure.tap();
 	await expect(scoped.getByRole("listitem")).toHaveCount(5);
 	await expect(scoped).not.toContainText("order-status");
 	const next = page.waitForResponse((res) => {
@@ -257,12 +337,84 @@ test("a support response and its refund check have API scores independent of fee
 	await expect(scoped).not.toContainText(/compliant|correctness/);
 	url.searchParams.set("observation_id", spanId);
 	expect((await page.request.get(url.toString())).status()).toBe(400);
+	await trigger.click();
+	await expect(panel.getByRole("listitem")).toHaveCount(5);
 	await expect(observation).toHaveCount(0);
-	await panel.getByRole("button", { name: "Load more scores" }).click();
-	await observation.getByRole("button", { name: "View observation" }).tap();
+	await panel.getByRole("button", { name: "Load more scores" }).press("Enter");
+	await expect(panel.getByRole("listitem")).toHaveCount(8);
+	await expect(panel.getByRole("listitem").nth(5)).toBeFocused();
+	await openRefund.tap();
+	await disclosure.tap();
 	await expect(scoped.getByRole("listitem")).toHaveCount(1);
 	await expect(scoped).toContainText("compliant");
 	await expect(scoped).not.toContainText(/match-|order-status|correctness/);
+});
+
+test("long results scroll inside the dialog without displacing the waterfall", async ({
+	page,
+}) => {
+	const { projectId, headers, record } = await login(page);
+	const traceId = hex(16);
+	const spanId = hex(8);
+	const name = "synthetic".repeat(12);
+	const ingest = await page.request.post("/v1/traces", {
+		headers: { ...headers, "x-glasshouse-project-id": projectId },
+		data: buildTracePayload(projectId, traceId, spanId, 4, name),
+	});
+	expect(ingest.status()).toBe(200);
+	const category = "a".repeat(64);
+	for (let i = 0; i < 6; i++)
+		await record(projectId, {
+			name: `${"m".repeat(63)}${i}`,
+			target: {
+				type: "observation",
+				trace_id: traceId,
+				observation_id: spanId,
+			},
+			value: { type: "categorical", value: category },
+		});
+	const reads: string[] = [];
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === "/v1/scores")
+			reads.push(request.method());
+	});
+	for (const width of [375, 320]) {
+		await page.setViewportSize({ width, height: 812 });
+		reads.length = 0;
+		await page.goto(`/observability/traces/${traceId}`);
+		const inspector = page.getByTestId("observation-detail");
+		await expect(
+			inspector.getByRole("button", { name: "Thumbs up Observation" }),
+		).toBeEnabled();
+		const bar = page.getByTestId("waterfall-bar").first();
+		await expect(bar).toBeInViewport({ ratio: 1 });
+		expect(reads).toEqual([]);
+		await expectFits(page.getByRole("main"), width);
+		const before = await bar.boundingBox();
+		await page.getByRole("button", { name: "API scores", exact: true }).tap();
+		const dialog = page.getByRole("dialog", { name: "API scores" });
+		await dialog.getByRole("button", { name: "Load more scores" }).tap();
+		await expect(dialog.getByText(category)).toHaveCount(6);
+		await dialog.getByText("Provenance").last().tap();
+		await expect(
+			dialog.getByText(spanId, { exact: true }).last(),
+		).toBeVisible();
+		await expectFits(dialog, width);
+		await expect(dialog).toBeInViewport({ ratio: 1 });
+		await expect(
+			dialog.getByRole("button", { name: "Close API scores" }),
+		).toBeInViewport({ ratio: 1 });
+		expect(await bar.boundingBox()).toEqual(before);
+		await dialog
+			.getByRole("button", { name: /Open span/ })
+			.last()
+			.tap();
+		await expectStableFocus(inspector.getByRole("heading", { name }));
+		await inspector.getByRole("button", { name: /API scores/ }).tap();
+		await expect(inspector.getByText(category)).toHaveCount(5);
+		await expectFits(inspector, width);
+		await expectFits(page.getByRole("main"), width);
+	}
 });
 
 test("opens a score beyond the snapshot and reports real telemetry expiry without switching inspectors", async ({
@@ -314,8 +466,9 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 		value: { type: "numeric", value: 0 },
 	});
 	await page.goto(`/observability/traces/${traceId}`);
-	const panel = page.getByRole("region", { name: "API scores", exact: true });
-	const view = panel.getByRole("button", { name: "View observation" });
+	const trigger = page.getByRole("button", { name: "API scores", exact: true });
+	const panel = page.getByRole("dialog", { name: "API scores" });
+	const view = panel.getByRole("button", { name: /Open span/ });
 	const inspector = page.getByTestId("observation-detail");
 	const row = page.getByRole("treeitem", { name: last.name });
 	await expect(page.getByTestId("span-row")).toHaveCount(7);
@@ -335,6 +488,8 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 				url.searchParams.get("observation_id") === last.spanId
 			);
 		});
+	await trigger.press("Enter");
+	await expect(view).toHaveAccessibleDescription(`Observation ${last.spanId}`);
 	const result = detailResponse();
 	await view.press("Enter");
 	const detail = await result;
@@ -346,9 +501,9 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 			project_id: projectId,
 		}),
 	]);
-	await expect(
-		inspector.getByRole("heading", { name: last.name }),
-	).toBeFocused();
+	await expect(panel).toHaveCount(0);
+	await expectStableFocus(inspector.getByRole("heading", { name: last.name }));
+	await inspector.getByRole("button", { name: /API scores/ }).click();
 	await expect(inspector).toContainText("late-step");
 	await expect(row).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByTestId("span-row")).toHaveCount(8);
@@ -358,11 +513,14 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 	).toBeVisible();
 	await selector.selectOption(original);
 	await expect(page.getByTestId("trace-not-found")).toBeVisible();
+	await trigger.click();
 	await expect(panel).toContainText("No API scores yet");
 	await expect(page.getByText("late-step")).toHaveCount(0);
+	await page.keyboard.press("Escape");
 	await selector.selectOption(projectId);
 	await expect(inspector).toHaveAttribute("data-observation-id", root);
 	await expect(row).toHaveCount(0);
+	await trigger.click();
 	await expect(view).toBeVisible();
 
 	// Run actual retention only in the disposable Project created above.
@@ -392,6 +550,7 @@ test("opens a score beyond the snapshot and reports real telemetry expiry withou
 	await expect(row).toHaveCount(0);
 	await page.reload();
 	await expect(page.getByTestId("trace-not-found")).toBeVisible();
+	await trigger.tap();
 	await expect(panel).toContainText("late-step");
 	await expect(panel.getByRole("status")).toContainText(
 		"Observation unavailable",

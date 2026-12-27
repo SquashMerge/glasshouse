@@ -139,10 +139,10 @@ export function TraceHeader({
 
 	return (
 		<section
-			className="space-y-3 rounded-lg border bg-card p-4"
+			className="space-y-2 rounded-lg border bg-card p-3 sm:space-y-3 sm:p-4"
 			data-testid="trace-header"
 		>
-			<div className="flex flex-wrap items-start justify-between gap-3">
+			<div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
 				<div className="min-w-0 space-y-1">
 					<div className="text-xs font-medium text-muted-foreground">Trace</div>
 					<h1
@@ -184,7 +184,7 @@ export function TraceHeader({
 						</span>
 					</div>
 				</div>
-				<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+				<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-2">
 					{actions}
 					{streamControl}
 					{onRefresh && (
@@ -214,13 +214,13 @@ export function TraceHeader({
 			</div>
 
 			<dl
-				className="grid gap-3 border-t pt-3 text-sm sm:grid-cols-2 lg:grid-cols-6"
+				className="grid grid-cols-2 gap-2 border-t pt-2 text-xs sm:grid-cols-3 sm:gap-3 sm:pt-3 sm:text-sm lg:grid-cols-6"
 				data-testid="trace-summary"
 			>
 				<div>
 					<dt className="text-xs text-muted-foreground">Status</dt>
 					<dd
-						className="mt-1 flex items-center gap-1.5"
+						className="mt-1 flex flex-wrap items-center gap-1 sm:gap-1.5 max-sm:[&>div]:px-1"
 						data-testid="trace-summary-status"
 					>
 						<Badge variant={status === "error" ? "destructive" : "secondary"}>
@@ -244,7 +244,7 @@ export function TraceHeader({
 				</div>
 				<div>
 					<dt className="text-xs text-muted-foreground">Started</dt>
-					<dd className="mt-1 truncate tabular-nums" title={start.utc}>
+					<dd className="mt-1 tabular-nums sm:truncate" title={start.utc}>
 						{start.local}
 					</dd>
 				</div>
