@@ -520,6 +520,66 @@ describe("External scores in the observation inspector", () => {
 		).toBeVisible();
 	});
 
+	it.each(["Waterfall", "Tree"])(
+		"keeps both pages and focus when reselecting an unmarked span in %s",
+		async (mode) => {
+			presence.mockRejectedValue(new Error("unavailable"));
+			list
+				.mockResolvedValueOnce({
+					items: Array.from({ length: 5 }, (_, i) =>
+						score(second, `check-${i}`),
+					),
+					next_cursor: "next",
+				})
+				.mockResolvedValueOnce({ ...empty, items: [score(second, "older")] });
+			renderAt(VALID_ID);
+			snapshot();
+			if (mode === "Tree")
+				fireEvent.click(screen.getByRole("button", { name: "Tree" }));
+			const row = screen.getByRole("treeitem", { name: /answer/ });
+			const control =
+				mode === "Tree" ? row : within(row).getByTestId("waterfall-bar");
+			function select() {
+				act(() => control.focus());
+				if (mode === "Tree") fireEvent.keyDown(control, { key: "Enter" });
+				else fireEvent.click(control);
+			}
+			select();
+			expandScores();
+			const more = await inspector().findByRole("button", {
+				name: "Load more scores",
+			});
+			more.focus();
+			fireEvent.click(more);
+			expect(await inspector().findByText("older")).toBeVisible();
+			expect(list).toHaveBeenLastCalledWith(
+				{ ...scope, observation_id: second, cursor: "next" },
+				expect.any(AbortSignal),
+			);
+			expect(presence).toHaveBeenCalled();
+			expect(within(row).queryByRole("img", mark)).toBeNull();
+			const disclosure = { name: "External scores for this observation" };
+
+			select();
+			expect(control).toHaveFocus();
+			expect(inspector().getByRole("button", disclosure)).toHaveAttribute(
+				"aria-expanded",
+				"true",
+			);
+			expect(inspector().getAllByRole("listitem")).toHaveLength(6);
+			expect(inspector().getByText("older")).toBeVisible();
+			await act(async () => {
+				fireEvent.click(screen.getByRole("treeitem", { name: /question/ }));
+			});
+			expect(inspector().getByRole("button", disclosure)).toHaveAttribute(
+				"aria-expanded",
+				"false",
+			);
+			expect(inspector().queryByText("older")).toBeNull();
+			expect(list).toHaveBeenCalledTimes(2);
+		},
+	);
+
 	it("does not expand a scored initial root until explicitly selected, then respects collapse and reselection", async () => {
 		presence.mockResolvedValue({
 			trace_has_scores: false,
@@ -553,6 +613,14 @@ describe("External scores in the observation inspector", () => {
 		fireEvent.click(screen.getByTestId("refresh-trace"));
 		await waitFor(() => expect(presence).toHaveBeenCalledTimes(2));
 		expect(inspector().queryByText("false")).toBeNull();
+		fireEvent.click(screen.getByRole("treeitem", { name: /question/ }));
+		expect(
+			inspector().getByRole("button", {
+				name: "External scores for this observation",
+			}),
+		).toHaveAttribute("aria-expanded", "false");
+		expect(list).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole("treeitem", { name: /answer/ }));
 		fireEvent.click(screen.getByRole("treeitem", { name: /question/ }));
 		expect(await inspector().findByText("false")).toBeVisible();
 	});

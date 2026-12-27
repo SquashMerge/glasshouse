@@ -251,7 +251,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 						defaultClient(),
 						trustedTenant(c).organizationId,
 						traceId,
-						projectId,
+						observationId ? projectId.toLowerCase() : projectId,
 						c.req.raw.signal,
 						cursor,
 						observationId,

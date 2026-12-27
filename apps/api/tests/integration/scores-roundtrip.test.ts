@@ -21,7 +21,8 @@ import { otlpDisposableDatastores } from "../helpers/otlp-disposable-datastores.
 const database = `otlp_extension_${randomUUID().replaceAll("-", "")}`;
 const organization = randomUUID();
 const project = randomUUID();
-const other = randomUUID();
+const mixedCaseOther = "aBcDeF01-2345-4abc-8def-0123456789ab";
+const other = mixedCaseOther.toLowerCase();
 const trace = randomBytes(16).toString("hex");
 const observation = randomBytes(8).toString("hex");
 const owner = {
@@ -401,10 +402,10 @@ test("targeted trace detail returns only the exact retained observation within i
 	const parent = randomBytes(16).toString("hex");
 	const sibling = randomBytes(16).toString("hex");
 	const target = randomBytes(8).toString("hex");
-	await ingest(project, parent, observation);
-	await ingest(project, parent, target);
-	await ingest(project, sibling, observation);
 	await ingest(other, parent, observation);
+	await ingest(other, parent, target);
+	await ingest(other, sibling, observation);
+	await ingest(project, parent, observation);
 	const detail = (
 		projectId: string,
 		traceId: string,
@@ -415,13 +416,13 @@ test("targeted trace detail returns only the exact retained observation within i
 			`/v1/traces/${traceId}?project_id=${projectId}&observation_id=${spanId}`,
 			{ headers: { authorization } },
 		);
-	const response = await detail(project, parent);
+	const response = await detail(other, parent);
 	expect(response.status).toBe(200);
 	const body = await response.json();
-	expect(body.trace).toMatchObject({ trace_id: parent, project_id: project });
+	expect(body.trace).toMatchObject({ trace_id: parent, project_id: other });
 	expect(body.observations).toEqual([
 		expect.objectContaining({
-			project_id: project,
+			project_id: other,
 			trace_id: parent,
 			observation_id: target,
 			name: "refund-policy",
@@ -430,21 +431,30 @@ test("targeted trace detail returns only the exact retained observation within i
 	expect(body.observations[0]).not.toHaveProperty("organization_id");
 	expect(body).not.toHaveProperty("next_cursor");
 	for (const denied of [
-		await detail(project, sibling),
-		await detail(other, parent),
-		await detail(project, parent, target, basic(outsider)),
+		await detail(other, sibling),
+		await detail(project, parent),
+		await detail(other, parent, target, basic(outsider)),
+		await detail(mixedCaseOther, parent, target, basic(outsider)),
+		await detail(foreignProject, parent),
 	]) {
 		expect(denied.status).toBe(404);
 		expect(await denied.text()).not.toContain("refund-policy");
 	}
-	expect((await detail(project, parent, "bad")).status).toBe(400);
+	expect((await detail(`${mixedCaseOther}x`, parent)).status).toBe(400);
+	expect((await detail(other, parent, "bad")).status).toBe(400);
 	expect(
-		(await detail(project, parent, `${target}&cursor=unexpected`)).status,
+		(await detail(other, parent, `${target}&cursor=unexpected`)).status,
 	).toBe(400);
 	expect(
-		(await detail(project, parent, `${target}&observation_id=${observation}`))
+		(await detail(other, parent, `${target}&observation_id=${observation}`))
 			.status,
 	).toBe(400);
+	const variants = [
+		await detail(mixedCaseOther, parent),
+		await detail(other.toUpperCase(), parent),
+	];
+	expect(variants.map((result) => result.status)).toEqual([200, 200]);
+	for (const result of variants) expect(await result.json()).toEqual(body);
 });
 
 test("Project and Actor isolate idempotency; a valid OTLP bearer has no score capability", async () => {

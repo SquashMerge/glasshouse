@@ -234,13 +234,10 @@ function TraceDetailPageContent({
 			pendingSpan.current = null;
 			returnToScores.current = fromScores;
 			setScoresOpen(false);
-			setScoreSelection((previous) =>
-				fromScores
-					? previous?.id === observationId
-						? previous
-						: null
-					: { id: observationId },
-			);
+			setScoreSelection((previous) => {
+				if (previous?.id === observationId) return previous;
+				return fromScores ? null : { id: observationId };
+			});
 			setSelectedObservationId(observationId);
 			setInspectorOpen(true);
 			if (fromScores) setFocusInspectorVersion((version) => version + 1);
