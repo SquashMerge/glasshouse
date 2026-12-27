@@ -1611,6 +1611,61 @@ export async function cancelExperiment(input: {
 		"cancelExperiment",
 	);
 }
+export interface ApiScore {
+	id: string;
+	project_id: string;
+	source: "api";
+	writer_id: string;
+	created_at: string;
+	name: string;
+	evaluator: { name: string; version: string };
+	target:
+		| { type: "trace"; trace_id: string }
+		| { type: "observation"; trace_id: string; observation_id: string };
+	value:
+		| { type: "numeric"; value: number }
+		| { type: "boolean"; value: boolean }
+		| { type: "categorical"; value: string };
+}
+export async function getScorePresence(
+	{
+		project_id,
+		trace_id,
+		observation_ids,
+	}: {
+		project_id: string;
+		trace_id: string;
+		observation_ids: string[];
+	},
+	signal: AbortSignal,
+): Promise<{ trace_has_scores: boolean; observation_ids: string[] }> {
+	const query = buildQs({
+		project_id,
+		trace_id,
+		observation_ids: observation_ids.join(",") || undefined,
+	});
+	return responseJson(
+		await authedFetch(`/v1/scores/targets/presence${query}`, { signal }),
+		"getScorePresence",
+	);
+}
+export async function listTraceScores(
+	input: {
+		project_id: string;
+		trace_id: string;
+		target_type?: "trace";
+		observation_id?: string;
+		cursor?: string;
+	},
+	signal: AbortSignal,
+): Promise<{ items: ApiScore[]; next_cursor: string | null }> {
+	return responseJson(
+		await authedFetch(`/v1/scores${buildQs({ ...input, limit: 5 })}`, {
+			signal,
+		}),
+		"listTraceScores",
+	);
+}
 export async function listFeedback(input: {
 	project_id: string;
 	sentiment?: string;
@@ -2775,17 +2830,22 @@ export interface TraceDetailResponse {
 
 export async function getTraceDetail(
 	traceId: string,
-	params: { project_id: string; cursor?: string },
+	params: { project_id: string; cursor?: string; observation_id?: string },
+	signal?: AbortSignal,
 ): Promise<TraceDetailResponse> {
 	const qs = buildQs({
 		project_id: params.project_id,
 		cursor: params.cursor,
+		observation_id: params.observation_id,
 	});
 	const res = await authedFetch(
 		`/v1/traces/${encodeURIComponent(traceId)}${qs}`,
+		{ signal },
 	);
-	if (!res.ok) throw new Error(`getTraceDetail ${res.status}`);
-	const response = (await res.json()) as TraceDetailResponse;
+	const response = await responseJson<TraceDetailResponse>(
+		res,
+		"getTraceDetail",
+	);
 	return {
 		...response,
 		observations: response.observations.map((observation) => ({

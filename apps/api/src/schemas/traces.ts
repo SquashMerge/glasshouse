@@ -1,6 +1,7 @@
 // schemas/traces.ts
 import { z } from "@hono/zod-openapi";
 import { ErrorEnvelope, NotImplementedError, PageQuery } from "./common.js";
+import { SpanId } from "./otlp.js";
 
 const TraceCursorQuery = z
 	.string()
@@ -149,6 +150,10 @@ export const TraceDetailQuery = z
 	.object({
 		expand: z.string().optional(),
 		project_id: ProjectIdQuery,
+		observation_id: SpanId.optional().openapi({
+			description:
+				"Return only this retained observation within the requested Project and trace, or 404 if unavailable. Cannot be combined with cursor.",
+		}),
 		cursor: TraceDetailCursorQuery,
 	})
 	.strict();

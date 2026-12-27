@@ -337,6 +337,18 @@ An experimental image-only Compose bundle under `deploy/snapshot` accepts operat
 
 New human feedback is attributed from the trusted authorization Actor, never a client-supplied author. A PostgreSQL unique index separates trace from Observation targets and serializes duplicate Actor/Project/target inserts; current-feedback reads reauthorize the Project and filter to that Actor. Legacy feedback authors are unknown and are not guessed or deduplicated. Project-scoped idempotency keys cannot replay another Actor's record, including unattributed legacy records. Feedback remains evidence, not ground truth or an automatic Dataset/deployment change.
 
+#### External scores on traces and observations
+
+`/v1/scores` accepts untrusted evidence from product principals, never OTLP-only credentials. The Project, telemetry IDs, evaluator/version, category and value are claims. The server derives Organization and durable Actor from authentication. Reads require active `product_read`; submissions, conflicts and replays require active `curation_write`. Cookie precedence, CSRF and the credential/session fence apply. PostgreSQL locks membership before Project, both for replay lookup and again at commit. A unique Organization/Project/Actor/key-digest constraint and immutable row bind a retry to one normalized request. A cursor checksum detects filter changes; it is not a signature or an access grant. Reads always scope the cursor row and results independently.
+
+New writes check only for existence of a matching Trace and, if applicable, Observation under the same Organization, Project and trace ID. The bounded ClickHouse check runs outside membership and Project locks; it cannot be atomic with PostgreSQL. Telemetry can expire between lookup and commit. Reused IDs or dishonest reports can mislead readers: no proof of execution, evaluator identity or correctness is implied. Never use these scores for managed gates, Feedback review or automatic promotion.
+
+`GET /v1/scores/targets/presence` uses the same active Project read fence. The browser can check one trace and up to 100 requested span IDs without fetching the underlying reports. Both indexed probes bind the authenticated Organization, authorized Project and exact trace. The response exposes only trace-level presence and matching requested IDs, including for expired telemetry. IDs are visible in query strings; they must not contain secrets. Request bounds do not rate-limit repeated reads.
+
+A score is not a grant to read telemetry. When the inspector needs an unloaded target, `GET /v1/traces/{id}` with `observation_id` still requires Project `product_read`. It selects at most one retained row by Organization, Project, parent trace and observation ID under the normal detail presentation and byte limits. The inspector reads scores separately with the Project, trace and observation filters; a missing telemetry target does not delete the report.
+
+The [contract](api-scores.md) bounds bodies, identifiers and pages. Identifiers can still encode sensitive data. They are visible to Project readers, not redacted telemetry. Do not put secrets or personal data in fields or retry keys. Keys are hashed for comparison, not protected against guessing. A writer can submit many distinct keys; apply deployment request and storage limits. Values are not copied to lifecycle audit results. Scores remain in PostgreSQL independently of telemetry or Feedback retention, cascade on authorized permanent Project deletion and may persist in protected whole-instance backups until those backups expire.
+
 ## Production deployment path
 
 The supported single-host production topology is `infra/compose.production.yaml`

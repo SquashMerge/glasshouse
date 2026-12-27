@@ -47,7 +47,7 @@ User message
 
 The LLM call is maybe 30% of the actual behavior. The other 70% is routing, tools, prompts, guardrails, and business logic — all of which change independently and can regress independently.
 
-Most evaluation platforms measure a single LLM call. **Future P4/P5 Glasshouse** is designed to measure the whole agent as one versioned unit after the foundation-first Dataset, Evaluation, identity, and authorization work is complete.
+Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. Full external run imports and comparisons remain in the [roadmap](docs/02-roadmap.md).
 
 ## Planned P4/P5 agent-platform vision (not current behavior)
 
@@ -346,6 +346,12 @@ export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production"
 ```
 
 The receiver supports OTLP/HTTP JSON and protobuf, plus an optional OTLP/gRPC listener. This is a breaking migration: update clients previously using `/v1/otel/v1/traces`. See [`docs/03-otel-ingest.md`](docs/03-otel-ingest.md) for details and limitations.
+
+### Check an answer and a tool call
+
+Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace and report `correctness` for the answer and `compliant` for the refund-policy Observation. Expand **External scores** beside **Trace** for the whole answer. Select the marked refund-policy row in **Waterfall** or **Tree** to see just that step’s results below the inspector’s details. **All external scores** opens both scopes together.
+
+`POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. External scores describe what your evaluator reported. They are separate from human Feedback and trial measurements in an external run, and do not change managed Evaluation Run gates.
 
 ### Client code generation
 

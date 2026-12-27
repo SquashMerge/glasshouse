@@ -117,7 +117,7 @@ function projectOperationForRequest(
 	)
 		return "ingest";
 	if (method === "GET" || method === "HEAD") return "product_read";
-	if (path === "/v1/datasets") return "curation_write";
+	if (path === "/v1/datasets" || path === "/v1/scores") return "curation_write";
 	if (path.startsWith("/v1/feedback")) return "curation_write";
 	if (path.startsWith("/v1/governance/")) return "governed";
 	if (path.startsWith("/v1/prompt-optimizations/") && path.endsWith("/promote"))
@@ -227,7 +227,11 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 		await next();
 	});
 	// Body size limit applied before auth so unauth'd large payloads don't waste auth work.
-	apiApp.use(bodySizeLimit(MAX_BODY_BYTES));
+	const defaultLimit = bodySizeLimit(MAX_BODY_BYTES);
+	const scoreLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 4096));
+	apiApp.use((c, next) =>
+		c.req.path === "/v1/scores" ? scoreLimit(c, next) : defaultLimit(c, next),
+	);
 
 	apiApp.get("/health", () => resolvedDependencies.handleHealth());
 	apiApp.get("/v1/health", () => resolvedDependencies.handleHealth());
