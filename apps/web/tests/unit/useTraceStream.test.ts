@@ -123,7 +123,12 @@ interface TraceStreamHandles {
 	>;
 }
 
-function setupHook(traceId: string, projectId?: string): TraceStreamHandles {
+const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
+
+function setupHook(
+	traceId: string,
+	projectId: string | null = PROJECT_ID,
+): TraceStreamHandles {
 	const onSnapshot = vi.fn();
 	const onObservation = vi.fn();
 	const onStatus = vi.fn();
@@ -147,6 +152,7 @@ function setupHook(traceId: string, projectId?: string): TraceStreamHandles {
 }
 
 const VALID_TRACE_ID = "0123456789abcdef0123456789abcdef";
+const STREAM_URL = `/v1/traces/${VALID_TRACE_ID}/events?project_id=${PROJECT_ID}`;
 
 beforeEach(() => {
 	handleByUrl.clear();
@@ -176,15 +182,19 @@ describe("useTraceStream — routing", () => {
 		).toBe(true);
 	});
 
-	it("omits an invalid selected project from the detail stream URL", async () => {
-		setupHook(VALID_TRACE_ID, "not-a-project-id");
+	it.each([null, "not-a-project-id"])(
+		"does not probe a default Project while selection is %s",
+		async (projectId) => {
+			setupHook(VALID_TRACE_ID, projectId);
 
-		await act(async () => {
-			await flushMicrotasks();
-		});
+			await act(async () => {
+				await flushMicrotasks();
+			});
 
-		expect(handleByUrl.has(`/v1/traces/${VALID_TRACE_ID}/events`)).toBe(true);
-	});
+			expect([...lastOptionsByUrl.keys()]).toEqual([""]);
+			expect(lastOptionsByUrl.get("")?.enabled).toBe(false);
+		},
+	);
 
 	it("routes event: snapshot → onSnapshot", async () => {
 		const { onSnapshot } = setupHook(VALID_TRACE_ID);
@@ -193,7 +203,7 @@ describe("useTraceStream — routing", () => {
 			await flushMicrotasks();
 		});
 
-		const handle = handleByUrl.get(`/v1/traces/${VALID_TRACE_ID}/events`);
+		const handle = handleByUrl.get(STREAM_URL);
 		expect(handle).toBeDefined();
 
 		act(() => {
@@ -221,7 +231,7 @@ describe("useTraceStream — routing", () => {
 			await flushMicrotasks();
 		});
 
-		const handle = handleByUrl.get(`/v1/traces/${VALID_TRACE_ID}/events`);
+		const handle = handleByUrl.get(STREAM_URL);
 		expect(handle).toBeDefined();
 		const trace = { trace_id: VALID_TRACE_ID, name: "snapshot trace" };
 
@@ -239,7 +249,7 @@ describe("useTraceStream — routing", () => {
 			await flushMicrotasks();
 		});
 
-		const handle = handleByUrl.get(`/v1/traces/${VALID_TRACE_ID}/events`);
+		const handle = handleByUrl.get(STREAM_URL);
 		expect(handle).toBeDefined();
 
 		act(() => {
@@ -262,7 +272,7 @@ describe("useTraceStream — routing", () => {
 			await flushMicrotasks();
 		});
 
-		const handle = handleByUrl.get(`/v1/traces/${VALID_TRACE_ID}/events`);
+		const handle = handleByUrl.get(STREAM_URL);
 		expect(handle).toBeDefined();
 
 		act(() => {
@@ -307,7 +317,7 @@ describe("useTraceStream — routing", () => {
 			await flushMicrotasks();
 		});
 
-		const handle = handleByUrl.get(`/v1/traces/${VALID_TRACE_ID}/events`);
+		const handle = handleByUrl.get(STREAM_URL);
 		expect(handle).toBeDefined();
 
 		act(() => {
@@ -316,9 +326,7 @@ describe("useTraceStream — routing", () => {
 
 		expect(onStatus).toHaveBeenCalledTimes(1);
 		expect(onStatus).toHaveBeenCalledWith("not_found");
-		expect(Array.from(handleByUrl.keys())).toEqual([
-			`/v1/traces/${VALID_TRACE_ID}/events`,
-		]);
+		expect(Array.from(handleByUrl.keys())).toEqual([STREAM_URL]);
 	});
 
 	it("pause() / resume() propagate to the underlying hook; paused reflects user state", async () => {
@@ -328,7 +336,7 @@ describe("useTraceStream — routing", () => {
 			await flushMicrotasks();
 		});
 
-		const handle = handleByUrl.get(`/v1/traces/${VALID_TRACE_ID}/events`);
+		const handle = handleByUrl.get(STREAM_URL);
 		expect(handle).toBeDefined();
 
 		// Initially not paused.

@@ -24,6 +24,7 @@ beforeAll(async () => {
 	await admin.command({ query: `CREATE DATABASE ${database}` });
 	await client.command({
 		query: `CREATE TABLE traces (
+			trace_id String DEFAULT toString(start_time),
 			organization_id String,
 			project_id String,
 			start_time DateTime64(3)
@@ -31,6 +32,9 @@ beforeAll(async () => {
 	});
 	await client.command({
 		query: `CREATE TABLE observations (
+			trace_id String DEFAULT toString(start_time),
+			observation_id String,
+			span_rank String,
 			organization_id String,
 			project_id String,
 			start_time DateTime64(3),
@@ -42,6 +46,13 @@ beforeAll(async () => {
 		format: "JSONEachRow",
 		values: [
 			{
+				organization_id: organizationId,
+				project_id: projectId,
+				trace_id: "split",
+				start_time: "2026-10-28 10:00:00.000",
+			},
+			{
+				trace_id: "split",
 				organization_id: organizationId,
 				project_id: projectId,
 				start_time: "2026-10-27 12:00:00.000",
@@ -68,6 +79,18 @@ beforeAll(async () => {
 		format: "JSONEachRow",
 		values: [
 			{
+				organization_id: organizationId,
+				project_id: projectId,
+				trace_id: "split",
+				observation_id: "retry",
+				type: "tool",
+				span_rank: "b",
+				start_time: "2026-10-28 10:00:00.000",
+			},
+			{
+				trace_id: "split",
+				observation_id: "retry",
+				span_rank: "a",
 				organization_id: organizationId,
 				project_id: projectId,
 				start_time: "2026-10-27 12:00:00.000",
