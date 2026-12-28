@@ -4,12 +4,20 @@ import { cn } from "../../lib/utils";
 export interface DialogOverlayProps
 	extends React.HTMLAttributes<HTMLDivElement> {
 	onEscape?: () => void;
+	restoreFocus?: boolean;
 }
 
 export const DialogOverlay = React.forwardRef<
 	HTMLDivElement,
 	DialogOverlayProps
->(({ className, onEscape, onKeyDown, ...props }, forwardedRef) => {
+>((input, forwardedRef) => {
+	const {
+		className,
+		onEscape,
+		onKeyDown,
+		restoreFocus = true,
+		...props
+	} = input;
 	const overlayRef = React.useRef<HTMLDivElement>(null);
 	const restoreTimer = React.useRef<number | null>(null);
 	const previousFocus = React.useRef<HTMLElement | null>(
@@ -31,12 +39,13 @@ export const DialogOverlay = React.forwardRef<
 			first ?? overlayRef.current?.querySelector<HTMLElement>('[role="dialog"]')
 		)?.focus();
 		return () => {
+			if (!restoreFocus) return;
 			restoreTimer.current = window.setTimeout(() => {
 				previousFocus.current?.focus();
 				restoreTimer.current = null;
 			}, 0);
 		};
-	}, []);
+	}, [restoreFocus]);
 
 	return (
 		<div
@@ -59,7 +68,7 @@ export const DialogOverlay = React.forwardRef<
 					event.currentTarget.querySelector<HTMLElement>('[role="dialog"]');
 				const focusable = Array.from(
 					dialog?.querySelectorAll<HTMLElement>(
-						'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+						'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])',
 					) ?? [],
 				).filter(
 					(element) =>

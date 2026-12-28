@@ -2,8 +2,11 @@ import * as React from "react";
 import {
 	LuChevronDown,
 	LuChevronRight,
+	LuFoldVertical,
+	LuListChecks,
 	LuSearch,
 	LuTriangleAlert,
+	LuUnfoldVertical,
 	LuZoomIn,
 	LuZoomOut,
 } from "react-icons/lu";
@@ -30,11 +33,14 @@ export interface TraceWorkspaceProps {
 	observations: readonly CanonicalObservation[];
 	selectedObservationId: string | null;
 	onSelectObservation: (observationId: string) => void;
+	scoredIds?: ReadonlySet<string>;
+	onVisibleRows?: (ids: readonly string[]) => void;
 	newObservationIds?: ReadonlySet<string>;
 	highlightVersions?: ReadonlyMap<string, number>;
 	malformedObservationCount?: number;
 	onCloseInspector?: () => void;
 	focusRequestVersion?: number;
+	revealRequestVersion?: number;
 }
 
 type ViewMode = "waterfall" | "tree";
@@ -71,11 +77,14 @@ export function TraceWorkspace({
 	observations,
 	selectedObservationId,
 	onSelectObservation,
+	scoredIds,
+	onVisibleRows,
 	newObservationIds = new Set(),
 	highlightVersions,
 	malformedObservationCount = 0,
 	onCloseInspector,
 	focusRequestVersion = 0,
+	revealRequestVersion = 0,
 }: TraceWorkspaceProps) {
 	const [viewMode, setViewMode] = React.useState<ViewMode>("waterfall");
 	const [query, setQuery] = React.useState("");
@@ -88,6 +97,7 @@ export function TraceWorkspace({
 		selectedObservationId,
 	);
 	const rowRefs = React.useRef(new Map<string, HTMLDivElement>());
+	const scrollPane = React.useRef<HTMLDivElement>(null);
 	const tree = React.useMemo(
 		() => buildTraceTree(observations),
 		[observations],
@@ -145,6 +155,29 @@ export function TraceWorkspace({
 		() => visibleTraceRows(tree, expandedIds),
 		[tree, expandedIds],
 	);
+	React.useEffect(() => {
+		if (
+			!onVisibleRows ||
+			!scrollPane.current ||
+			typeof IntersectionObserver === "undefined"
+		)
+			return;
+		const visible = new Set<string>();
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					const id = entry.target.getAttribute("data-observation-id");
+					if (!id) continue;
+					if (entry.isIntersecting) visible.add(id);
+					else visible.delete(id);
+				}
+				onVisibleRows([...visible]);
+			},
+			{ root: scrollPane.current, rootMargin: "640px 0px" },
+		);
+		for (const row of rowRefs.current.values()) observer.observe(row);
+		return () => observer.disconnect();
+	}, [rows, onVisibleRows]);
 	const barsById = React.useMemo(
 		() => new Map(timeline.bars.map((bar) => [bar.observationId, bar])),
 		[timeline.bars],
@@ -159,6 +192,8 @@ export function TraceWorkspace({
 		return groups;
 	}, [tree]);
 	const timelineMinWidth = `${42 * timelineZoom}rem`;
+	const timelineColumns =
+		timelineZoom === 1 ? "min-w-0! grid-cols-1 @lg:grid-cols-2" : "grid-cols-2";
 
 	React.useEffect(() => {
 		setActiveMatchIndex(null);
@@ -182,9 +217,24 @@ export function TraceWorkspace({
 		});
 	}, [rows, selectedObservationId]);
 
-	React.useEffect(() => {
-		if (focusRequestVersion > 0) focusRow(selectedObservationId ?? rows[0]?.id);
+	React.useLayoutEffect(() => {
+		if (!focusRequestVersion) return;
+		// Finish focus restoration on close, before a score can reopen the inspector.
+		const id =
+			selectedObservationId && rowRefs.current.has(selectedObservationId)
+				? selectedObservationId
+				: rows[0]?.id;
+		if (id) rowRefs.current.get(id)?.focus();
 	}, [focusRequestVersion]);
+
+	React.useEffect(() => {
+		if (!revealRequestVersion || !selectedObservationId) return;
+		setExpandedIds((previous) =>
+			revealSearchAncestors(previous, [selectedObservationId], (id) =>
+				traceTreeAncestorIds(tree, id),
+			),
+		);
+	}, [revealRequestVersion]);
 
 	function toggle(id: string) {
 		setExpandedIds((previous) => {
@@ -299,13 +349,13 @@ export function TraceWorkspace({
 
 	return (
 		<section
-			className="overflow-hidden rounded-lg border bg-card"
+			className="@container min-w-0 overflow-hidden rounded-lg border bg-card"
 			data-testid="trace-workspace"
 			data-row-count={observations.length}
 		>
-			<div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
+			<div className="flex flex-wrap items-center justify-between gap-2 border-b p-2 @lg:gap-3 @lg:p-3">
 				<div
-					className="flex items-center gap-1"
+					className="flex items-center gap-1 @max-lg:[&>button]:px-2"
 					role="group"
 					aria-label="Trace view"
 				>
@@ -328,7 +378,32 @@ export function TraceWorkspace({
 						Tree
 					</Button>
 				</div>
-				<label className="relative min-w-52 flex-1 sm:max-w-xs">
+				<div className="flex items-center gap-1 @max-lg:[&>button]:px-2">
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						onClick={expandAll}
+						title="Expand all"
+					>
+						<LuUnfoldVertical
+							className="size-4 @lg:hidden"
+							aria-hidden="true"
+						/>
+						<span className="@max-lg:sr-only">Expand all</span>
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						onClick={collapseAll}
+						title="Collapse all"
+					>
+						<LuFoldVertical className="size-4 @lg:hidden" aria-hidden="true" />
+						<span className="@max-lg:sr-only">Collapse all</span>
+					</Button>
+				</div>
+				<label className="relative min-w-0 basis-52 grow sm:max-w-xs">
 					<span className="sr-only">Search observations</span>
 					<LuSearch
 						className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground"
@@ -343,45 +418,37 @@ export function TraceWorkspace({
 						data-testid="trace-search"
 					/>
 				</label>
-				<div className="flex items-center gap-2">
-					{isFiltered && (
-						<>
-							<span
-								className="text-xs text-muted-foreground"
-								data-testid="trace-search-count"
-							>
-								{search.matchIds.length} match
-								{search.matchIds.length === 1 ? "" : "es"}
-							</span>
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost"
-								onClick={() => navigateSearchMatch(-1)}
-								disabled={search.matchIds.length === 0}
-								aria-label="Previous match"
-							>
-								Previous match
-							</Button>
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost"
-								onClick={() => navigateSearchMatch(1)}
-								disabled={search.matchIds.length === 0}
-								aria-label="Next match"
-							>
-								Next match
-							</Button>
-						</>
-					)}
-					<Button type="button" size="sm" variant="ghost" onClick={expandAll}>
-						Expand all
-					</Button>
-					<Button type="button" size="sm" variant="ghost" onClick={collapseAll}>
-						Collapse all
-					</Button>
-				</div>
+				{isFiltered && (
+					<div className="flex flex-wrap items-center gap-2">
+						<span
+							className="text-xs text-muted-foreground"
+							data-testid="trace-search-count"
+						>
+							{search.matchIds.length} match
+							{search.matchIds.length === 1 ? "" : "es"}
+						</span>
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
+							onClick={() => navigateSearchMatch(-1)}
+							disabled={search.matchIds.length === 0}
+							aria-label="Previous match"
+						>
+							Previous match
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
+							onClick={() => navigateSearchMatch(1)}
+							disabled={search.matchIds.length === 0}
+							aria-label="Next match"
+						>
+							Next match
+						</Button>
+					</div>
+				)}
 			</div>
 
 			{observations.length >= 2_000 && (
@@ -397,7 +464,7 @@ export function TraceWorkspace({
 
 			{viewMode === "waterfall" && (
 				<div
-					className="flex items-center justify-end gap-1 border-b px-3 py-1.5"
+					className="flex items-center justify-end gap-1 border-b px-3 py-1 @lg:py-1.5 @max-lg:[&>button]:px-2"
 					role="group"
 					aria-label="Timeline zoom"
 				>
@@ -461,12 +528,17 @@ export function TraceWorkspace({
 
 			{viewMode === "waterfall" && (
 				<div
-					className="grid min-w-[42rem] grid-cols-[minmax(18rem,1fr)_minmax(16rem,1fr)] border-b bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+					className={cn(
+						"grid border-b bg-muted/30 py-2 text-xs text-muted-foreground",
+						timelineColumns,
+					)}
 					style={{ minWidth: timelineMinWidth }}
 					data-testid="timeline-ruler"
 				>
-					<span>Observation</span>
-					<span className="flex justify-between">
+					<span className={cn("px-3", timelineZoom === 1 && "@max-lg:sr-only")}>
+						Observation
+					</span>
+					<span className="flex justify-between px-3 @lg:pl-0">
 						<span>0 ms</span>
 						<span>
 							{timeline.durationMs !== null
@@ -478,6 +550,7 @@ export function TraceWorkspace({
 			)}
 
 			<div
+				ref={scrollPane}
 				className="max-h-[34rem] overflow-auto"
 				role="tree"
 				aria-label="Trace observations"
@@ -526,6 +599,7 @@ export function TraceWorkspace({
 					const bar = barsById.get(observation.observation_id);
 					const timing = observationTiming(observation);
 					const selected = selectedObservationId === observation.observation_id;
+					const hasScores = scoredIds?.has(observation.observation_id);
 					const matched = matchingIds.has(observation.observation_id);
 					const containsError =
 						node.hasDescendantError && observation.status !== "error";
@@ -545,9 +619,7 @@ export function TraceWorkspace({
 							}}
 							className={cn(
 								"grid cursor-pointer items-center border-b text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-								viewMode === "waterfall"
-									? "min-w-[42rem] grid-cols-[minmax(18rem,1fr)_minmax(16rem,1fr)]"
-									: "grid-cols-1",
+								viewMode === "waterfall" ? timelineColumns : "grid-cols-1",
 								highlightVersion > 0 && "bg-accent/40",
 								selected && "bg-accent/60",
 								matched && "ring-1 ring-inset ring-primary/50",
@@ -561,6 +633,7 @@ export function TraceWorkspace({
 							onFocus={() => setActiveTreeItemId(id)}
 							onKeyDown={(event) => {
 								if (event.key === "Enter" || event.key === " ") {
+									if (event.target !== event.currentTarget) return;
 									event.preventDefault();
 									onSelectObservation(observation.observation_id);
 									return;
@@ -573,7 +646,7 @@ export function TraceWorkspace({
 							data-highlighted={highlightVersion > 0 ? "true" : "false"}
 						>
 							<div
-								className="flex min-w-0 items-center gap-2 px-3 py-2 text-left text-sm"
+								className="flex min-w-0 items-center gap-1 px-3 py-2 text-left text-xs @lg:gap-2 @lg:text-sm"
 								style={{ paddingLeft: `${0.75 + depth * 1.25}rem` }}
 							>
 								{hasChildren ? (
@@ -597,10 +670,26 @@ export function TraceWorkspace({
 									)}
 									aria-label={observation.status === "error" ? "Error" : "OK"}
 								/>
-								<span className="min-w-0 flex-1 truncate">
+								<span
+									className="min-w-0 flex-1 truncate"
+									title={observationName(observation)}
+								>
 									{observationName(observation)}
 								</span>
-								<Badge variant="outline" className="shrink-0 text-[10px]">
+								{hasScores && (
+									<span
+										role="img"
+										aria-label="Has external scores"
+										title="Has external scores"
+										className="shrink-0 text-muted-foreground"
+									>
+										<LuListChecks aria-hidden="true" className="size-3.5" />
+									</span>
+								)}
+								<Badge
+									variant="outline"
+									className="shrink-0 text-[10px] @max-lg:px-1"
+								>
 									{kind.label}
 								</Badge>
 								{containsError && (
@@ -614,7 +703,10 @@ export function TraceWorkspace({
 								</span>
 							</div>
 							{viewMode === "waterfall" && (
-								<div className="relative mr-3 h-8" data-testid="waterfall-cell">
+								<div
+									className="relative mx-3 h-8 @lg:ml-0"
+									data-testid="waterfall-cell"
+								>
 									{bar ? (
 										<button
 											type="button"
@@ -628,8 +720,8 @@ export function TraceWorkspace({
 												left: `${bar.leftPercent}%`,
 												width: `${Math.max(bar.widthPercent, 0.15)}%`,
 											}}
-											onClick={() =>
-												onSelectObservation(observation.observation_id)
+											aria-description={
+												hasScores ? "Has external scores" : undefined
 											}
 											title={`${observationName(observation)}: ${formatDuration(observation.duration_ms)} (${String(observation.status)})`}
 											aria-label={`Select ${observationName(observation)} waterfall bar`}
