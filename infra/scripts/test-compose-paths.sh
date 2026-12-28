@@ -2,7 +2,10 @@
 set -euo pipefail
 
 python3 - <<'PY'
+import json
+import os
 from pathlib import Path
+import subprocess
 import xml.etree.ElementTree as ET
 
 compose = Path("infra/compose.yaml").read_text()
@@ -48,4 +51,31 @@ for name, content in (("infra/compose.yaml", compose), ("infra/compose.deps.yaml
             raise SystemExit(f"expected loopback-only data-service port binding in {name}: {port}")
 if ":***@" in compose:
     raise SystemExit("Compose DATABASE_URL must interpolate the configured PostgreSQL password")
+
+# Render with the checked-in template, never a developer's credentials.
+settings = {"API_BIND_ADDRESS", "WEB_BIND_ADDRESS", "API_PORT", "WEB_PORT"}
+environment = {key: value for key, value in os.environ.items() if key not in settings}
+for case, overrides in (
+    ("default", {}),
+    ("empty bind", {"API_BIND_ADDRESS": "", "WEB_BIND_ADDRESS": ""}),
+    ("explicit bind and ports", {
+        "API_BIND_ADDRESS": "0.0.0.0", "API_PORT": "13000",
+        "WEB_BIND_ADDRESS": "127.0.0.2", "WEB_PORT": "15173",
+    }),
+):
+    result = subprocess.check_output([
+        "docker", "compose", "--project-directory", ".", "--env-file", "infra/.env.example",
+        "-f", "infra/compose.yaml", "config", "--format", "json",
+    ], env=environment | overrides)
+    services = json.loads(result)["services"]
+    for name, target in (("api", 3000), ("web", 5173)):
+        port_var = f"{name.upper()}_PORT"
+        expected = (overrides.get(f"{name.upper()}_BIND_ADDRESS") or "127.0.0.1",
+                    overrides.get(port_var, str(target)), target)
+        actual = [(p.get("host_ip"), str(p["published"]), p["target"])
+                  for p in services[name]["ports"]]
+        if actual != [expected]:
+            raise SystemExit(f"{case}: expected {name} to publish {expected}, got {actual}")
+        if str(services[name]["environment"].get(port_var)) != str(target):
+            raise SystemExit(f"{case}: {name} must keep its container port at {target}")
 PY

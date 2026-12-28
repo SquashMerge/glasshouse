@@ -15,7 +15,6 @@ services:
 
   clickhouse:
     image: clickhouse/clickhouse-server:26.10.2.103-alpine
-    platform: linux/amd64
     cap_add: [SYS_NICE]
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:?CLICKHOUSE_DB is required}

@@ -18,6 +18,7 @@ Do not put real credentials, local paths, auth-state locations, copied diagnosti
 - Datastore images are pinned to PostgreSQL `18.6-alpine`, ClickHouse `26.10.2.103-alpine`, and Valkey `9.1.3-alpine` (checked 2026-10-30). PG18 mounts `/var/lib/postgresql` with versioned PGDATA. `docs/datastore-upgrades.md` defines fresh deployment and current-version backup/restore support; legacy datastore migration and cross-version restore are unsupported. Never delete existing volumes for verification. CI uses current-version source and target images only.
 - Production runs the PostgreSQL and ClickHouse migration runners concurrently before every API start; the API starts only after both succeed. PostgreSQL tracks applied migrations, while ClickHouse records checksum-verified changesets so later starts skip already-applied SQL. They remain separate schema systems and local host development invokes their runners explicitly.
 - The development Compose files mount `infra/clickhouse/backup.xml` into ClickHouse so the repository's `File()` backup/restore scripts have a restricted `backups.allowed_disk` and `backups.allowed_path`; custom Compose files must provide equivalent server configuration.
+- Compose lets Docker select the native ClickHouse image. Do not force amd64 on Apple Silicon; see the README's `make dev` check. CI starts the development ClickHouse service on a native Linux arm64 runner and verifies its health and architecture. This does not change platform support for prebuilt Glasshouse application images.
 - Python is isolated to compute-heavy integrations such as the GEPA worker; keep credentials at the worker/deployment boundary.
 - The GitHub Release bundle in `deploy/release` runs the API and compiled UI together in one locally loaded application image; PostgreSQL, ClickHouse and Valkey remain separate. `.github/workflows/release.yml` tests the reloaded archive with the actual bundle and verifies both archives against their pre-test checksums. Only a trusted tag push can create a draft, and the tag must still point to the tested commit at the final check; a human publishes it. For release-focused offline regressions run `bun test infra/scripts/tests/release-compose.test.ts infra/scripts/tests/release-workflow.test.ts apps/api/tests/unit/release-web.test.ts` and `python3 -m unittest infra.scripts.tests.test_release_tag infra.scripts.tests.test_release_image_harness infra.scripts.tests.test_create_draft_release`. The Docker-backed bundle exercise is run on hosted CI. Tag protection, reviewed main and trusted maintainers are operator responsibilities.
 - The release job compares the root `LICENSE` byte-for-byte with `LICENSE` in the Compose bundle and `/app/LICENSE` in the reloaded image. Run `bun test infra/scripts/tests/release-web-notices.test.ts` to verify the generated and vendored third-party notices in a real browser build.
@@ -101,7 +102,7 @@ make down
 # Stops the full local stack when finished.
 ```
 
-The dashboard is available at `http://localhost:5173`; API documentation is at `http://localhost:3000/reference` unless ports were changed in `infra/.env`. PostgreSQL, ClickHouse, and Valkey are published on loopback only, so their development ports are not reachable from other hosts by default.
+The dashboard is available at `http://localhost:5173`; API documentation is at `http://localhost:3000/reference` unless ports were changed in `infra/.env`. All development Compose ports default to IPv4 loopback. `API_BIND_ADDRESS` and `WEB_BIND_ADDRESS` in `infra/.env` opt the respective service into a different host interface. `API_PORT` and `WEB_PORT` override only the Compose host ports; the container listeners, health checks, and proxy keep ports 3000 and 5173.
 
 ### Fast local API and frontend iteration
 
@@ -117,6 +118,8 @@ make dev-backend
 make dev-frontend
 # Runs the Vite app on the host and proxies API routes to the local backend.
 ```
+
+`make dev-frontend` binds to `127.0.0.1`. To change it, set `WEB_BIND_ADDRESS` in the shell that starts Vite; this target does not source `infra/.env`.
 
 `make dev-backend` runs both schema systems concurrently before it starts the API watcher. They run once for each explicit `make dev-backend` invocation, not for every watch-triggered source reload. Run either command below only when intentionally applying a single schema system:
 
