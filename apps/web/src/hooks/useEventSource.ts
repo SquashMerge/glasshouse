@@ -463,9 +463,9 @@ export function useEventSource<T = unknown>(
 			reconnectAttemptsRef.current = 0;
 			setReconnectAttempts(0);
 			teardown();
-			if (url) void connect(generation);
+			if (enabled && url) void connect(generation);
 		},
-		[connect, teardown, url],
+		[connect, enabled, teardown, url],
 	);
 
 	React.useEffect(() => {
@@ -489,7 +489,7 @@ export function useEventSource<T = unknown>(
 				teardown();
 			};
 		}
-		userPausedRef.current = false;
+		// Re-enabling a visible list or switching Project is not a user resume.
 		autoHiddenClosedRef.current = false;
 		reconnectAttemptsRef.current = 0;
 		setReconnectAttempts(0);
@@ -546,7 +546,7 @@ export function useEventSource<T = unknown>(
 				autoHiddenClosedRef.current = false;
 				reconnectAttemptsRef.current = 0;
 				setReconnectAttempts(0);
-				if (url) void connect(generation);
+				if (enabled && url) void connect(generation);
 			}
 		};
 
@@ -555,7 +555,7 @@ export function useEventSource<T = unknown>(
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 			clearHiddenCloseTimer();
 		};
-	}, [clearHiddenCloseTimer, connect, teardown, url]);
+	}, [clearHiddenCloseTimer, connect, enabled, teardown, url]);
 
 	return {
 		get status() {

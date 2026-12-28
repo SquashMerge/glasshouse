@@ -10,7 +10,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { copyText } from "../lib/clipboard";
 import { cn } from "../lib/utils";
-import { createTraceTimeline } from "../lib/trace-timeline";
+import { createTraceTimeline, parseClickHouseUtc } from "../lib/trace-timeline";
 import type { CanonicalObservation } from "../lib/trace-model";
 
 export interface TraceHeaderProps {
@@ -110,9 +110,16 @@ export function TraceHeader({
 	const [copyState, setCopyState] = React.useState<
 		"idle" | "copied" | "failed" | "copied raw JSON" | "failed to copy raw JSON"
 	>("idle");
-	const timeline = React.useMemo(
-		() => createTraceTimeline(observations),
-		[observations],
+	const traceStart = objectValue(trace, "start_time");
+	const traceDuration = objectValue(trace, "duration_ms");
+	// Observation-only snapshots need an estimate. An explicit null duration
+	// means the Trace has no known end, not that a child finished it.
+	const fallback = React.useMemo(
+		() =>
+			traceStart === undefined || traceDuration === undefined
+				? createTraceTimeline(observations)
+				: null,
+		[traceStart, traceDuration, observations],
 	);
 	const root =
 		observations.find((observation) => !observation.parent_observation_id) ??
@@ -120,9 +127,21 @@ export function TraceHeader({
 	const errorCount = observations.filter(
 		(observation) => observation.status === "error",
 	).length;
-	const status = errorCount > 0 ? "error" : "ok";
-	const start = formatStart(timeline.startMs);
-	const duration = timeline.durationMs;
+	const status =
+		traceField(trace, "status") ?? (errorCount > 0 ? "error" : "ok");
+	const start = formatStart(
+		traceStart === undefined
+			? (fallback?.startMs ?? null)
+			: parseClickHouseUtc(traceStart),
+	);
+	const duration =
+		traceDuration === undefined
+			? (fallback?.durationMs ?? null)
+			: typeof traceDuration === "number" &&
+					Number.isFinite(traceDuration) &&
+					traceDuration >= 0
+				? traceDuration
+				: null;
 	const rawPayload = React.useMemo(
 		() => ({ trace, observations }),
 		[trace, observations],
@@ -263,7 +282,8 @@ export function TraceHeader({
 						</Badge>
 						{errorCount > 0 && (
 							<span className="text-xs">
-								{errorCount} error{errorCount === 1 ? "" : "s"}
+								{errorCount} error{errorCount === 1 ? "" : "s"} in loaded
+								observations
 							</span>
 						)}
 					</dd>

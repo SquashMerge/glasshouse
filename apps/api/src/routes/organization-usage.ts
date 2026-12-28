@@ -23,7 +23,7 @@ export const getOrganizationUsageRoute = createRoute({
 	tags: ["organization"],
 	summary: "Get organization-wide persisted telemetry usage",
 	description:
-		"Returns row counts for retained traces and observations across active and archived Projects in the authenticated Organization. Counts use start_time in the selected UTC interval and include aggregate metadata only.",
+		"Counts distinct retained traces and observations per Project across active and archived Projects in the authenticated Organization. Counts use logical start_time in the selected UTC interval and include aggregate metadata only.",
 	security: [{ basicAuth: [] }],
 	request: { query: OrganizationUsageQuery },
 	responses: {

@@ -85,7 +85,7 @@ describe("ClickHouse migrations", () => {
 				!query.includes("glasshouse_schema_migrations") &&
 				!query.startsWith("INSERT INTO"),
 		);
-		expect(migrationStatements).toHaveLength(31);
+		expect(migrationStatements).toHaveLength(35);
 		expect(migrationStatements.every((query) => query.length > 0)).toBe(true);
 		expect(migrationStatements[0]).toContain(
 			"CREATE TABLE IF NOT EXISTS traces",
@@ -170,6 +170,10 @@ describe("ClickHouse migrations", () => {
 		);
 		expect(applied.has("0012_logs_physical_uuid.sql")).toBe(true);
 		expect(applied.has("0013_metrics_physical_uuid.sql")).toBe(true);
+		expect(applied.has("0014_logical_traces.sql")).toBe(true);
+		expect(applied.has("0015_trace_discovery.sql")).toBe(true);
+		expect(migrationStatements[33]).toContain("idx_discovery");
+		expect(migrationStatements[34]).toContain("idx_trace_lookup");
 
 		const commandsAfterFirstStartup = commands.length;
 		await applyClickHouseMigrations(client, withoutMigrationLock);
@@ -225,8 +229,8 @@ describe("ClickHouse migrations", () => {
 			applyClickHouseMigrations(client, serializedMigrationLock),
 		]);
 
-		expect(inserted).toBe(13);
-		expect(applied).toHaveLength(13);
+		expect(inserted).toBe(15);
+		expect(applied).toHaveLength(15);
 	});
 
 	it("rejects a published checksum mismatch before executing pending SQL", async () => {
