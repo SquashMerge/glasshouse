@@ -64,7 +64,7 @@ In **Waterfall** or **Tree**, the checklist icon (**Has external scores**) marks
 
 Choose **All external scores** in the header for the trace and its Observations, even with the inspector closed. **Open span** closes the dialog and focuses that span’s inspector. Press **Escape** in the dialog or in an inspector opened this way to return to **All external scores**. In any results list, expand **Provenance** for the writer and time, **Refresh scores** after another submission, or **Load more scores** for older results. Refreshing scores or the trace also rechecks the markers.
 
-If newer scores push the focused result off the page, keyboard focus returns to **Refresh scores**. If a refresh or a request for older scores fails, the results already loaded stay visible. Choose **Retry scores** to repeat the failed request.
+If newer scores push the focused result off the page, keyboard focus returns to **Refresh scores**. In the expanded span inspector, this action sits in the **External scores** header, just before the chevron. If a refresh or a request for older scores fails, the results already loaded stay visible. Choose **Retry scores** to repeat the failed request.
 
 If the step is outside the loaded snapshot, Glasshouse requests just that observation. **Retry observation** retries a failed read. **Observation unavailable** means Glasshouse could not find the step in the current Project and trace. If the trace itself has expired, authorized Project readers can still open **All external scores** from **Trace not found**.
 
