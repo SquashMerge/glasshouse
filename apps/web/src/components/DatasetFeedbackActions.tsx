@@ -38,6 +38,12 @@ export function AddToDatasetDialog({
 	const [datasetId, setDatasetId] = React.useState("");
 	const [error, setError] = React.useState("");
 	const [pending, setPending] = React.useState(false);
+	const captureScope = React.useRef(0);
+	React.useLayoutEffect(() => {
+		return () => {
+			captureScope.current++;
+		};
+	}, [canCurate, projectId, traceId, observationId]);
 	const [datasetLoading, setDatasetLoading] = React.useState(false);
 	const [datasetLoadError, setDatasetLoadError] = React.useState("");
 	const [datasetLoadAttempt, setDatasetLoadAttempt] = React.useState(0);
@@ -93,6 +99,7 @@ export function AddToDatasetDialog({
 	}
 	async function submit() {
 		if (!canCurate || !projectId || !datasetId || pending) return;
+		const scope = captureScope.current;
 		try {
 			setError("");
 			setPending(true);
@@ -102,6 +109,7 @@ export function AddToDatasetDialog({
 				idempotency_key: crypto.randomUUID(),
 				revision: await existingDraftRevision(selected.slug),
 			};
+			if (scope !== captureScope.current) return;
 			captureAttempt.current ??= attempt;
 			await captureDatasetDraftItem({
 				project_id: projectId,
@@ -111,10 +119,11 @@ export function AddToDatasetDialog({
 				source_trace_id: traceId,
 				source_observation_id: observationId,
 			});
+			if (scope !== captureScope.current) return;
 			captureAttempt.current = null;
 			close();
 		} catch (cause) {
-			setError((cause as Error).message);
+			if (scope === captureScope.current) setError((cause as Error).message);
 		} finally {
 			setPending(false);
 		}
@@ -245,7 +254,10 @@ type FeedbackControlsProps = {
 	label: string;
 	canCurate?: boolean;
 };
-export function FeedbackControls(props: FeedbackControlsProps) {
+export function FeedbackControls({
+	suspended,
+	...props
+}: FeedbackControlsProps & { suspended?: boolean }) {
 	return (
 		<FeedbackTarget
 			key={JSON.stringify([
@@ -254,6 +266,7 @@ export function FeedbackControls(props: FeedbackControlsProps) {
 				props.observationId,
 			])}
 			{...props}
+			projectId={suspended ? null : props.projectId}
 		/>
 	);
 }

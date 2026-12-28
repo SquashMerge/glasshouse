@@ -2,6 +2,7 @@
 // gen_ai.* (OTel GenAI semantic conventions) wins; OpenInference is the fallback.
 
 import type { Span } from "../schemas/otlp.js";
+import { stringAttribute } from "./trace-discovery.js";
 import type { OtlpDetail } from "./otlp-detail.js";
 import {
 	observationMetadata,
@@ -171,23 +172,38 @@ export function normalizeSpan(
 	observation: NormalizedObservation;
 } {
 	const attrs = (span.attributes ?? []) as Attribute[];
-	const projectId = resourceProjectId(resourceAttributes) || fallbackProjectId;
+	// Resource Project claims are checked before redaction by the handler.
+	const projectId = fallbackProjectId;
+	function contextual(...keys: string[]) {
+		for (const source of [attrs, resourceAttributes]) {
+			for (const key of keys) {
+				const value = stringAttribute(source, key);
+				if (
+					value &&
+					(source === attrs ||
+						(value.length <= 128 && Buffer.byteLength(value) <= 128))
+				)
+					return value;
+			}
+		}
+	}
 
 	// gen_ai.* takes precedence over OpenInference.
 	const agentId =
 		attrString(attrs, "gen_ai.agent.id") ?? attrString(attrs, "agent.id") ?? "";
 	const agentVersion =
-		attrString(attrs, "gen_ai.agent.version") ??
-		attrString(attrs, "agent.version") ??
+		contextual("gen_ai.agent.version", "agent.version", "service.version") ??
 		"";
 	const env =
-		attrString(attrs, "deployment.environment") ??
-		attrString(attrs, "gen_ai.environment") ??
-		attrString(attrs, "env") ??
-		"production";
+		contextual(
+			"deployment.environment.name",
+			"deployment.environment",
+			"gen_ai.environment",
+			"env",
+		) ?? "production";
 	const userId =
 		attrString(attrs, "enduser.id") ?? attrString(attrs, "user.id") ?? "";
-	const sessionId = attrString(attrs, "session.id") ?? "";
+	const sessionId = contextual("session.id", "session_id") ?? "";
 
 	const model =
 		attrString(attrs, "gen_ai.response.model") ??

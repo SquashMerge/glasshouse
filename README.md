@@ -221,6 +221,20 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:3000/health | Backend health check (public; no auth) |
 | http://localhost:3000/openapi.json | OpenAPI 3.1 JSON document (auth-gated) |
 
+### Find traces from a run
+
+The trace list, detail and usage dashboard count a trace once per Project even when its child and root arrive in separate exports. The root supplies the name; duration covers the complete retained interval. The Spans tab counts the same span ID separately in different traces.
+
+For an authorized Project, use `GET /v1/traces` or `GET /v1/observations` with `project_id`, `filter[resource.bench.run_id]`, `filter[time.from]` and `filter[time.to]` (inclusive UTC, up to seven days). Combine with `filter[session_id]`, `filter[resource.bench.trial_id]` or allowlisted `filter[attr.…]` values to match one observation. Only observations with the requested discovery labels participate. On `413`, narrow the window or add a more selective label. This is a live view: repeat the window and deduplicate after late arrivals. Logs and metrics are outside this discovery contract. See [exact filters and coverage](docs/03-otel-ingest.md#logical-traces-and-exact-discovery).
+
+The [synthetic CLI](infra/scripts/trace-discovery.ts) follows both list cursors without fetching details. On a loopback test API with synthetic Basic credentials in `UI_USERNAME` and `UI_PASSWORD` and `E2E_API_BASE` set to its origin, run:
+
+```sh
+bun --no-env-file infra/scripts/trace-discovery.ts "$GLASSHOUSE_PROJECT_ID" run-1 2026-11-01T00:00:00Z 2026-11-01T01:00:00Z
+```
+
+For a self-contained example in the [isolated devcontainer](.devcontainer/README.md) with system Chromium installed, run `bun run build`, then `cd apps/api && bun --no-env-file tests/fixtures/trace-discovery.ts`. This creates disposable stores, sends a child, retry and root, verifies the CLI and browser, and removes the fixture databases.
+
 ### Optional OTLP/gRPC receiver
 
 Set `OTLP_GRPC_PORT` to enable the native OTLP endpoints at

@@ -2,6 +2,13 @@ import type { ClickHouseClient } from "@clickhouse/client";
 import { clickHouseDateTime } from "./clickhouse-datetime.js";
 import { ch } from "./clickhouse.js";
 import type { TraceCursor } from "./trace-cursor.js";
+import { MAX_TRACE_DETAIL_OBSERVATIONS } from "./trace-payload-bounds.js";
+import {
+	logicalObservations,
+	logicalTraces,
+	discoverySource,
+	discoverySettings,
+} from "./logical-traces.js";
 
 interface ExactTimes {
 	start_time_unix_nano?: string | null;
@@ -58,8 +65,9 @@ export interface ObservationRow extends ExactTimes {
 }
 
 export interface TraceListFilters {
+	discovery?: string[];
 	organization_id: string;
-	project_id?: string;
+	project_id: string;
 	agent_id?: string;
 	env?: string;
 	time_from?: string; // ISO datetime
@@ -72,8 +80,9 @@ export interface TraceListFilters {
 }
 
 export interface ObservationListFilters {
+	discovery?: string[];
 	organization_id: string;
-	project_id?: string;
+	project_id: string;
 	agent_id?: string;
 	trace_id?: string; // exact match — useful for "all spans in this trace"
 	type?: string; // exact: "span" | "event" | "generation" | "tool"
@@ -95,10 +104,14 @@ const OBSERVATION_COLUMNS =
 const OBSERVATION_FULL_COLUMNS =
 	"observation_id, trace_id, organization_id, project_id, parent_observation_id, type, name, start_time, end_time, duration_ms, status, model, if(length(observations.input_text) > 8192, substringUTF8(observations.input_text, 1, 2048), observations.input_text) AS input_text, if(length(observations.output_text) > 8192, substringUTF8(observations.output_text, 1, 2048), observations.output_text) AS output_text, input_retained_truncated OR length(observations.input_text) > 8192 AS input_retained_truncated, output_retained_truncated OR length(observations.output_text) > 8192 AS output_retained_truncated, if(length(metadata) <= 16384, metadata, '') AS metadata, length(metadata) > 16384 AS metadata_truncated";
 
-export const MAX_TRACE_DETAIL_OBSERVATIONS = 7;
-
-const EXACT_COLUMNS =
-	"toString(start_time_unix_nano) AS start_time_unix_nano, toString(end_time_unix_nano) AS end_time_unix_nano, toString(duration_nano) AS duration_nano";
+// Nullable aggregate results can serialize as empty strings after toString.
+const EXACT_COLUMNS = [
+	"start_time_unix_nano",
+	"end_time_unix_nano",
+	"duration_nano",
+]
+	.map((column) => `nullIf(toString(${column}), '') AS ${column}`)
+	.join(", ");
 const traceColumns = `${LIST_COLUMNS.replace("duration_ms", "coalesce(precise_duration_ms, traces.duration_ms) AS duration_ms")}, ${EXACT_COLUMNS}`;
 const observationColumns = `${OBSERVATION_COLUMNS.replace("duration_ms", "coalesce(precise_duration_ms, observations.duration_ms) AS duration_ms")}, ${EXACT_COLUMNS}`;
 const observationFullColumns = `${OBSERVATION_FULL_COLUMNS.replace("duration_ms", "coalesce(precise_duration_ms, observations.duration_ms) AS duration_ms")}, ${EXACT_COLUMNS}, if(length(otlp) <= 32768, otlp, '{"schema_version":1,"truncated":true}') AS otlp`;
@@ -144,16 +157,25 @@ function defaultClient(): ClickHouseClient {
 	return ch();
 }
 
+function scopedWhere(
+	filters: { organization_id: string; project_id: string },
+	params: Record<string, unknown>,
+) {
+	if (!filters.organization_id || !filters.project_id)
+		throw new Error("Trace scope is required");
+	params.organization_id = filters.organization_id;
+	params.project_id = filters.project_id;
+	return [
+		"organization_id = {organization_id: String}",
+		"project_id = {project_id: String}",
+	];
+}
+
 function buildWhere(
 	filters: TraceListFilters,
 	params: Record<string, unknown>,
 ): string {
-	const where: string[] = ["organization_id = {organization_id: String}"];
-	params.organization_id = filters.organization_id;
-	if (filters.project_id) {
-		where.push("project_id = {project_id: String}");
-		params.project_id = filters.project_id;
-	}
+	const where = scopedWhere(filters, params);
 	if (filters.agent_id) {
 		where.push("agent_id = {agent_id: String}");
 		params.agent_id = filters.agent_id;
@@ -164,11 +186,11 @@ function buildWhere(
 	}
 	if (filters.time_from) {
 		where.push("start_time >= {time_from: DateTime64(3)}");
-		params.time_from = filters.time_from;
+		params.time_from = clickHouseDateTime(filters.time_from);
 	}
 	if (filters.time_to) {
 		where.push("start_time <= {time_to: DateTime64(3)}");
-		params.time_to = filters.time_to;
+		params.time_to = clickHouseDateTime(filters.time_to);
 	}
 	if (filters.name && filters.name.length > 0) {
 		where.push("positionCaseInsensitiveUTF8(name, {name: String}) > 0");
@@ -217,7 +239,20 @@ export async function listTraces(
 		limit: limit === 0 ? 0 : limit + 1,
 		...(offset > 0 ? { offset } : {}),
 	};
-	const whereClause = buildWhere(filters, params);
+	const collector = filters.discovery;
+	const whereClause = buildWhere(
+		collector
+			? { ...filters, env: undefined, time_from: undefined, time_to: undefined }
+			: filters,
+		params,
+	);
+	if (collector) {
+		params.time_from = clickHouseDateTime(filters.time_from!);
+		params.time_to = clickHouseDateTime(filters.time_to!);
+	}
+	const source = collector
+		? discoverySource(collector, params, true)
+		: logicalTraces();
 	const cursorClause = cursor
 		? " AND (start_time, trace_id) < ({cursor_start_time: DateTime64(3)}, {cursor_id: String})"
 		: "";
@@ -228,7 +263,8 @@ export async function listTraces(
 	}
 
 	const itemsResult = await client.query({
-		query: `SELECT ${traceColumns} FROM traces ${whereClause}${cursorClause} ORDER BY start_time DESC, trace_id DESC LIMIT {limit: UInt32}${offsetClause}`,
+		query: `SELECT ${traceColumns} FROM ${source} ${whereClause}${cursorClause} ORDER BY start_time DESC, trace_id DESC LIMIT {limit: UInt32}${offsetClause}`,
+		clickhouse_settings: collector ? discoverySettings : undefined,
 		query_params: params,
 		format: "JSONEachRow",
 	});
@@ -238,7 +274,8 @@ export async function listTraces(
 	const items = rows.slice(0, limit);
 
 	const totalResult = await client.query({
-		query: `SELECT count() AS total FROM traces ${whereClause}`,
+		query: `SELECT count() AS total FROM ${source} ${whereClause}`,
+		clickhouse_settings: collector ? discoverySettings : undefined,
 		query_params: params,
 		format: "JSONEachRow",
 	});
@@ -261,24 +298,25 @@ export async function getTrace(
 	client: ClickHouseClient,
 	organizationId: string,
 	traceId: string,
-	projectId?: string,
+	projectId: string,
 	signal?: AbortSignal,
 	cursor?: TraceCursor,
-	observationId?: string,
+	observationIds?: string[],
 ): Promise<{
 	trace: TraceRow | null;
 	observations: ObservationRow[];
 	next_cursor?: TraceCursor;
 }> {
+	if (!organizationId || !projectId) throw new Error("Trace scope is required");
 	const query_params = {
 		organization_id: organizationId,
 		trace_id: traceId,
-		project_id: projectId ?? "",
-		limit: observationId ? 1 : MAX_TRACE_DETAIL_OBSERVATIONS + 1,
-		...(observationId && { observation_id: observationId }),
+		project_id: projectId,
+		limit: observationIds?.length ?? MAX_TRACE_DETAIL_OBSERVATIONS + 1,
 	};
+	const selected = "AND trace_id = {trace_id: String}";
 	const traceResult = await client.query({
-		query: `SELECT ${traceColumns} FROM traces WHERE organization_id = {organization_id: String} AND trace_id = {trace_id: String} AND project_id = {project_id: String} LIMIT 1`,
+		query: `SELECT ${traceColumns} FROM ${logicalTraces(selected)}`,
 		query_params,
 		format: "JSONEachRow",
 		abort_signal: signal,
@@ -296,14 +334,18 @@ export async function getTrace(
 		});
 	}
 	const cursorClause = cursor
-		? " AND (start_time, observation_id) > ({cursor_start_time: DateTime64(3)}, {cursor_id: String})"
+		? " WHERE (start_time, observation_id) > ({cursor_start_time: DateTime64(3)}, {cursor_id: String})"
 		: "";
-	const targetClause = observationId
-		? " AND observation_id = {observation_id: String}"
-		: "";
+	// Identity predicates may prune history before ranking; the summary above
+	// must always cover every fragment, including losing copies.
+	const selection = observationIds
+		? `${selected} AND observation_id IN {observation_ids: Array(String)}`
+		: selected;
 	const obsResult = await client.query({
-		query: `SELECT ${observationFullColumns} FROM observations WHERE organization_id = {organization_id: String} AND trace_id = {trace_id: String} AND project_id = {project_id: String}${targetClause}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
-		query_params,
+		query: `SELECT ${observationFullColumns} FROM ${logicalObservations(selection, true)}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
+		query_params: observationIds
+			? { ...query_params, observation_ids: observationIds }
+			: query_params,
 		format: "JSONEachRow",
 		abort_signal: signal,
 	});
@@ -328,12 +370,7 @@ function buildObservationWhere(
 	filters: ObservationListFilters,
 	params: Record<string, unknown>,
 ): string {
-	const where: string[] = ["organization_id = {organization_id: String}"];
-	params.organization_id = filters.organization_id;
-	if (filters.project_id) {
-		where.push("project_id = {project_id: String}");
-		params.project_id = filters.project_id;
-	}
+	const where = scopedWhere(filters, params);
 	if (filters.agent_id) {
 		// agent_id isn't a first-class column on observations; the OTLP normalizer
 		// serializes the span's attributes as JSON into `metadata`. Substring match
@@ -351,11 +388,11 @@ function buildObservationWhere(
 	}
 	if (filters.time_from) {
 		where.push("start_time >= {time_from: DateTime64(3)}");
-		params.time_from = filters.time_from;
+		params.time_from = clickHouseDateTime(filters.time_from);
 	}
 	if (filters.time_to) {
 		where.push("start_time <= {time_to: DateTime64(3)}");
-		params.time_to = filters.time_to;
+		params.time_to = clickHouseDateTime(filters.time_to);
 	}
 	if (filters.name && filters.name.length > 0) {
 		where.push("positionCaseInsensitiveUTF8(name, {name: String}) > 0");
@@ -406,8 +443,12 @@ export async function listObservations(
 		...(offset > 0 ? { offset } : {}),
 	};
 	const whereClause = buildObservationWhere(filters, params);
+	const collector = filters.discovery;
+	const source = collector
+		? discoverySource(collector, params, false)
+		: logicalObservations();
 	const cursorClause = cursor
-		? " AND (start_time, observation_id) < ({cursor_start_time: DateTime64(3)}, {cursor_id: String})"
+		? " AND (start_time, observation_id, trace_id) < ({cursor_start_time: DateTime64(3)}, {cursor_id: String}, {cursor_trace: String})"
 		: "";
 	const offsetClause = offset > 0 ? " OFFSET {offset: UInt32}" : "";
 	if (cursor) {
@@ -415,8 +456,10 @@ export async function listObservations(
 		params.cursor_id = cursor.id;
 	}
 
+	if (cursor) params.cursor_trace = cursor.trace;
 	const itemsResult = await client.query({
-		query: `SELECT ${observationColumns} FROM observations ${whereClause}${cursorClause} ORDER BY start_time DESC, observation_id DESC LIMIT {limit: UInt32}${offsetClause}`,
+		query: `SELECT ${observationColumns} FROM ${source} ${whereClause}${cursorClause} ORDER BY start_time DESC, observation_id DESC, trace_id DESC LIMIT {limit: UInt32}${offsetClause}`,
+		clickhouse_settings: collector ? discoverySettings : undefined,
 		query_params: params,
 		format: "JSONEachRow",
 	});
@@ -426,7 +469,8 @@ export async function listObservations(
 	const items = rows.slice(0, limit);
 
 	const totalResult = await client.query({
-		query: `SELECT count() AS total FROM observations ${whereClause}`,
+		query: `SELECT count() AS total FROM ${source} ${whereClause}`,
+		clickhouse_settings: collector ? discoverySettings : undefined,
 		query_params: params,
 		format: "JSONEachRow",
 	});
@@ -441,7 +485,11 @@ export async function listObservations(
 		total,
 		...(rows.length > limit && last
 			? {
-					next_cursor: { start_time: last.start_time, id: last.observation_id },
+					next_cursor: {
+						start_time: last.start_time,
+						id: last.observation_id,
+						trace: last.trace_id,
+					},
 				}
 			: {}),
 	};

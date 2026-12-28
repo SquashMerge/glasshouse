@@ -51,7 +51,7 @@ that give an agent version meaning.
 | Capability | Status | Evidence / remaining boundary |
 |---|---|---|
 | Platform foundation and typed API | Shipped | PostgreSQL, ClickHouse, Valkey, Hono, React dashboard, generated OpenAPI clients, migrations, and CI quality gates. |
-| OTLP ingestion and trace viewer | Shipped | Normalized GenAI/OpenInference traces, trace list/detail/search, project-scoped live updates, and trace-focused regression coverage. |
+| OTLP ingestion and trace viewer | Shipped | Logical Project-scoped traces across exports (#92), distinct observations, live updates, and [bounded exact discovery](03-otel-ingest.md#logical-traces-and-exact-discovery) for traces and observations. Log/metric discovery parity (#93), external report links and collection (T1), and cross-span cost/usage rollups (#94) remain separate. |
 | Prompt management and optimization | Shipped | Immutable prompt versions, labels/provenance, guarded GEPA workflows, review-required outcomes, and lifecycle/SSE coverage. |
 | Dataset lifecycle and Evaluation identity/Definition Version foundation | Shipped | Project-scoped Dataset lifecycle/versioning; stable Evaluation identity; ETag-protected definition drafts; immutable Definition Version publication/inspection; and archive/restore/tombstone lifecycle routes. |
 | Configured-LLM Experiment execution and feedback first pass | Shipped | Experiment execution/results, benchmark runs, cancellation/recovery, and human-review workflow. Historical Experiments remain `legacy_ad_hoc` records; current Experiment and benchmark starts require immutable Evaluation Run admission, which resolves typed Definition Versions and sampled snapshots before execution. |

@@ -1,8 +1,4 @@
-// Tests for the "X of Y" total counter + visible SSE merge on the Traces tab.
-//
-// After this iteration: out-of-view SSE rows ARE inserted into the visible
-// list (FIFO-capped at VISIBLE_SSE_CAP=30), sorted by start_time DESC.
-// The counter advances for every out-of-view SSE id regardless of cap.
+// The live list must use the same rows, order and total as scoped REST.
 
 import {
 	describe,
@@ -13,13 +9,24 @@ import {
 	beforeEach,
 	afterEach,
 } from "vitest";
-import { render, screen, waitFor, act, cleanup } from "@testing-library/react";
+import {
+	render,
+	screen,
+	waitFor,
+	act,
+	cleanup,
+	fireEvent,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as React from "react";
 import { TracesTab, type TraceEvent } from "../../src/routes/observability";
-import { listTraces } from "../../src/lib/api";
+import { listTraces, type TraceListResponse } from "../../src/lib/api";
 
-vi.mocked(listTraces);
+const list = vi.mocked(listTraces);
+
+async function initialRow() {
+	return (await list.mock.results.at(-1)!.value).items[0]!;
+}
 
 const navigate = vi.fn();
 let pushEvent: ((msg: { event: string; data: unknown }) => void) | null = null;
@@ -156,6 +163,7 @@ function renderWithQueryClient(ui: React.ReactNode) {
 }
 
 beforeEach(() => {
+	list.mockClear();
 	navigate.mockReset();
 	pushEvent = null;
 });
@@ -172,8 +180,16 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 		await screen.findByText("1 of 1 trace");
 
-		// Push 3 out-of-view SSE events with DIFFERENT start_times; the row
-		// with the most recent start_time should render at the top of the table.
+		const row = await initialRow();
+		list.mockResolvedValueOnce({
+			items: [
+				{ ...row, trace_id: "b".repeat(32), name: "newest" },
+				{ ...row, trace_id: "a".repeat(32), name: "middle" },
+				{ ...row, trace_id: "c".repeat(32), name: "oldest" },
+				row,
+			],
+			total: 4,
+		});
 		act(() => {
 			pushEvent!({
 				event: "trace",
@@ -207,8 +223,8 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 			});
 		});
 
-		// Counter bumps for all 3 out-of-view events. Merged = 1 paginated + 3 SSE.
 		await screen.findByText("4 of 4 traces", {}, { timeout: 2000 });
+		expect(list).toHaveBeenCalledTimes(2);
 
 		// All 3 SSE rows render in the table.
 		expect(screen.queryByText("newest")).toBeInTheDocument();
@@ -254,12 +270,17 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 		expect(row?.getAttribute("data-highlighted")).toBe("true");
 	});
 
-	it("deduplicates repeated SSE frames and lets the newest payload win", async () => {
+	it("deduplicates repeated SSE frames and lets the canonical payload win", async () => {
 		renderWithQueryClient(<TracesTab />);
 		await screen.findByText("first.call", {}, { timeout: 2000 });
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 
 		const id = "d".repeat(32);
+		const row = await initialRow();
+		list.mockResolvedValueOnce({
+			items: [{ ...row, trace_id: id, name: "canonical" }, row],
+			total: 2,
+		});
 		act(() => {
 			pushEvent!({
 				event: "trace",
@@ -277,7 +298,9 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 
 		await screen.findByText("2 of 2 traces");
 		expect(screen.queryByText("first payload")).not.toBeInTheDocument();
-		expect(screen.getAllByText("latest payload")).toHaveLength(1);
+		expect(screen.queryByText("latest payload")).not.toBeInTheDocument();
+		expect(screen.getAllByText("canonical")).toHaveLength(1);
+		expect(list).toHaveBeenCalledTimes(2);
 	});
 
 	it("reconciles the total when REST later includes a streamed row", async () => {
@@ -288,6 +311,14 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 		const streamed = makeTraceEvent({
 			trace_id: "e".repeat(32),
 			name: "absorbed",
+		});
+		const row = await initialRow();
+		list.mockResolvedValueOnce({
+			items: [
+				row,
+				{ ...row, trace_id: streamed.trace_id, name: streamed.name },
+			],
+			total: 2,
 		});
 		act(() => pushEvent!({ event: "trace", data: { trace: streamed } }));
 		await screen.findByText("2 of 2 traces");
@@ -342,6 +373,15 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 		renderWithQueryClient(<TracesTab />);
 		await screen.findByText("first.call", {}, { timeout: 2000 });
 		await waitFor(() => expect(pushEvent).not.toBeNull());
+		const row = await initialRow();
+		list.mockResolvedValueOnce({
+			items: [
+				{ ...row, trace_id: "b".repeat(32), name: "tie-b" },
+				{ ...row, trace_id: "a".repeat(32), name: "tie-a" },
+				row,
+			],
+			total: 3,
+		});
 
 		act(() => {
 			pushEvent!({
@@ -374,14 +414,21 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 		);
 	});
 
-	it("evicts oldest SSE row when FIFO cap is hit; counter still advances", async () => {
-		// 1 paginated + 31 SSE ids (cap=30) → oldest SSE id evicted from the
-		// visible list but counter still reflects all 31 out-of-view events.
-		// Merged = 1 paginated + 30 visible SSE = 31.
+	it("caps highlights, not canonical rows, and coalesces an event burst", async () => {
 		renderWithQueryClient(<TracesTab />);
 		await screen.findByText("first.call", {}, { timeout: 2000 });
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 		await screen.findByText("1 of 1 trace");
+		const first = await initialRow();
+		const rows = Array.from({ length: 31 }, (_, i) => ({
+			...first,
+			trace_id: `sse${String(i).padStart(29, "0")}`,
+			name: `sse-${i}`,
+		}));
+		list.mockResolvedValueOnce({
+			items: [...rows.reverse(), first],
+			total: 32,
+		});
 
 		act(() => {
 			for (let i = 0; i < 31; i++) {
@@ -398,12 +445,86 @@ describe("TracesTab — total counter + visible SSE merge", () => {
 			}
 		});
 
-		// 1 paginated + 31 out-of-view SSE ids → total = 32. Merged = 1 + 30 (capped) = 31.
-		await screen.findByText("31 of 32 traces", {}, { timeout: 10000 });
-		// Oldest SSE id (sse-0) was evicted from the visible list.
-		expect(screen.queryByText("sse-0")).not.toBeInTheDocument();
-		// Newer ones are still there.
-		expect(screen.queryByText("sse-30")).toBeInTheDocument();
+		await screen.findByText("32 of 32 traces");
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(screen.getByText("sse-0").closest("tr")).toHaveAttribute(
+			"data-highlighted",
+			"false",
+		);
+		expect(screen.getByText("sse-30").closest("tr")).toHaveAttribute(
+			"data-highlighted",
+			"true",
+		);
 		expect(screen.queryByText("sse-29")).toBeInTheDocument();
+	});
+
+	it("buffers a burst while browsing deep pages and jumps with one fresh first page", async () => {
+		const { queryClient } = renderWithQueryClient(<TracesTab />);
+		await screen.findByText("first.call");
+		const first = await initialRow();
+		const [query] = queryClient.getQueryCache().getAll();
+		act(() => {
+			queryClient.setQueryData(query!.queryKey, {
+				pages: [0, 1, 2].map((i) => ({
+					items: [
+						{ ...first, trace_id: String(i).repeat(32), name: `page-${i}` },
+					],
+					total: 3,
+				})),
+				pageParams: [undefined, { cursor: "one" }, { cursor: "two" }],
+			});
+		});
+		await screen.findByText("page-2");
+		act(() => {
+			for (let i = 0; i < 50; i++)
+				pushEvent!({ event: "trace", data: { trace: makeTraceEvent() } });
+		});
+		const jump = await screen.findByRole("button", { name: "Jump to latest" });
+		expect(screen.getByText("3 of 3 traces")).toBeInTheDocument();
+		expect(list).toHaveBeenCalledTimes(1);
+		list.mockResolvedValueOnce({
+			items: [{ ...first, name: "latest" }],
+			total: 4,
+			next_cursor: "fresh",
+		});
+		fireEvent.click(jump);
+		await screen.findByText("latest");
+		expect(screen.getByText("1 of 4 traces")).toBeInTheDocument();
+		expect(screen.queryByText("page-2")).not.toBeInTheDocument();
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(list.mock.calls[1]![0].cursor).toBeUndefined();
+	});
+
+	it("serializes a trailing refresh and cancels the active scoped request on unmount", async () => {
+		const { unmount } = renderWithQueryClient(<TracesTab />);
+		await screen.findByText("first.call");
+		const first = await initialRow();
+		let finish!: (page: TraceListResponse) => void;
+		list.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = resolve;
+				}),
+		);
+		const push = () =>
+			pushEvent!({ event: "trace", data: { trace: makeTraceEvent() } });
+		act(push);
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		act(() => {
+			push();
+			push();
+		});
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 400));
+		});
+		expect(list).toHaveBeenCalledTimes(2);
+		list.mockImplementationOnce(() => new Promise(() => {}));
+		finish({ items: [first], total: 1 });
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+		const { project_id, signal } = list.mock.calls[2]![0];
+		expect(project_id).toBe("proj-1");
+		expect(signal?.aborted).toBe(false);
+		unmount();
+		expect(signal?.aborted).toBe(true);
 	});
 });

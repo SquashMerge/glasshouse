@@ -54,6 +54,7 @@ describe("ClickHouse schema integration", () => {
 			"end_time_unix_nano",
 			"duration_nano",
 			"precise_duration_ms",
+			"span_rank",
 		]);
 
 		const observationColumns = await values(
@@ -82,6 +83,8 @@ describe("ClickHouse schema integration", () => {
 			"duration_nano",
 			"precise_duration_ms",
 			"otlp",
+			"span_rank",
+			"discovery",
 		]);
 	});
 
@@ -201,12 +204,34 @@ describe("ClickHouse schema integration", () => {
 		).rejects.toThrow(/observations_retained_payload_bounds/);
 	});
 
+	it("enforces discovery label bounds at storage time", async () => {
+		for (const discovery of [Array(13).fill("env=test"), ["x".repeat(161)]]) {
+			await expect(
+				client.insert({
+					table: "observations",
+					format: "JSONEachRow",
+					values: [
+						{
+							organization_id: crypto.randomUUID(),
+							project_id: crypto.randomUUID(),
+							trace_id: "synthetic",
+							observation_id: "bounded",
+							start_time: "2026-07-31 00:00:00.000",
+							discovery,
+						},
+					],
+				}),
+			).rejects.toThrow(/discovery_bounds/);
+		}
+	});
+
 	it("has every expected data-skipping index", async () => {
 		const indices = await values(
 			"SELECT name FROM system.data_skipping_indices WHERE database = currentDatabase() AND table IN ('traces', 'observations') ORDER BY name",
 		);
 		expect(indices).toEqual([
 			"idx_agent",
+			"idx_discovery",
 			"idx_env",
 			"idx_input_text",
 			"idx_obs_input_text",
@@ -218,6 +243,7 @@ describe("ClickHouse schema integration", () => {
 			"idx_session",
 			"idx_status",
 			"idx_tags",
+			"idx_trace_lookup",
 			"idx_user",
 		]);
 	});

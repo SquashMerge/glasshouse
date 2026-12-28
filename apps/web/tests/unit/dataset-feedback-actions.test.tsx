@@ -283,6 +283,32 @@ describe("dataset feedback actions", () => {
 		await act(async () => {});
 	});
 
+	it("does not dispatch a capture if authority is lost while reading the draft revision", async () => {
+		listDatasets.mockResolvedValue({
+			items: [{ id: "dataset", name: "Golden", slug: "golden" }],
+		});
+		let finish!: () => void;
+		getDatasetDraft.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = () => resolve({ revision: 1 });
+			}),
+		);
+		const props = { projectId: "project", traceId: "trace", label: "trace" };
+		const { rerender } = render(<AddToDatasetDialog {...props} />);
+		fireEvent.click(screen.getByRole("button", { name: "Add to dataset" }));
+		await screen.findByRole("option", { name: "Golden" });
+		fireEvent.change(screen.getByLabelText("Dataset"), {
+			target: { value: "dataset" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "Capture redacted case" }),
+		);
+		expect(getDatasetDraft).toHaveBeenCalledTimes(1);
+		rerender(<AddToDatasetDialog {...props} canCurate={false} />);
+		await act(async () => finish());
+		expect(captureDatasetDraftItem).not.toHaveBeenCalled();
+	});
+
 	it("captures only source identity and lets the server redact the source", async () => {
 		listDatasets.mockResolvedValue({
 			items: [{ id: "dataset", name: "Golden", slug: "golden" }],

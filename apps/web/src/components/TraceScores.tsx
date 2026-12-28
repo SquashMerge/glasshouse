@@ -66,19 +66,28 @@ export function ObservationScores({
 	const label = useId();
 	const content = useId();
 	return (
-		<section className="border-t px-4 py-1" aria-labelledby={label}>
+		<section
+			className="grid grid-cols-[minmax(0,1fr)_auto_2rem] items-center gap-x-1 border-t px-3 py-1 sm:px-4"
+			aria-labelledby={label}
+		>
+			<label
+				htmlFor={label}
+				className="col-start-1 row-start-1 flex min-h-11 cursor-pointer items-center pl-1 text-xs font-medium sm:pl-2 sm:text-sm"
+			>
+				<span>External scores</span>
+			</label>
 			<Button
 				ref={triggerRef}
 				id={label}
 				type="button"
 				variant="ghost"
-				className="w-full min-h-11 justify-between! px-2!"
+				size="icon"
+				className="col-start-3 row-start-1 min-h-11 w-8!"
 				aria-label="External scores for this observation"
 				aria-expanded={expanded}
 				aria-controls={content}
 				onClick={() => onExpandedChange(!expanded)}
 			>
-				External scores
 				<LuChevronDown
 					aria-hidden="true"
 					className={cn(
@@ -87,9 +96,11 @@ export function ObservationScores({
 					)}
 				/>
 			</Button>
-			<div id={content} hidden={!expanded} className="pb-3">
-				{expanded && <ScoreResults {...props} />}
-			</div>
+			{expanded ? (
+				<ScoreResults {...props} observationContentId={content} />
+			) : (
+				<div id={content} hidden />
+			)}
 		</section>
 	);
 }
@@ -208,6 +219,7 @@ function ScoreResults({
 	traceOnly = false,
 	onRefreshPresence,
 	observationId,
+	observationContentId,
 	hasScores = false,
 	observationName,
 	onViewObservation,
@@ -215,6 +227,7 @@ function ScoreResults({
 }: ScoreScope & {
 	traceOnly?: boolean;
 	observationId?: string;
+	observationContentId?: string;
 	hasScores?: boolean;
 	observationName?: TraceScoreProps["observationName"];
 	onViewObservation?: ViewObservation;
@@ -291,35 +304,48 @@ function ScoreResults({
 			});
 			onViewObservation(targetId, scoreId);
 		});
-	return (
-		<div className="min-w-0 space-y-2 text-sm">
-			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-				{!observationId && (
+	const refreshButton = (
+		<Button
+			ref={refresh}
+			type="button"
+			variant="ghost"
+			size="sm"
+			className={cn(
+				"min-h-9 px-2!",
+				observationContentId &&
+					"col-start-2 row-start-1 text-muted-foreground max-sm:gap-1.5 max-sm:px-1.5!",
+			)}
+			aria-disabled={scores.isFetching || lookup?.status === "loading"}
+			onClick={() => {
+				if (scores.isFetching || lookup?.status === "loading") return;
+				onRefreshPresence();
+				void (scores.isFetchNextPageError
+					? scores.fetchNextPage()
+					: scores.refetch());
+			}}
+		>
+			<LuRefreshCw aria-hidden="true" className="size-3.5" />
+			{scores.isRefetching
+				? "Refreshing scores…"
+				: scores.isError
+					? "Retry scores"
+					: "Refresh scores"}
+		</Button>
+	);
+	const results = (
+		<div
+			id={observationContentId}
+			className={cn(
+				"min-w-0 space-y-2 text-sm",
+				observationContentId && "col-span-full pb-3",
+			)}
+		>
+			{!observationContentId && (
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
 					<p>Reported by external evaluators, not verified by Glasshouse.</p>
-				)}
-				<Button
-					ref={refresh}
-					type="button"
-					variant="ghost"
-					size="sm"
-					className="min-h-9 px-2!"
-					aria-disabled={scores.isFetching || lookup?.status === "loading"}
-					onClick={() => {
-						if (scores.isFetching || lookup?.status === "loading") return;
-						onRefreshPresence();
-						void (scores.isFetchNextPageError
-							? scores.fetchNextPage()
-							: scores.refetch());
-					}}
-				>
-					<LuRefreshCw aria-hidden="true" className="size-3.5" />
-					{scores.isRefetching
-						? "Refreshing scores…"
-						: scores.isError
-							? "Retry scores"
-							: "Refresh scores"}
-				</Button>
-			</div>
+					{refreshButton}
+				</div>
+			)}
 			{scores.isError && (
 				<p role="alert" className="text-destructive">
 					Could not load external scores.
@@ -419,5 +445,13 @@ function ScoreResults({
 				</Button>
 			)}
 		</div>
+	);
+	return observationContentId ? (
+		<>
+			{refreshButton}
+			{results}
+		</>
+	) : (
+		results
 	);
 }
