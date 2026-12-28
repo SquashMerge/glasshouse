@@ -33,7 +33,6 @@ services:
       options:
         max-size: ${DOCKER_LOG_MAX_SIZE:-10m}
         max-file: ${DOCKER_LOG_MAX_FILE:-3}
-    platform: linux/amd64
     cap_add:
       - SYS_NICE
     environment:

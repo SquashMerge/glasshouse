@@ -118,7 +118,9 @@ test; they cannot create a release.
 - Node.js 22.12+ (required by local migration tooling; install from [nodejs.org](https://nodejs.org/))
 - uv (for the Python codegen client; install from [docs.astral.sh/uv](https://docs.astral.sh/uv/))
 
-On Apple Silicon (M-series) the ClickHouse image is pinned to `platform: linux/amd64` for compatibility.
+Docker selects the native ClickHouse image (`linux/arm64` on Apple Silicon,
+`linux/amd64` on x86-64). Do not force the amd64 variant on Apple Silicon:
+ClickHouse can fail to start when running under emulation.
 
 #### Option A — automatic install via asdf
 
@@ -169,6 +171,13 @@ bun install --frozen-lockfile
 ### `make dev`
 
 Brings up the full stack (Postgres + ClickHouse + Valkey + Hono API + Vite web) with healthchecks and waits for all services to be ready. Every API start validates PostgreSQL migration filenames, then runs the PostgreSQL and ClickHouse migration runners concurrently and starts serving only after both succeed. PostgreSQL waits for the `node-pg-migrate` advisory lock before applying or verifying migrations, while ClickHouse checksum-verifies changesets before skipping ones it has already applied. ClickHouse schema application is serialized with a PostgreSQL advisory lock, so multiple API instances sharing the same PostgreSQL and ClickHouse instances cannot apply one changeset concurrently.
+
+On Apple Silicon, verify that `make dev` finishes and that
+`docker exec glasshouse-clickhouse uname -m` reports `aarch64`. If an earlier
+setup forced amd64, remove the platform override (including
+`DOCKER_DEFAULT_PLATFORM` if set to amd64), then refresh the ClickHouse image
+with `docker compose --project-directory . --env-file infra/.env -f infra/compose.yaml pull clickhouse`
+and rerun `make dev`. Do not delete the data volume.
 
 ### Local dev (deps in Docker, api + web via bun)
 

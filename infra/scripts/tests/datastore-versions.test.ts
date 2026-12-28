@@ -13,13 +13,27 @@ const images = {
 	valkey: "valkey/valkey:9.1.3-alpine",
 };
 
-for (const path of [
+const datastoreComposes = [
 	"infra/compose.yaml",
 	"infra/compose.deps.yaml",
 	"infra/compose.production.yaml",
 	".devcontainer/compose.yaml",
 	".github/compose.backup-restore.yaml",
+];
+
+for (const path of [
+	...datastoreComposes,
+	".github/compose.otlp-sdk-integration.yaml",
+	"deploy/release/compose.yaml",
+	"deploy/snapshot/compose.yaml",
 ]) {
+	test(`${path} lets Docker select the native ClickHouse image`, () => {
+		const { services } = load(read(path)) as Compose;
+		expect(services.clickhouse).not.toHaveProperty("platform");
+	});
+}
+
+for (const path of datastoreComposes) {
 	test(`${path} pins current datastores and persists the PostgreSQL 18 parent directory`, () => {
 		const { services } = load(read(path)) as Compose;
 		for (const [name, image] of Object.entries(images)) {
