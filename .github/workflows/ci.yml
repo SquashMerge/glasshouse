@@ -66,6 +66,27 @@ jobs:
       - name: Run ${{ matrix.check }}
         run: ${{ matrix.command }}
 
+  clickhouse-arm64:
+    name: ClickHouse Compose (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Start ClickHouse natively with the development Compose file
+        shell: bash
+        env:
+          CLICKHOUSE_PASSWORD: clickhouse-arm64-test
+        run: |
+          compose=(docker compose --project-directory . --env-file infra/.env.example -f infra/compose.yaml)
+          "${compose[@]}" up -d --wait --wait-timeout 120 clickhouse
+          arch=$("${compose[@]}" exec -T clickhouse uname -m)
+          printf 'ClickHouse architecture: %s\n' "$arch"
+          test "$arch" = aarch64
+
   audit-log-integration:
     name: Audit log PostgreSQL integration
     runs-on: ubuntu-latest
