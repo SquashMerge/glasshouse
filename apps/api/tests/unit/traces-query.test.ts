@@ -111,6 +111,45 @@ describe("getTrace project scope", () => {
 			expect(request).toMatchObject({ abort_signal: controller.signal });
 	});
 
+	it("limits a score jump to one canonical span without narrowing the trace summary", async () => {
+		const { client, queries } = fakeClient();
+		const { signal } = new AbortController();
+		const target = "a".repeat(16);
+		await getTrace(
+			client as never,
+			ORGANIZATION_ID,
+			TRACE_ID,
+			PROJECT_ID,
+			signal,
+			undefined,
+			[target],
+		);
+		expect(queries).toHaveLength(2);
+		for (const request of queries) {
+			expect(request).toMatchObject({
+				abort_signal: signal,
+				query_params: {
+					organization_id: ORGANIZATION_ID,
+					project_id: PROJECT_ID,
+					trace_id: TRACE_ID,
+				},
+			});
+			expect(request.query).toContain(
+				"organization_id = {organization_id: String} AND project_id = {project_id: String} AND trace_id = {trace_id: String}",
+			);
+			expect(request.query).toContain("argMin(");
+			expect(request.query).not.toContain(target);
+		}
+		expect(queries[0]!.query).not.toContain("observation_ids");
+		expect(queries[1]!.query).toContain(
+			"observation_id IN {observation_ids: Array(String)}",
+		);
+		expect(queries[1]!.query_params).toMatchObject({
+			observation_ids: [target],
+			limit: 1,
+		});
+	});
+
 	it("rejects missing project scope before any trace read", async () => {
 		const { client, queries } = fakeClient();
 		await expect(

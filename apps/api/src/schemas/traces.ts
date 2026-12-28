@@ -4,6 +4,7 @@ import { ErrorEnvelope, NotImplementedError, PageQuery } from "./common.js";
 import { discoveryKeys, discoveryValue } from "../db/trace-discovery.js";
 import { traceTime, traceUTC } from "../db/trace-cursor.js";
 import { MAX_TRACE_DETAIL_OBSERVATIONS } from "../db/trace-payload-bounds.js";
+import { SpanId } from "./otlp.js";
 
 const TraceCursorQuery = z
 	.string()
@@ -153,6 +154,10 @@ export const TraceDetailQuery = z
 	.object({
 		expand: z.string().optional(),
 		project_id: ProjectIdQuery,
+		observation_id: SpanId.optional().openapi({
+			description:
+				"Return only this canonical retained observation within the requested Project and trace, or 404 if unavailable. Cannot be combined with cursor or observation_ids.",
+		}),
 		cursor: TraceDetailCursorQuery,
 		observation_ids: z
 			.string()
@@ -164,11 +169,14 @@ export const TraceDetailQuery = z
 			})
 			.optional()
 			.openapi({
-				description: `Exact lookup of 1–${MAX_TRACE_DETAIL_OBSERVATIONS} distinct comma-separated lowercase OTLP span IDs within this trace. Returns matching canonical observations and the complete trace summary. No cursor; reduce the batch on 413.`,
+				description: `Exact lookup of 1–${MAX_TRACE_DETAIL_OBSERVATIONS} distinct comma-separated lowercase OTLP span IDs within this trace. Returns matching canonical observations and the complete trace summary. No cursor or observation_id; reduce the batch on 413.`,
 			}),
 	})
 	.strict()
-	.refine((query) => !(query.cursor && query.observation_ids));
+	.refine(
+		({ cursor, observation_id, observation_ids }) =>
+			[cursor, observation_id, observation_ids].filter(Boolean).length <= 1,
+	);
 
 export const TraceEventsQuery = z
 	.object({ project_id: ProjectIdQuery })

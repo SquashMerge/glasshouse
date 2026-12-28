@@ -52,6 +52,15 @@ REQUIRED_NAMES = {
         *[f"official Python SDK {transport} exporter succeeds only after metrics are stored and readable"
           for transport in ("http", "grpc")],
     ],
+    "scores-roundtrip": [
+        "a lost response is replayable after expiry; neither conflicts nor retries need live telemetry",
+        "concurrent first writers serialize exact replay and conflicting category",
+        "Project and Actor isolate idempotency; a valid OTLP bearer has no score capability",
+        "authorization first: insert holds the writer role until commit, then even replay is denied",
+        "archive during target lookup: no Project/role lock retained and final authorization denies insert",
+        "demotion during target lookup: no Project/role lock retained and final authorization denies insert",
+        "permanent deletion clears only the deleted Project, with no feedback or audit content",
+    ],
 }
 
 

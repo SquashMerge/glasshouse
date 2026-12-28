@@ -260,7 +260,7 @@ export const getTrace = createRoute({
 			},
 		},
 		404: {
-			description: "Trace not found",
+			description: "Trace or requested observation not found",
 			content: {
 				"application/json": {
 					schema: {
@@ -289,12 +289,14 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 	const {
 		project_id: projectId,
 		cursor: encodedCursor,
+		observation_id: observationId,
 		observation_ids,
 	} = (
 		c.req as {
 			valid: (target: "query") => z.infer<typeof TraceDetailQuery>;
 		}
 	).valid("query");
+	const ids = observationId ? [observationId] : observation_ids?.split(",");
 	try {
 		const cursor = decodeTraceCursor(
 			encodedCursor,
@@ -303,7 +305,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 			traceId,
 		);
 		const { trace, observations, next_cursor } =
-			cursor || observation_ids
+			cursor || ids
 				? await queryGetTrace(
 						defaultClient(),
 						trustedTenant(c).organizationId,
@@ -311,7 +313,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 						projectId,
 						c.req.raw.signal,
 						cursor,
-						observation_ids?.split(","),
+						ids,
 					)
 				: await queryGetTrace(
 						defaultClient(),
@@ -319,6 +321,12 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 						traceId,
 						projectId,
 					);
+		if (observationId && (!trace || !observations.length)) {
+			return c.json(
+				{ code: "NOT_FOUND", message: "Observation unavailable" },
+				404,
+			);
+		}
 		if (!trace) {
 			return c.json(
 				{ code: "NOT_FOUND", message: `Trace ${traceId} not found` },
@@ -361,7 +369,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 		);
 		const response = responseFor(bounded.items);
 		if (
-			(observation_ids && response.response_truncated) ||
+			(ids && response.response_truncated) ||
 			(presentedObservations.length > 0 && bounded.items.length === 0) ||
 			utf8ByteLength(JSON.stringify(response)) > MAX_TRACE_RESPONSE_BYTES
 		) {

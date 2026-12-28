@@ -312,7 +312,7 @@ export async function getTrace(
 		organization_id: organizationId,
 		trace_id: traceId,
 		project_id: projectId,
-		limit: MAX_TRACE_DETAIL_OBSERVATIONS + 1,
+		limit: observationIds?.length ?? MAX_TRACE_DETAIL_OBSERVATIONS + 1,
 	};
 	const selected = "AND trace_id = {trace_id: String}";
 	const traceResult = await client.query({

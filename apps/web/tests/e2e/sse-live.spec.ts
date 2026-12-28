@@ -776,6 +776,7 @@ test.describe("Logical trace readback", () => {
 						scope === "revoked" ||
 						awaitingRetry) &&
 					(url.pathname.startsWith(path) ||
+						url.pathname.startsWith("/v1/scores") ||
 						url.pathname.startsWith("/v1/prompt-provenance/") ||
 						url.pathname.startsWith("/v1/datasets") ||
 						url.pathname.startsWith("/v1/feedback"))
@@ -877,9 +878,11 @@ test.describe("Logical trace readback", () => {
 				).toEqual([]);
 				if (scope === "different actor") {
 					denyStream();
-					await expect(
-						page.getByText("No trace exists for", { exact: false }),
-					).toBeVisible();
+					const missing = page.getByTestId("trace-not-found");
+					await expect(missing).toBeVisible();
+					await expect(missing).toContainText(
+						`Telemetry is unavailable for ${root.traceId}`,
+					);
 				}
 			}
 			expect(stale).toEqual([]);

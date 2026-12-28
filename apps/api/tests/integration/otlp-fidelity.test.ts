@@ -539,6 +539,18 @@ integration(
 			{ name: root.name, observation_id: root.spanId },
 		]);
 		expect(focused.next_cursor).toBeUndefined();
+		const single = { observation_id: root.spanId };
+		expect(await read(targetPath, single, scope.toUpperCase())).toEqual(
+			focused,
+		);
+		await read(targetPath, { ...single, ...target }, scope, readAuth, 400);
+		await read(
+			targetPath,
+			{ observation_id: "f".repeat(16) },
+			scope,
+			readAuth,
+			404,
+		);
 		expect(
 			(
 				await read(

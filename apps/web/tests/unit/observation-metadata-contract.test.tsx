@@ -27,6 +27,10 @@ vi.mock("../../src/components/ProjectProvider", () => ({
 vi.mock("../../src/lib/api", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../src/lib/api")>()),
 	getOwnFeedback: vi.fn().mockResolvedValue(null),
+	getScorePresence: vi.fn().mockResolvedValue({
+		trace_has_scores: false,
+		observation_ids: [],
+	}),
 }));
 
 vi.mock("../../src/hooks/useTraceStream", () => ({
