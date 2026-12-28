@@ -204,6 +204,10 @@ test("discovers exact targets in Waterfall and Tree without opening all external
 		name: "Trace external scores",
 		exact: true,
 	});
+	const header = page.getByTestId("trace-header");
+	const stream = header.getByRole("switch", { name: /^Stream / });
+	const refresh = header.getByRole("button", { name: "Refresh", exact: true });
+	const heading = header.getByRole("heading", { name: "Refund request" });
 	const inspector = page.getByTestId("observation-detail");
 	const detail = inspector.getByRole("region", { name: /External scores/ });
 	const disclosure = detail.getByRole("button", {
@@ -217,10 +221,35 @@ test("discovers exact targets in Waterfall and Tree without opening all external
 		await expect(trace).toHaveAttribute("aria-expanded", "false");
 		await expect(trace).toHaveText("External scores");
 		await expect(all).toHaveText("All external scores");
-		for (const button of [trace, all]) {
+		for (const button of [trace, all, stream, refresh]) {
 			await expect(button).toBeInViewport({ ratio: 1 });
 			await expectFits(button, width);
 		}
+		const [cardBox, streamBox, refreshBox, titleBox] = await Promise.all(
+			[header, stream, refresh, heading].map((locator) =>
+				locator.boundingBox(),
+			),
+		);
+		expect(refreshBox!.y + refreshBox!.height).toBeLessThanOrEqual(titleBox!.y);
+		expect(
+			cardBox!.x + cardBox!.width - (refreshBox!.x + refreshBox!.width),
+		).toBeLessThanOrEqual(20);
+		const gap = refreshBox!.x - (streamBox!.x + streamBox!.width);
+		expect(
+			gap,
+			`Stream sits to the left of Refresh at ${width}px`,
+		).toBeGreaterThan(0);
+		expect(
+			gap,
+			`Stream and Refresh stay adjacent at ${width}px`,
+		).toBeLessThanOrEqual(12);
+		expect(
+			Math.abs(
+				streamBox!.y +
+					streamBox!.height / 2 -
+					(refreshBox!.y + refreshBox!.height / 2),
+			),
+		).toBeLessThanOrEqual(2);
 		await expectFirstBar(page, width);
 		await expect(marker).toHaveCount(2);
 		await expect(row(1).locator(marker)).toBeVisible();
