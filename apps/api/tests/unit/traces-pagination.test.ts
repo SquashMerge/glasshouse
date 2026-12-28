@@ -69,6 +69,41 @@ beforeEach(() => {
 
 describe("trace pagination", () => {
 	for (const path of ["/v1/traces", "/v1/observations"]) {
+		const bounds =
+			"filter[time.from]=2026-11-01T00:00:00Z&filter[time.to]=2026-11-08T00:00:00Z";
+		for (const query of [
+			"filter[session_id]=only",
+			"filter[time.from]=2026-10-31T23:59:59Z&filter[time.to]=2026-11-08T00:00:00Z&filter[session_id]=wide",
+			"filter[time.from]=2026-02-30T00:00:00Z",
+			"filter[time.from]=2026-11-09T00:00:00Z&filter[time.to]=2026-11-08T00:00:00Z",
+			...[
+				"attr.secret=x",
+				"resource.glasshouse.project.id=x",
+				"attr.bench.run_id=",
+				"session_id=a&filter[session_id]=b",
+				"session_id=x%00",
+				`session_id=${"x".repeat(129)}`,
+				"session_id=a&filter[agent_version]=b&filter[env]=c&filter[attr.bench.run_id]=d&filter[attr.bench.trial_id]=e&filter[resource.bench.run_id]=f&filter[resource.bench.trial_id]=g",
+			].map((param) => `${bounds}&filter[${param.replace("=", "]=")}`),
+		]) {
+			it(`rejects invalid discovery on ${path}: ${query}`, async () => {
+				const res = await apiApp.fetch(scopedRequest(`${path}?${query}`));
+				expect(res.status).toBe(400);
+				expect(defaultClient).not.toHaveBeenCalled();
+			});
+		}
+		it(`accepts a week of scoped discovery on ${path}`, async () => {
+			const res = await apiApp.fetch(
+				scopedRequest(
+					`${path}?${bounds}&filter[session_id]=s&filter[attr.tool.name]=tools`,
+				),
+			);
+			expect(res.status).toBe(200);
+			expect(
+				(path.endsWith("traces") ? listTraces : listObservations).mock
+					.calls[0]?.[1],
+			).toMatchObject({ discovery: ["session_id=s", "attr.tool.name=tools"] });
+		});
 		it(`rejects a malformed project_id on ${path}`, async () => {
 			const res = await apiApp.fetch(request(`${path}?project_id=not-a-uuid`));
 			expect(res.status).toBe(400);

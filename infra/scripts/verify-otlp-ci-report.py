@@ -21,6 +21,12 @@ REQUIRED_NAMES = {
     "fidelity": [
         "fidelity fixture never connects to an inherited Valkey pub/sub sink",
         "ClickHouse upgrade/replay preserves legacy rows without invented nanos; fresh schema matches",
+        "logical trace: child, identical retry, then root",
+        "bounded discovery: only matching canonical spans in one resource context",
+        "equal starts, conflicts and retries stay distinct across traces, Projects and organizations",
+        "live discovery rechecks canonical winners, typed labels and redaction",
+        "discovery survives scoped physical restore and follows whole-trace and Project deletion",
+        "discovery prunes unrelated histories on both list and total queries",
         *[f"official {transport} SDK fidelity, exact nanos, redaction={redaction}, retry and authenticated tenant denial"
           for transport in ("http", "grpc") for redaction in ("false", "true")],
         "bounded JSON detail preserves counts, precision and every continuation page",
@@ -58,6 +64,15 @@ REQUIRED_NAMES = {
         "official protobuf metadata is retained/redacted through HTTP and gRPC rather than silently dropped",
         *[f"official Python SDK {transport} exporter succeeds only after metrics are stored and readable"
           for transport in ("http", "grpc")],
+    ],
+    "scores-roundtrip": [
+        "a lost response is replayable after expiry; neither conflicts nor retries need live telemetry",
+        "concurrent first writers serialize exact replay and conflicting category",
+        "Project and Actor isolate idempotency; a valid OTLP bearer has no score capability",
+        "authorization first: insert holds the writer role until commit, then even replay is denied",
+        "archive during target lookup: no Project/role lock retained and final authorization denies insert",
+        "demotion during target lookup: no Project/role lock retained and final authorization denies insert",
+        "permanent deletion clears only the deleted Project, with no feedback or audit content",
     ],
 }
 

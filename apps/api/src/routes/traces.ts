@@ -9,6 +9,7 @@ import {
 	ObservationList,
 	TraceDetailQuery,
 	TraceListQuery,
+	ObservationListQuery,
 } from "../schemas/traces.js";
 import { ErrorEnvelope, TraceIdParam } from "../schemas/common.js";
 import {
@@ -19,6 +20,8 @@ import {
 } from "../db/traces-query.js";
 import { presentObservationMetadata } from "../db/observation-metadata.js";
 import { trustedTenant } from "../tenancy.js";
+import { discoveryKeys } from "../db/trace-discovery.js";
+import { logger } from "../lib/logger.js";
 import {
 	fitResponseItems,
 	MAX_TRACE_RESPONSE_BYTES,
@@ -29,13 +32,54 @@ import {
 	decodeTraceCursor,
 	encodeTraceCursor,
 	InvalidTraceCursorError,
+	traceCursorBinding,
 } from "../db/trace-cursor.js";
+
+function exactFilters(c: Context, observations = false) {
+	const tokens: string[] = [];
+	for (const key of discoveryKeys) {
+		const value = c.req.query(`filter[${key}]`);
+		if (value) tokens.push(`${key}=${value}`);
+	}
+	const env = c.req.query("filter[env]");
+	if (env && (tokens.length || observations)) tokens.push(`env=${env}`);
+	return tokens.length ? tokens : undefined;
+}
+
+function listFailure(c: Context, err: unknown, discovery?: string[]) {
+	if (err instanceof InvalidTraceCursorError)
+		return c.json({ code: "BAD_REQUEST", message: err.message }, 400);
+	if (
+		discovery &&
+		err instanceof Error &&
+		"type" in err &&
+		[
+			"TOO_MANY_ROWS",
+			"TOO_MANY_BYTES",
+			"SET_SIZE_LIMIT_EXCEEDED",
+			"TIMEOUT_EXCEEDED",
+			"MEMORY_LIMIT_EXCEEDED",
+		].includes(String(err.type))
+	)
+		return c.json(
+			{
+				code: "PAYLOAD_TOO_LARGE",
+				message: "Discovery budget exceeded; narrow the time window or filters",
+			},
+			413,
+		);
+	logger.error("trace.list_failed", new Error("Trace query failed"));
+	return c.json(
+		{ code: "INTERNAL", message: "Query failed; check server logs" },
+		500,
+	);
+}
 
 function getPagination(c: Context): {
 	limit: number;
 	cursor?: string;
 	offset: number;
-	projectId?: string;
+	projectId: string;
 } {
 	const {
 		limit: requestedLimit = 50,
@@ -48,14 +92,16 @@ function getPagination(c: Context): {
 				limit?: number;
 				cursor?: string;
 				offset?: number;
-				project_id?: string;
+				project_id: string;
 			};
 		}
 	).valid("query");
 	return { limit: Math.min(requestedLimit, 200), cursor, offset, projectId };
 }
 
-function boundedListResponse<T extends { start_time: string }>(
+function boundedListResponse<
+	T extends { start_time: string; trace_id: string },
+>(
 	c: Context,
 	items: readonly T[],
 	total: number,
@@ -63,13 +109,18 @@ function boundedListResponse<T extends { start_time: string }>(
 	cursorKind: "traces" | "observations",
 	projectId: string,
 	itemId: (item: T) => string,
+	binding: string,
 ) {
 	const responseFor = (candidate: readonly T[]) => {
 		const responseTruncated = candidate.length < items.length;
 		const last = candidate.at(-1);
 		const pageCursor = responseTruncated
 			? last
-				? { start_time: last.start_time, id: itemId(last) }
+				? {
+						start_time: last.start_time,
+						id: itemId(last),
+						...(cursorKind === "observations" ? { trace: last.trace_id } : {}),
+					}
 				: undefined
 			: nextCursor;
 		return {
@@ -77,7 +128,15 @@ function boundedListResponse<T extends { start_time: string }>(
 			total,
 			...(responseTruncated ? { response_truncated: true } : {}),
 			...(pageCursor
-				? { next_cursor: encodeTraceCursor(cursorKind, projectId, pageCursor) }
+				? {
+						next_cursor: encodeTraceCursor(
+							cursorKind,
+							projectId,
+							pageCursor,
+							undefined,
+							binding,
+						),
+					}
 				: {}),
 		};
 	};
@@ -95,13 +154,17 @@ function boundedListResponse<T extends { start_time: string }>(
 	return c.json(response);
 }
 
+const discoveryDescription =
+	" Session, agent_version, resource.* and attr.* filters require both inclusive UTC observation start bounds at most 7 days apart. At most 6 exact labels including env, case-sensitive strings, no duplicate or unknown parameters. All labels must match the same canonical observation. Normalized session, environment and version prefer the span over its resource; explicit resource/span keys never fall back. Observations without discovery labels are excluded. Discovery is live, not a snapshot: totals may change; restart and deduplicate after late data. Cursors bind scope and filters. ClickHouse limits per discovery query: 10,000 candidate trace IDs per set, 500,000 rows read, 256 MiB read, 10 seconds. On 413 narrow the window or add selective labels.";
+
 export const listTraces = createRoute({
 	method: "get",
 	path: "/v1/traces",
 	tags: ["traces"],
 	summary: "List traces",
 	description:
-		"Returns a project-scoped page sorted by start_time DESC, trace_id DESC. limit defaults to 50, accepts zero, and clamps values above 200; malformed, fractional, or negative limits return 400. v1 offset pagination remains supported; use the opaque next_cursor keyset continuation for new clients and do not combine it with a positive offset. The raw UTF-8 JSON body is capped at 256 KiB; a byte-truncated page carries response_truncated and next_cursor. Input and output excerpts are limited to 200 Unicode code points; the retained and excerpt truncation flags distinguish storage clipping from list presentation.",
+		"One logical trace per Project and trace ID ordered by start_time DESC, trace_id DESC. Root metadata and complete bounds; name/status/duration filter the logical row. Time and env alone filter that row, with discovery they apply to the matching observation. Raw UTF-8 JSON capped at 256 KiB; response_truncated and next_cursor preserve continuation. Input/output excerpts: 200 Unicode code points." +
+		discoveryDescription,
 	security: [{ basicAuth: [] }],
 	request: { query: TraceListQuery },
 	responses: {
@@ -110,11 +173,11 @@ export const listTraces = createRoute({
 			content: { "application/json": { schema: TraceList } },
 		},
 		400: {
-			description: "Invalid pagination parameters",
+			description: "Invalid filters, discovery window or pagination parameters",
 			content: { "application/json": { schema: ErrorEnvelope } },
 		},
 		413: {
-			description: "A response cannot fit within the raw UTF-8 byte limit",
+			description: "Response byte limit or discovery read budget exceeded",
 			content: { "application/json": { schema: ErrorEnvelope } },
 		},
 		...TraceStubResponses,
@@ -125,6 +188,7 @@ export async function handleListTraces(c: Context): Promise<Response> {
 	const { limit, cursor: encodedCursor, offset, projectId } = getPagination(c);
 	const q = c.req.query("filter[q]");
 	const filters = {
+		discovery: exactFilters(c),
 		organization_id: trustedTenant(c).organizationId,
 		project_id: projectId,
 		agent_id: c.req.query("filter[agent_id]") ?? undefined,
@@ -138,7 +202,14 @@ export async function handleListTraces(c: Context): Promise<Response> {
 		input_text: q ?? c.req.query("filter[input_text]") ?? undefined,
 	};
 	try {
-		const cursor = decodeTraceCursor(encodedCursor, "traces", projectId!);
+		const binding = traceCursorBinding(filters);
+		const cursor = decodeTraceCursor(
+			encodedCursor,
+			"traces",
+			projectId,
+			undefined,
+			binding,
+		);
 		const { items, total, next_cursor } = await queryListTraces(
 			defaultClient(),
 			filters,
@@ -153,17 +224,12 @@ export async function handleListTraces(c: Context): Promise<Response> {
 			total,
 			next_cursor,
 			"traces",
-			projectId!,
+			projectId,
 			(trace) => trace.trace_id,
+			binding,
 		);
 	} catch (err) {
-		if (err instanceof InvalidTraceCursorError)
-			return c.json({ code: "BAD_REQUEST", message: err.message }, 400);
-		console.error("GET /v1/traces failed:", (err as Error).message);
-		return c.json(
-			{ code: "INTERNAL", message: "Query failed; check server logs" },
-			500,
-		);
+		return listFailure(c, err, filters.discovery);
 	}
 }
 
@@ -194,7 +260,7 @@ export const getTrace = createRoute({
 			},
 		},
 		404: {
-			description: "Trace not found",
+			description: "Trace or requested observation not found",
 			content: {
 				"application/json": {
 					schema: {
@@ -208,7 +274,7 @@ export const getTrace = createRoute({
 			},
 		},
 		400: {
-			description: "Missing or invalid project_id",
+			description: "Invalid Project, cursor or observation selector",
 			content: { "application/json": { schema: ErrorEnvelope } },
 		},
 		413: {
@@ -220,11 +286,17 @@ export const getTrace = createRoute({
 
 export async function handleGetTrace(c: Context): Promise<Response> {
 	const traceId = c.req.param("id")!;
-	const { project_id: projectId, cursor: encodedCursor } = (
+	const {
+		project_id: projectId,
+		cursor: encodedCursor,
+		observation_id: observationId,
+		observation_ids,
+	} = (
 		c.req as {
-			valid: (target: "query") => { project_id: string; cursor?: string };
+			valid: (target: "query") => z.infer<typeof TraceDetailQuery>;
 		}
 	).valid("query");
+	const ids = observationId ? [observationId] : observation_ids?.split(",");
 	try {
 		const cursor = decodeTraceCursor(
 			encodedCursor,
@@ -232,21 +304,29 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 			projectId,
 			traceId,
 		);
-		const { trace, observations, next_cursor } = cursor
-			? await queryGetTrace(
-					defaultClient(),
-					trustedTenant(c).organizationId,
-					traceId,
-					projectId,
-					undefined,
-					cursor,
-				)
-			: await queryGetTrace(
-					defaultClient(),
-					trustedTenant(c).organizationId,
-					traceId,
-					projectId,
-				);
+		const { trace, observations, next_cursor } =
+			cursor || ids
+				? await queryGetTrace(
+						defaultClient(),
+						trustedTenant(c).organizationId,
+						traceId,
+						projectId,
+						c.req.raw.signal,
+						cursor,
+						ids,
+					)
+				: await queryGetTrace(
+						defaultClient(),
+						trustedTenant(c).organizationId,
+						traceId,
+						projectId,
+					);
+		if (observationId && (!trace || !observations.length)) {
+			return c.json(
+				{ code: "NOT_FOUND", message: "Observation unavailable" },
+				404,
+			);
+		}
 		if (!trace) {
 			return c.json(
 				{ code: "NOT_FOUND", message: `Trace ${traceId} not found` },
@@ -289,6 +369,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 		);
 		const response = responseFor(bounded.items);
 		if (
+			(ids && response.response_truncated) ||
 			(presentedObservations.length > 0 && bounded.items.length === 0) ||
 			utf8ByteLength(JSON.stringify(response)) > MAX_TRACE_RESPONSE_BYTES
 		) {
@@ -301,7 +382,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 	} catch (err) {
 		if (err instanceof InvalidTraceCursorError)
 			return c.json({ code: "BAD_REQUEST", message: err.message }, 400);
-		console.error("GET /v1/traces/{id} failed:", (err as Error).message);
+		logger.error("trace.detail_failed", new Error("Trace query failed"));
 		return c.json(
 			{ code: "INTERNAL", message: "Query failed; check server logs" },
 			500,
@@ -315,20 +396,21 @@ export const listObservations = createRoute({
 	tags: ["traces"],
 	summary: "List observations (spans)",
 	description:
-		"Returns a project-scoped page sorted by start_time DESC, observation_id DESC. limit defaults to 50, accepts zero, and clamps values above 200; malformed, fractional, or negative limits return 400. v1 offset pagination remains supported; use the opaque next_cursor keyset continuation for new clients and do not combine it with a positive offset. The raw UTF-8 JSON body is capped at 256 KiB; a byte-truncated page carries response_truncated and next_cursor. Input and output excerpts are limited to 200 Unicode code points; the retained and excerpt truncation flags distinguish storage clipping from list presentation.",
+		"Distinct observations per Project, trace and span, ordered by start_time DESC, observation_id DESC, trace_id DESC. All predicates apply to one canonical observation. env also requires the discovery bounds. Raw UTF-8 JSON capped at 256 KiB; response_truncated and next_cursor preserve continuation. Input/output excerpts: 200 Unicode code points." +
+		discoveryDescription,
 	security: [{ basicAuth: [] }],
-	request: { query: TraceListQuery },
+	request: { query: ObservationListQuery },
 	responses: {
 		200: {
 			description: "OK",
 			content: { "application/json": { schema: ObservationList } },
 		},
 		400: {
-			description: "Invalid pagination parameters",
+			description: "Invalid filters, discovery window or pagination parameters",
 			content: { "application/json": { schema: ErrorEnvelope } },
 		},
 		413: {
-			description: "A response cannot fit within the raw UTF-8 byte limit",
+			description: "Response byte limit or discovery read budget exceeded",
 			content: { "application/json": { schema: ErrorEnvelope } },
 		},
 		...TraceStubResponses,
@@ -338,6 +420,7 @@ export const listObservations = createRoute({
 export async function handleListObservations(c: Context): Promise<Response> {
 	const { limit, cursor: encodedCursor, offset, projectId } = getPagination(c);
 	const filters = {
+		discovery: exactFilters(c, true),
 		organization_id: trustedTenant(c).organizationId,
 		project_id: projectId,
 		agent_id: c.req.query("filter[agent_id]") ?? undefined,
@@ -352,7 +435,14 @@ export async function handleListObservations(c: Context): Promise<Response> {
 		input_text: c.req.query("filter[input_text]") ?? undefined,
 	};
 	try {
-		const cursor = decodeTraceCursor(encodedCursor, "observations", projectId!);
+		const binding = traceCursorBinding(filters);
+		const cursor = decodeTraceCursor(
+			encodedCursor,
+			"observations",
+			projectId,
+			undefined,
+			binding,
+		);
 		const { items, total, next_cursor } = await queryListObservations(
 			defaultClient(),
 			filters,
@@ -369,16 +459,11 @@ export async function handleListObservations(c: Context): Promise<Response> {
 			total,
 			next_cursor,
 			"observations",
-			projectId!,
+			projectId,
 			(observation) => observation.observation_id,
+			binding,
 		);
 	} catch (err) {
-		if (err instanceof InvalidTraceCursorError)
-			return c.json({ code: "BAD_REQUEST", message: err.message }, 400);
-		console.error("GET /v1/observations failed:", (err as Error).message);
-		return c.json(
-			{ code: "INTERNAL", message: "Query failed; check server logs" },
-			500,
-		);
+		return listFailure(c, err, filters.discovery);
 	}
 }

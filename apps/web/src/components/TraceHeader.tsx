@@ -1,9 +1,16 @@
 import * as React from "react";
-import { LuClipboard, LuCode, LuRefreshCw } from "react-icons/lu";
+import {
+	LuChevronDown,
+	LuClipboard,
+	LuCode,
+	LuListChecks,
+	LuRefreshCw,
+} from "react-icons/lu";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { copyText } from "../lib/clipboard";
-import { createTraceTimeline } from "../lib/trace-timeline";
+import { cn } from "../lib/utils";
+import { createTraceTimeline, parseClickHouseUtc } from "../lib/trace-timeline";
 import type { CanonicalObservation } from "../lib/trace-model";
 
 export interface TraceHeaderProps {
@@ -14,6 +21,7 @@ export interface TraceHeaderProps {
 	streamControl?: React.ReactNode;
 	onRefresh?: () => void;
 	actions?: React.ReactNode;
+	traceScores?: React.ReactNode;
 }
 
 function formatDuration(milliseconds: number | null): string {
@@ -94,14 +102,24 @@ export function TraceHeader({
 	streamControl,
 	onRefresh,
 	actions,
+	traceScores,
 }: TraceHeaderProps) {
+	const [scoresOpen, setScoresOpen] = React.useState(false);
+	const scoresId = React.useId();
 	const [rawOpen, setRawOpen] = React.useState(false);
 	const [copyState, setCopyState] = React.useState<
 		"idle" | "copied" | "failed" | "copied raw JSON" | "failed to copy raw JSON"
 	>("idle");
-	const timeline = React.useMemo(
-		() => createTraceTimeline(observations),
-		[observations],
+	const traceStart = objectValue(trace, "start_time");
+	const traceDuration = objectValue(trace, "duration_ms");
+	// Observation-only snapshots need an estimate. An explicit null duration
+	// means the Trace has no known end, not that a child finished it.
+	const fallback = React.useMemo(
+		() =>
+			traceStart === undefined || traceDuration === undefined
+				? createTraceTimeline(observations)
+				: null,
+		[traceStart, traceDuration, observations],
 	);
 	const root =
 		observations.find((observation) => !observation.parent_observation_id) ??
@@ -109,9 +127,21 @@ export function TraceHeader({
 	const errorCount = observations.filter(
 		(observation) => observation.status === "error",
 	).length;
-	const status = errorCount > 0 ? "error" : "ok";
-	const start = formatStart(timeline.startMs);
-	const duration = timeline.durationMs;
+	const status =
+		traceField(trace, "status") ?? (errorCount > 0 ? "error" : "ok");
+	const start = formatStart(
+		traceStart === undefined
+			? (fallback?.startMs ?? null)
+			: parseClickHouseUtc(traceStart),
+	);
+	const duration =
+		traceDuration === undefined
+			? (fallback?.durationMs ?? null)
+			: typeof traceDuration === "number" &&
+					Number.isFinite(traceDuration) &&
+					traceDuration >= 0
+				? traceDuration
+				: null;
 	const rawPayload = React.useMemo(
 		() => ({ trace, observations }),
 		[trace, observations],
@@ -139,12 +169,33 @@ export function TraceHeader({
 
 	return (
 		<section
-			className="space-y-3 rounded-lg border bg-card p-4"
+			className="space-y-2 rounded-lg border bg-card p-3 sm:space-y-3 sm:p-4"
 			data-testid="trace-header"
 		>
-			<div className="flex flex-wrap items-start justify-between gap-3">
+			<div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
 				<div className="min-w-0 space-y-1">
-					<div className="text-xs font-medium text-muted-foreground">Trace</div>
+					<div className="flex min-h-6 items-center gap-2 text-xs font-medium text-muted-foreground">
+						Trace
+						{traceScores && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								className="h-6! gap-1! px-1!"
+								aria-label="Trace external scores"
+								aria-controls={scoresId}
+								aria-expanded={scoresOpen}
+								onClick={() => setScoresOpen((open) => !open)}
+							>
+								<LuListChecks aria-hidden="true" className="size-3.5" />
+								External scores
+								<LuChevronDown
+									aria-hidden="true"
+									className={cn("size-3", scoresOpen && "rotate-180")}
+								/>
+							</Button>
+						)}
+					</div>
 					<h1
 						className="truncate text-lg font-semibold"
 						data-testid="trace-name"
@@ -184,7 +235,7 @@ export function TraceHeader({
 						</span>
 					</div>
 				</div>
-				<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+				<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-2">
 					{actions}
 					{streamControl}
 					{onRefresh && (
@@ -214,13 +265,13 @@ export function TraceHeader({
 			</div>
 
 			<dl
-				className="grid gap-3 border-t pt-3 text-sm sm:grid-cols-2 lg:grid-cols-6"
+				className="grid grid-cols-2 gap-2 border-t pt-2 text-xs sm:grid-cols-3 sm:gap-3 sm:pt-3 sm:text-sm lg:grid-cols-6"
 				data-testid="trace-summary"
 			>
 				<div>
 					<dt className="text-xs text-muted-foreground">Status</dt>
 					<dd
-						className="mt-1 flex items-center gap-1.5"
+						className="mt-1 flex flex-wrap items-center gap-1 sm:gap-1.5 max-sm:[&>div]:px-1"
 						data-testid="trace-summary-status"
 					>
 						<Badge variant={status === "error" ? "destructive" : "secondary"}>
@@ -231,7 +282,8 @@ export function TraceHeader({
 						</Badge>
 						{errorCount > 0 && (
 							<span className="text-xs">
-								{errorCount} error{errorCount === 1 ? "" : "s"}
+								{errorCount} error{errorCount === 1 ? "" : "s"} in loaded
+								observations
 							</span>
 						)}
 					</dd>
@@ -244,7 +296,7 @@ export function TraceHeader({
 				</div>
 				<div>
 					<dt className="text-xs text-muted-foreground">Started</dt>
-					<dd className="mt-1 truncate tabular-nums" title={start.utc}>
+					<dd className="mt-1 tabular-nums sm:truncate" title={start.utc}>
 						{start.local}
 					</dd>
 				</div>
@@ -274,6 +326,11 @@ export function TraceHeader({
 					</dd>
 				</div>
 			</dl>
+			{traceScores && (
+				<div id={scoresId} hidden={!scoresOpen}>
+					{scoresOpen && traceScores}
+				</div>
+			)}
 
 			{rawOpen && (
 				<div className="space-y-2" data-testid="trace-raw-json">

@@ -103,7 +103,7 @@ interface EnvelopeMsg {
 export function useTraceStream(
 	traceId: string,
 	options: UseTraceStreamOptions,
-	projectId?: string | null,
+	projectId: string | null,
 ): UseTraceStreamResult {
 	const { onSnapshot, onObservation, onStatus } = options;
 
@@ -163,18 +163,14 @@ export function useTraceStream(
 		});
 	}, [validTraceId]);
 
-	// Open the underlying SSE stream only for valid traceIds. We still call
-	// `useEventSource` unconditionally (Rules of Hooks) but with `enabled: false`
-	// and a placeholder URL so no fetch is issued for invalid ids.
-	const validProjectId = projectId && PROJECT_ID_REGEX.test(projectId);
-	const url = validTraceId
-		? `/v1/traces/${encodeURIComponent(traceId)}/events${
-				validProjectId ? `?project_id=${encodeURIComponent(projectId)}` : ""
-			}`
-		: null;
+	// Project restoration is asynchronous. Never probe a default Project first.
+	const url =
+		validTraceId && projectId && PROJECT_ID_REGEX.test(projectId)
+			? `/v1/traces/${encodeURIComponent(traceId)}/events?project_id=${encodeURIComponent(projectId)}`
+			: "";
 
-	const es = useEventSource<EnvelopeMsg>(url ?? "about:blank", {
-		enabled: validTraceId,
+	const es = useEventSource<EnvelopeMsg>(url, {
+		enabled: Boolean(url),
 		onMessage,
 		onError,
 	});

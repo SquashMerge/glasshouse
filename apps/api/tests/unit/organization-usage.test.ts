@@ -194,7 +194,7 @@ describe("organization usage aggregates", () => {
 				).toISOString(),
 			);
 			expect(query).toContain(
-				`intDiv(toUnixTimestamp64Milli(start_time), ${bucketMs}) * ${bucketMs} AS bucket_ms`,
+				`intDiv(toUnixTimestamp64Milli(logical_start), ${bucketMs}) * ${bucketMs} AS bucket_ms`,
 			);
 		}
 	});

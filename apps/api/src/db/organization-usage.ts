@@ -130,22 +130,25 @@ export async function getOrganizationUsage(
 		const projectIds = input.projects.map((project) => project.id);
 		const result = await client.query({
 			query: `
-				SELECT project_id, intDiv(toUnixTimestamp64Milli(start_time), ${config.bucketMs}) * ${config.bucketMs} AS bucket_ms, record_kind, observation_type, toString(count()) AS count
+				SELECT project_id, intDiv(toUnixTimestamp64Milli(logical_start), ${config.bucketMs}) * ${config.bucketMs} AS bucket_ms, record_kind, observation_type, toString(count()) AS count
 				FROM (
-					SELECT project_id, start_time, 'traces' AS record_kind, '' AS observation_type
+					SELECT project_id, min(start_time) AS logical_start, 'traces' AS record_kind, '' AS observation_type
 					FROM traces
 					WHERE organization_id = {organization_id: String}
 						AND project_id IN {project_ids: Array(String)}
-						AND start_time >= {time_from: DateTime64(3, 'UTC')}
 						AND start_time < {time_to: DateTime64(3, 'UTC')}
+					GROUP BY project_id, trace_id
 					UNION ALL
-					SELECT project_id, start_time, 'observations' AS record_kind, type AS observation_type
-					FROM observations
-					WHERE organization_id = {organization_id: String}
-						AND project_id IN {project_ids: Array(String)}
-						AND start_time >= {time_from: DateTime64(3, 'UTC')}
-						AND start_time < {time_to: DateTime64(3, 'UTC')}
+					SELECT project_id, chosen.1 AS logical_start, 'observations' AS record_kind, chosen.2 AS observation_type
+					FROM (
+						SELECT project_id, argMin(tuple(start_time, type), tuple(empty(span_rank), span_rank, start_time, type)) AS chosen
+						FROM observations
+						WHERE organization_id = {organization_id: String}
+							AND project_id IN {project_ids: Array(String)}
+						GROUP BY project_id, trace_id, observation_id
+					)
 				)
+				WHERE logical_start >= {time_from: DateTime64(3, 'UTC')} AND logical_start < {time_to: DateTime64(3, 'UTC')}
 				GROUP BY project_id, bucket_ms, record_kind, observation_type
 			`,
 			query_params: {

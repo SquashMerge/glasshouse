@@ -51,7 +51,7 @@ that give an agent version meaning.
 | Capability | Status | Evidence / remaining boundary |
 |---|---|---|
 | Platform foundation and typed API | Shipped | PostgreSQL, ClickHouse, Valkey, Hono, React dashboard, generated OpenAPI clients, migrations, and CI quality gates. |
-| OTLP ingestion and trace viewer | Shipped | Normalized GenAI/OpenInference traces, trace list/detail/search, project-scoped live updates, and trace-focused regression coverage. |
+| OTLP ingestion and trace viewer | Shipped | Logical Project-scoped traces across exports (#92), distinct observations, live updates, and [bounded exact discovery](03-otel-ingest.md#logical-traces-and-exact-discovery) for traces and observations. Log/metric discovery parity (#93), external report links and collection (T1), and cross-span cost/usage rollups (#94) remain separate. |
 | Prompt management and optimization | Shipped | Immutable prompt versions, labels/provenance, guarded GEPA workflows, review-required outcomes, and lifecycle/SSE coverage. |
 | Dataset lifecycle and Evaluation identity/Definition Version foundation | Shipped | Project-scoped Dataset lifecycle/versioning; stable Evaluation identity; ETag-protected definition drafts; immutable Definition Version publication/inspection; and archive/restore/tombstone lifecycle routes. |
 | Configured-LLM Experiment execution and feedback first pass | Shipped | Experiment execution/results, benchmark runs, cancellation/recovery, and human-review workflow. Historical Experiments remain `legacy_ad_hoc` records; current Experiment and benchmark starts require immutable Evaluation Run admission, which resolves typed Definition Versions and sampled snapshots before execution. |
@@ -295,6 +295,23 @@ configured-LLM target where appropriate.
 6. **Approval-aware gates.** A release/CI gate may consume a pinned,
    administrator-approved Evaluation Definition version only after the access,
    dataset, and execution contracts above are complete.
+
+#### P3 — Externally reported evidence
+
+Teams that run their own evaluators can use the [Scores API](api-scores.md)
+to submit external scores and inspect them in the trace view. Each score is
+a standalone result for an existing Trace or Observation. Glasshouse records
+who submitted it and when, not proof of which check actually ran. No managed
+Run or Dataset is required. This contributes to #63 and #67 without
+completing their broader evaluation and comparison requirements.
+
+The separate [external results API](external-evaluation-results.md) records
+a pinned run plan, trial attempts and a complete or partial seal. Inspect
+coverage, reported measurements and optional trace links in **Evaluations →
+External**. Comparing external runs across versions and validating a benchmark
+integration remain future work. External reports are advisory; they do not
+replace managed Run evidence or qualify for release gates. Session-wide scores
+are out of scope.
 
 #### P3 non-goals
 

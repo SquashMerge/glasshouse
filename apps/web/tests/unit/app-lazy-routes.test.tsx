@@ -55,6 +55,12 @@ const session = {
 	csrf_token: "synthetic-test-value",
 	expires_at: null,
 };
+const actor = {
+	...session,
+	organization_role: "admin",
+	default_project_id: projectId,
+	projects: [{ id: projectId, name: "Test Project" }],
+};
 let client: QueryClient;
 const showModalDescriptor = Object.getOwnPropertyDescriptor(
 	HTMLDialogElement.prototype,
@@ -68,12 +74,7 @@ beforeEach(() => {
 	client = new QueryClient({
 		defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 	});
-	state.getCurrentActor.mockResolvedValue({
-		...session,
-		organization_role: "admin",
-		default_project_id: projectId,
-		projects: [{ id: projectId, name: "Test Project" }],
-	});
+	state.getCurrentActor.mockResolvedValue(actor);
 	state.getPrompt.mockImplementation(({ slug, version }) =>
 		Promise.resolve({
 			id: slug,
@@ -174,13 +175,20 @@ it("loads a deep-linked editor, retains same-identity drafts on focus, and isola
 	expect(screen.getByLabelText("System prompt (optional)")).toBe(input);
 	expect(input).toHaveValue("Private unsaved draft");
 	client.setQueryData(["inactive-private-query"], "Identity A data");
-	vi.mocked(fetch).mockImplementation(async () =>
-		Response.json({ ...session, actor_id: "actor-b", username: "user-b" }),
-	);
+	const replacement = { ...session, actor_id: "actor-b", username: "user-b" };
+	vi.mocked(fetch).mockImplementation(async () => Response.json(replacement));
 	fireEvent.focus(window);
 	await waitFor(() =>
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
 	);
+	expect(screen.queryByLabelText("System prompt (optional)")).toBeNull();
+	expect(client.getQueryData(["me"])).toBeUndefined();
+	state.getPrompt.mockClear();
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+	await screen.findByRole("alert");
+	expect(state.getPrompt).not.toHaveBeenCalled();
+	state.getCurrentActor.mockResolvedValue({ ...actor, ...replacement });
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 	await waitFor(() =>
 		expect(screen.getByLabelText("System prompt (optional)")).not.toBe(input),
 	);

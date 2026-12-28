@@ -182,13 +182,15 @@ require_private_test_stack() {
 
 run_required_regressions() {
   local suite test_file
-  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics external-results; do
-    test_file="otlp-${suite}"
-    if [[ "$suite" == external-results ]]; then test_file="$suite"; fi
+  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics scores-roundtrip external-results; do
     if ! require_private_test_stack; then
       printf '%s\n' 'OTLP SDK harness test stack ownership or network is unproven; refusing test execution.' >&2
       return 1
     fi
+    case "$suite" in
+      scores-roundtrip|external-results) test_file="./tests/integration/${suite}.test.ts" ;;
+      *) test_file="./tests/integration/otlp-${suite}.test.ts" ;;
+    esac
     "${compose[@]}" exec -T otlp-tests env -i \
       PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp NODE_ENV=test \
       GLASSHOUSE_CONTAINER_NETWORK=1 OTLP_SHUTDOWN_DISPOSABLE=1 \
@@ -200,7 +202,7 @@ run_required_regressions() {
       CLICKHOUSE_PASSWORD=otlp-test-password CLICKHOUSE_DB=glasshouse \
       VALKEY_HOST=valkey VALKEY_PORT=6379 VALKEY_PASSWORD=otlp-test-password \
       UI_USERNAME=otlp-sdk UI_PASSWORD=otlp-sdk-password GLASSHOUSE_BOOTSTRAP_OWNER_USERNAME=otlp-sdk \
-      bun --no-env-file --cwd apps/api test "./tests/integration/${test_file}.test.ts" \
+      bun --no-env-file --cwd apps/api test "$test_file" \
       --reporter=junit "--reporter-outfile=/tmp/otlp-${suite}.xml"
     "${compose[@]}" cp "otlp-tests:/tmp/otlp-${suite}.xml" "$harness_home/${suite}.xml"
     env -i PATH="$PATH" python3 "$build_context/infra/scripts/verify-otlp-ci-report.py" "$suite" "$harness_home/${suite}.xml"

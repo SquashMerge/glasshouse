@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { TraceIdParam } from "../schemas/common.js";
 import { ErrorEnvelope } from "../schemas/common.js";
-import { TraceDetailQuery, TraceEventsQuery } from "../schemas/traces.js";
+import { TraceEventsQuery } from "../schemas/traces.js";
 import { subscribe } from "../lib/event-bus.js";
 import {
 	defaultClient,
@@ -137,7 +137,7 @@ export const streamTraceDetailEvents = createRoute({
 	security: [{ basicAuth: [] }],
 	request: {
 		params: TraceIdParam,
-		query: TraceDetailQuery.pick({ project_id: true }),
+		query: TraceEventsQuery,
 	},
 	responses: {
 		200: StreamResponse,
@@ -394,9 +394,9 @@ export function createTraceEventHandlers(
 		const tenant = trustedTenant(c);
 		const traceId = c.req.param("id")!;
 		const { project_id: projectId } = (
-			c.req as { valid: (target: "query") => { project_id?: string } }
+			c.req as { valid: (target: "query") => { project_id: string } }
 		).valid("query");
-		const expectedProjectId = projectId ?? "";
+		const expectedProjectId = projectId;
 		const bufferedObservations: Array<{ frame: string; bytes: number }> = [];
 		let bufferedObservationBytes = 0;
 		let forwardObservation: ((frame: string) => void) | null = null;

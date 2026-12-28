@@ -13,12 +13,13 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 HARNESS = ROOT / "infra/scripts/test-otlp-sdk-integration.sh"
-SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "external-results")
+SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "scores-roundtrip", "external-results")
 
 
 def suite_path(suite):
-    name = suite if suite == "external-results" else f"otlp-{suite}"
+    name = suite if suite in ("scores-roundtrip", "external-results") else f"otlp-{suite}"
     return f"./tests/integration/{name}.test.ts"
+
 
 FAKE_DOCKER = r'''#!/usr/bin/env python3
 import json
@@ -159,6 +160,12 @@ if "compose" in args:
             ],
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
                          "ClickHouse upgrade/replay preserves legacy rows without invented nanos; fresh schema matches",
+                         "logical trace: child, identical retry, then root",
+                         "bounded discovery: only matching canonical spans in one resource context",
+                         "equal starts, conflicts and retries stay distinct across traces, Projects and organizations",
+                         "live discovery rechecks canonical winners, typed labels and redaction",
+                         "discovery survives scoped physical restore and follows whole-trace and Project deletion",
+                         "discovery prunes unrelated histories on both list and total queries",
                          *[f"official {transport} SDK fidelity, exact nanos, redaction={redaction}, retry and authenticated tenant denial"
                            for transport in ("http", "grpc") for redaction in ("false", "true")],
                          "bounded JSON detail preserves counts, precision and every continuation page",
@@ -186,6 +193,13 @@ if "compose" in args:
                         "official protobuf metadata is retained/redacted through HTTP and gRPC rather than silently dropped",
                         *[f"official Python SDK {transport} exporter succeeds only after metrics are stored and readable"
                           for transport in ("http", "grpc")]],
+            "scores-roundtrip": ["a lost response is replayable after expiry; neither conflicts nor retries need live telemetry",
+                                 "concurrent first writers serialize exact replay and conflicting category",
+                                 "Project and Actor isolate idempotency; a valid OTLP bearer has no score capability",
+                                 "authorization first: insert holds the writer role until commit, then even replay is denied",
+                                 "archive during target lookup: no Project/role lock retained and final authorization denies insert",
+                                 "demotion during target lookup: no Project/role lock retained and final authorization denies insert",
+                                 "permanent deletion clears only the deleted Project, with no feedback or audit content"],
         }
         names = extra_cases.get(suite_name, names)
         for transport in ("http", "grpc"):
@@ -478,6 +492,7 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
         self.assertEqual(len(calls), len(SUITES))
         for suite, call in zip(SUITES, calls):
             self.assertIn(suite_path(suite), call)
+            self.assertIn(f"--reporter-outfile=/tmp/otlp-{suite}.xml", call)
             self.assertIn(f"Verified required OTLP {suite} cases", stdout)
         for call in calls:
             environment = call[call.index("env") + 1:call.index("bun")]

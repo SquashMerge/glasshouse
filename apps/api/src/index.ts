@@ -128,7 +128,7 @@ function projectOperationForRequest(
 	)
 		return "ingest";
 	if (method === "GET" || method === "HEAD") return "product_read";
-	if (path === "/v1/datasets") return "curation_write";
+	if (path === "/v1/datasets" || path === "/v1/scores") return "curation_write";
 	if (path.startsWith("/v1/feedback")) return "curation_write";
 	if (path.startsWith("/v1/governance/")) return "governed";
 	if (path.startsWith("/v1/prompt-optimizations/") && path.endsWith("/promote"))
@@ -248,12 +248,13 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 	});
 	// Body size limit applied before auth so unauth'd large payloads don't waste auth work.
 	const defaultBodyLimit = bodySizeLimit(MAX_BODY_BYTES);
+	const scoreBodyLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 4096));
 	const externalBodyLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 1_048_576));
-	apiApp.use((c, next) =>
-		isExternalEvidence(c.req.path)
-			? externalBodyLimit(c, next)
-			: defaultBodyLimit(c, next),
-	);
+	apiApp.use((c, next) => {
+		if (c.req.path === "/v1/scores") return scoreBodyLimit(c, next);
+		if (isExternalEvidence(c.req.path)) return externalBodyLimit(c, next);
+		return defaultBodyLimit(c, next);
+	});
 
 	apiApp.get("/health", () => resolvedDependencies.handleHealth());
 	apiApp.get("/v1/health", () => resolvedDependencies.handleHealth());

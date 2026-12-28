@@ -612,9 +612,6 @@ test("metric UUID upgrade backfills real historical duplicates and requires main
 	const legacy = createClient(config.clickhouseOptions);
 	try {
 		await legacy.command({
-			query: readFileSync(resolve(dir, "0010_otlp_metrics.sql"), "utf8"),
-		});
-		await legacy.command({
 			query:
 				"CREATE TABLE glasshouse_schema_migrations (migration String, checksum String, applied_at DateTime DEFAULT now()) ENGINE = MergeTree ORDER BY migration",
 		});
@@ -624,16 +621,21 @@ test("metric UUID upgrade backfills real historical duplicates and requires main
 					/^\d+_.+\.sql$/.test(file) && file < "0013_metrics_physical_uuid.sql",
 			)
 			.sort();
-		await legacy.insert({
-			table: "glasshouse_schema_migrations",
-			format: "JSONEachRow",
-			values: previous.map((migration) => ({
-				migration,
-				checksum: createHash("sha256")
-					.update(readFileSync(resolve(dir, migration), "utf8"))
-					.digest("hex"),
-			})),
-		});
+		for (const migration of previous) {
+			const source = readFileSync(resolve(dir, migration), "utf8");
+			for (const statement of source.replace(/^--.*$/gm, "").split(";")) {
+				const query = statement.trim();
+				if (query) await legacy.command({ query });
+			}
+			await legacy.command({
+				query:
+					"INSERT INTO glasshouse_schema_migrations (migration, checksum) VALUES ({migration:String}, {checksum:String})",
+				query_params: {
+					migration,
+					checksum: createHash("sha256").update(source).digest("hex"),
+				},
+			});
+		}
 		await legacy.command({
 			query:
 				"INSERT INTO metrics (organization_id, project_id, point_id, time_unix_nano) SETTINGS insert_deduplicate=0 VALUES ('org', 'project', 'same', 123), ('org', 'project', 'same', 123)",
@@ -661,6 +663,26 @@ test("metric UUID upgrade backfills real historical duplicates and requires main
 			async (run) => run(),
 			{ metricsWriterMaintenance: true },
 		);
+		const upgraded = await legacy.query({
+			query:
+				"SELECT table, name FROM system.columns WHERE database = currentDatabase() AND table IN ('traces', 'observations') AND name IN ('span_rank', 'discovery') ORDER BY table, name",
+			format: "JSONEachRow",
+		});
+		expect(await upgraded.json()).toEqual([
+			{ table: "observations", name: "discovery" },
+			{ table: "observations", name: "span_rank" },
+			{ table: "traces", name: "span_rank" },
+		]);
+		const ledger = await legacy.query({
+			query:
+				"SELECT migration FROM glasshouse_schema_migrations WHERE migration >= '0013_' AND migration < '0016_' ORDER BY migration",
+			format: "JSONEachRow",
+		});
+		expect(await ledger.json()).toEqual([
+			{ migration: "0013_metrics_physical_uuid.sql" },
+			{ migration: "0014_logical_traces.sql" },
+			{ migration: "0015_trace_discovery.sql" },
+		]);
 		const readIds = async () => {
 			const result = await legacy.query({
 				query:
