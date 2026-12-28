@@ -7,6 +7,9 @@ malicious publisher or compromised maintainer account.
 
 The Glasshouse Business Source License is included as `LICENSE` in the
 extracted Compose bundle and as `/app/LICENSE` in the application image.
+For commercial licensing inquiries, contact
+[support@squashmerge.ai](mailto:support@squashmerge.ai).
+
 The browser bundle's third-party notices are under `/licenses/` on the
 application origin: `bundled.md` for bundled packages, `lucide.txt` for
 Lucide icons, and `feather.txt` for portions derived from Feather. The build
