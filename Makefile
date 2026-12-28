@@ -45,7 +45,7 @@ dev-backend: ## Run the Hono API locally via bun (sources infra/.env, talks to d
 	bash infra/scripts/with-local-env.sh bash -c 'cd apps/api && bun run dev'
 
 dev-frontend: ## Run the React dashboard locally via bun + Vite (proxies /v1 -> :3000)
-	cd apps/web && bun run dev --host 0.0.0.0
+	cd apps/web && bun run dev
 
 build: ## Build all images
 	$(COMPOSE) build
