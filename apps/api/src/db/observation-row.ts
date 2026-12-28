@@ -4,7 +4,7 @@ import { boundObservationMetadata, boundText } from "./trace-payload-bounds.js";
 import { boundOtlpDetail } from "./otlp-detail.js";
 
 export interface ObservationInsertRow {
-	[key: string]: string | number | boolean | null;
+	[key: string]: string | number | boolean | null | string[];
 	metadata: string;
 }
 
@@ -16,6 +16,8 @@ export function observationToInsertRow(
 	return {
 		observation_id: observation.observation_id,
 		trace_id: observation.trace_id,
+		span_rank: observation.span_rank ?? "",
+		discovery: observation.discovery ?? [],
 		organization_id: observation.organization_id,
 		project_id: observation.project_id,
 		parent_observation_id: observation.parent_observation_id,

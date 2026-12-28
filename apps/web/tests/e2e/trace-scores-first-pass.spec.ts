@@ -106,7 +106,11 @@ async function login(page: Page) {
 		expect(await read.json()).toEqual(saved);
 		return saved as ApiScore;
 	}
-	async function holdRead(traceId: string, action: () => Promise<void>) {
+	async function holdRead(
+		traceId: string,
+		action: () => Promise<void>,
+		observationId: string | null = null,
+	) {
 		const held = Promise.withResolvers<Route>();
 		await page.route(
 			(url) =>
@@ -114,7 +118,7 @@ async function login(page: Page) {
 				url.searchParams.get("project_id") === projectId &&
 				url.searchParams.get("trace_id") === traceId &&
 				url.searchParams.get("limit") === "5" &&
-				!url.searchParams.has("observation_id") &&
+				url.searchParams.get("observation_id") === observationId &&
 				!url.searchParams.has("cursor"),
 			(route, request) => {
 				if (request.method() !== "GET") return route.continue();
@@ -248,7 +252,12 @@ test("discovers exact targets in Waterfall and Tree without opening all external
 		if (width === 1440) await bar.click();
 		else await bar.tap();
 		await expect(disclosure).toHaveAttribute("aria-expanded", "true");
-		await expect(disclosure).toHaveText("External scores");
+		await expect(
+			detail.getByText("External scores", { exact: true }),
+		).toBeVisible();
+		await expect(disclosure).toHaveAccessibleName(
+			"External scores for this observation",
+		);
 		await expectFits(disclosure, width);
 		await expect(detail).toContainText("compliant");
 		await expect(detail).toContainText("false");
@@ -628,6 +637,58 @@ test("a support response and its refund check have external scores independent o
 		).toHaveAttribute("aria-selected", "true");
 		await expect(inspector).toHaveAttribute("data-observation-id", lookupId);
 		await expect(scoped.getByRole("listitem")).toHaveCount(1);
+		const spanRefresh = scoped.getByRole("button", { name: "Refresh scores" });
+		const spanLabel = scoped.getByText("External scores", { exact: true });
+		const chevron = disclosure.locator("svg");
+		await spanRefresh.scrollIntoViewIfNeeded();
+		const [labelBox, refreshBox, chevronBox] = await Promise.all(
+			[spanLabel, spanRefresh, chevron].map((element) => element.boundingBox()),
+		);
+		expect(labelBox).not.toBeNull();
+		expect(refreshBox).not.toBeNull();
+		expect(chevronBox).not.toBeNull();
+		const centerY = (box: NonNullable<typeof refreshBox>) =>
+			box.y + box.height / 2;
+		expect(Math.abs(centerY(labelBox!) - centerY(refreshBox!))).toBeLessThan(2);
+		expect(Math.abs(centerY(refreshBox!) - centerY(chevronBox!))).toBeLessThan(
+			2,
+		);
+		expect(labelBox!.x + labelBox!.width).toBeLessThan(refreshBox!.x);
+		expect(refreshBox!.x + refreshBox!.width).toBeLessThan(chevronBox!.x);
+		if (width >= 375) {
+			expect(
+				await spanLabel.evaluate((element) => {
+					const labelText = document.createRange();
+					labelText.selectNodeContents(element);
+					return labelText.getClientRects().length;
+				}),
+				`External scores label wraps at ${width}px`,
+			).toBe(1);
+		}
+		if (width === 375) {
+			await disclosure.focus();
+			await page.keyboard.press("Tab");
+			await expect(spanRefresh).toBeFocused();
+			const pending = await holdRead(
+				traceId,
+				() => spanRefresh.tap(),
+				lookupId,
+			);
+			try {
+				await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+				await expect(
+					scoped.getByRole("button", { name: "Refreshing scores…" }),
+				).toHaveAttribute("aria-disabled", "true");
+			} finally {
+				await pending.continue();
+			}
+			await expect(spanRefresh).toHaveAttribute("aria-disabled", "false");
+			await chevron.tap();
+			await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+			await expect(spanRefresh).toHaveCount(0);
+			await spanLabel.tap();
+			await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+		}
 		await scoped.getByText("order-status").scrollIntoViewIfNeeded();
 		await expect(scoped.getByText("order-status")).toBeInViewport();
 		await expect(scoped).toContainText("matched");

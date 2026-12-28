@@ -238,6 +238,7 @@ describe("OTLP ingest publishes events", () => {
 			new TextEncoder().encode(JSON.stringify(observation.metadata)).byteLength,
 		).toBeLessThanOrEqual(MAX_RETAINED_METADATA_BYTES);
 		expect(JSON.stringify(published)).not.toContain(secret);
+		expect(JSON.stringify(published)).not.toMatch(/"(?:span_rank|discovery)":/);
 	});
 
 	it("does not invoke ClickHouse writers when final archive or revocation revalidation fails", async () => {

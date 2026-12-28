@@ -85,31 +85,14 @@ vi.mock("../../src/hooks/useEventSource", async () => {
 	const actual = await vi.importActual<
 		typeof import("../../src/hooks/useEventSource")
 	>("../../src/hooks/useEventSource");
-	type ReconnectFn = (opts?: { pause?: boolean }) => void;
-	// Shared, persistent state across renders. `paused` and `forcedStatus` are
-	// mutated by `reconnect` and by the `setSse*` helper functions; the
-	// triggering of a re-render after a mutation is the host component's job
-	// (in the real hook, `setPaused(true)` does it; in the mock, the test
-	// exercises `data-state` synchronously without re-rendering because the
-	// mutation is observable through the same closure that the LiveTabHeader
-	// reads via `useEventSource()`).
-	let paused = false;
 	let forcedStatus: "open" | "closed" | null = null;
-	const setSsePaused = (next: boolean) => {
-		paused = next;
-	};
 	const setSseStatus = (next: "open" | "closed" | null) => {
 		forcedStatus = next;
 	};
 	// Expose the mutators via the test scope.
 	Object.assign(globalThis as Record<string, unknown>, {
-		__setSsePaused: setSsePaused,
 		__setSseStatus: setSseStatus,
 	});
-
-	const reconnect: ReconnectFn = (next) => {
-		if (next?.pause !== undefined) paused = next.pause;
-	};
 
 	let _lastCallUrl = "";
 	return {
@@ -121,6 +104,7 @@ vi.mock("../../src/hooks/useEventSource", async () => {
 				onMessage?: (msg: { event: string; data: unknown }) => void;
 			} = {},
 		) => {
+			const [paused, setPaused] = React.useState(false);
 			pushEvent = opts.onMessage ?? null;
 			sseUrl = url;
 			_lastCallUrl = url;
@@ -143,7 +127,8 @@ vi.mock("../../src/hooks/useEventSource", async () => {
 						lastError: null,
 					};
 				},
-				reconnect,
+				reconnect: (next?: { pause?: boolean }) =>
+					setPaused(next?.pause === true),
 			};
 		},
 		__getSseUrl: () => _lastCallUrl,
@@ -218,15 +203,12 @@ describe("TracesTab — SSE merge + highlight", () => {
 	it("highlights an in-view SSE event row", async () => {
 		renderWithQueryClient(<TracesTab />);
 
-		// Wait for the paginated row to render — proves `paginatedIds` is
-		// populated before the SSE handler runs (otherwise the row goes through
-		// the out-of-view path and never gets highlighted).
 		await screen.findByText("first.call", {}, { timeout: 2000 });
 
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 
 		// Wire format: `data: JSON.stringify({ trace: <TraceRow> })`.
-		// The default makeTraceEvent() uses TRACE_ID, which matches paginatedIds.
+
 		act(() => {
 			pushEvent!({
 				event: "trace",
@@ -302,11 +284,23 @@ describe("TracesTab — SSE merge + highlight", () => {
 	});
 
 	it("inserts an out-of-view SSE row sorted by start_time DESC and bumps the total", async () => {
-		// Out-of-view SSE events are merged into the visible list and sorted by
-		// start_time DESC (newest at top). The counter advances too.
 		renderWithQueryClient(<TracesTab />);
 		await screen.findByText("first.call", {}, { timeout: 2000 });
 		await waitFor(() => expect(pushEvent).not.toBeNull());
+		const list = vi.mocked(listTraces);
+		const initial = (await list.mock.results.at(-1)!.value).items[0]!;
+		list.mockResolvedValueOnce({
+			items: [
+				{
+					...initial,
+					trace_id: "c".repeat(32),
+					name: "newer-sse-call",
+					start_time: "2026-01-02 00:00:00",
+				},
+				initial,
+			],
+			total: 2,
+		});
 
 		act(() => {
 			pushEvent!({

@@ -611,7 +611,8 @@ describe("useEventSource — SSE transport", () => {
 			],
 		});
 
-		const { hook } = setupHook<unknown>({});
+		const options = { enabled: true };
+		const { hook } = setupHook<unknown>(options);
 
 		await act(async () => {
 			await settle();
@@ -621,10 +622,14 @@ describe("useEventSource — SSE transport", () => {
 			.authedFetch as unknown as ReturnType<typeof vi.fn>;
 		const callsBefore = authedFetchMock.mock.calls.length;
 
-		// User pauses: no further reconnects.
+		// User pause must survive the list tab hiding and becoming visible again.
 		act(() => {
 			hook.result.reconnect({ pause: true });
 		});
+		options.enabled = false;
+		hook.rerender();
+		options.enabled = true;
+		hook.rerender();
 		expect(hook.result.paused).toBe(true);
 		expect(hook.result.status).toBe("closed");
 

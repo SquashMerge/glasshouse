@@ -304,6 +304,20 @@ describe("SpansTab — SSE merge + highlight", () => {
 		await waitFor(() => expect(pushEvent).not.toBeNull());
 
 		const newerId = "0123456789abcdef0123456789abcdee";
+		const list = vi.mocked(listObservations);
+		const initial = (await list.mock.results.at(-1)!.value).items[0]!;
+		list.mockResolvedValueOnce({
+			items: [
+				{
+					...initial,
+					observation_id: newerId,
+					name: "newer-sse-span",
+					start_time: "2026-01-02 00:00:00",
+				},
+				initial,
+			],
+			total: 2,
+		});
 		act(() => {
 			pushEvent!({
 				event: "observation",

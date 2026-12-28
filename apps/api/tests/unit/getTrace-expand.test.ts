@@ -127,12 +127,18 @@ beforeEach(() => {
 	defaultClientMock.mockClear();
 });
 
-function fakeContext(traceId = VALID_TRACE_ID, projectId?: string): Context {
+function fakeContext(
+	traceId = VALID_TRACE_ID,
+	projectId?: string,
+	observation_ids?: string,
+): Context {
 	const req = new Request(`http://x/v1/traces/${traceId}`, { method: "GET" });
 	return {
 		req: {
 			valid: (target: string) =>
-				target === "query" ? { project_id: projectId } : { id: traceId },
+				target === "query"
+					? { project_id: projectId, observation_ids }
+					: { id: traceId },
 			param: (name: string) => (name === "id" ? traceId : undefined),
 			query: () => undefined,
 			raw: req,
@@ -150,6 +156,23 @@ function fakeContext(traceId = VALID_TRACE_ID, projectId?: string): Context {
 }
 
 describe("handleGetTrace metadata envelopes", () => {
+	it("rejects an oversized exact set instead of minting a general continuation", async () => {
+		const ids = Array.from({ length: 7 }, (_, i) => String(i + 1).repeat(16));
+		getTraceMock.mockResolvedValueOnce({
+			trace: fakeTrace,
+			observations: ids.map((observation_id) => ({
+				...fakeObservations[0]!,
+				observation_id,
+				input_text: "\u0001".repeat(8192),
+			})),
+		});
+		const response = await handleGetTrace(
+			fakeContext(VALID_TRACE_ID, PROJECT_ID, ids.join(",")),
+		);
+		expect(response.status).toBe(413);
+		expect(await response.json()).not.toHaveProperty("next_cursor");
+	});
+
 	it("bounds REST detail serialization before returning an oversized observation page", async () => {
 		getTraceMock.mockResolvedValueOnce({
 			trace: fakeTrace,
