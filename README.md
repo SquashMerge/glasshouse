@@ -81,6 +81,8 @@ Atomic manifest rollback is deferred to P6, after the access, Dataset, Evaluatio
 
 Licensed under the [Business Source License 1.1](LICENSE) (SPDX identifier: `BUSL-1.1`). The Licensed Work is Glasshouse, © 2026 SquashMerge. Production-use eligibility and restrictions are governed by the Additional Use Grant; the Change Date and Change License are specified in `LICENSE`. Third-party materials that carry their own license remain under their original terms.
 
+For commercial licensing inquiries, contact [support@squashmerge.ai](mailto:support@squashmerge.ai).
+
 ## GitHub Releases
 
 Release assets support Linux amd64 and Docker Compose v2. Download the compressed image
