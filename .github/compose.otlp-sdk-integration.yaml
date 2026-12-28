@@ -5,7 +5,7 @@ services:
       POSTGRES_USER: otlp_test
       POSTGRES_PASSWORD: otlp-test-password
       POSTGRES_DB: glasshouse
-    volumes: [pg_data:/var/lib/postgresql]
+    volumes: ["pg_data:/var/lib/postgresql"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U otlp_test -d glasshouse"]
       interval: 2s
@@ -13,7 +13,6 @@ services:
       retries: 30
   clickhouse:
     image: clickhouse/clickhouse-server:26.10.2.103-alpine
-    platform: linux/amd64
     environment:
       CLICKHOUSE_DB: glasshouse
       CLICKHOUSE_USER: otlp_test
