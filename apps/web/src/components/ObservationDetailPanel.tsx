@@ -19,12 +19,16 @@ import {
 	type ObservationMetadataInput,
 } from "../lib/api";
 import { PromptProvenanceCard } from "./PromptProvenanceCard";
+
 import { JsonTree, MAX_JSON_TREE_NODES } from "./JsonTree";
 
 const MAX_JSON_TREE_LIST_ENTRIES = 100;
 
 export interface ObservationDetailPanelProps {
 	observation: CanonicalObservation | null;
+	scores?: React.ReactNode;
+	onJumpToScores?: () => void;
+	headingRef?: React.Ref<HTMLHeadingElement>;
 	traceId: string;
 	onClose?: () => void;
 	actions?: React.ReactNode;
@@ -178,6 +182,9 @@ function MetadataList({
 
 export function ObservationDetailPanel({
 	observation,
+	scores,
+	onJumpToScores,
+	headingRef,
 	traceId,
 	onClose,
 	actions,
@@ -353,7 +360,7 @@ export function ObservationDetailPanel({
 
 	return (
 		<aside
-			className="rounded-lg border bg-card"
+			className="min-w-0 rounded-lg border bg-card [overflow-wrap:anywhere]"
 			data-testid="observation-detail"
 			data-observation-id={observation.observation_id}
 			onKeyDown={(event) => {
@@ -366,7 +373,11 @@ export function ObservationDetailPanel({
 			<div className="flex flex-wrap items-start justify-between gap-3 border-b p-4">
 				<div className="min-w-0">
 					<div className="flex flex-wrap items-center gap-2">
-						<h2 className="truncate font-semibold">
+						<h2
+							ref={headingRef}
+							tabIndex={-1}
+							className="scroll-mt-8 truncate rounded-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+						>
 							{typeof observation.name === "string" && observation.name
 								? observation.name
 								: "(unnamed)"}
@@ -376,11 +387,22 @@ export function ObservationDetailPanel({
 						</Badge>
 						<Badge variant="outline">{kind.label}</Badge>
 					</div>
+					{onJumpToScores && (
+						<Button
+							type="button"
+							size="sm"
+							variant="link"
+							className="px-0! xl:hidden"
+							onClick={onJumpToScores}
+						>
+							View span external scores ↓
+						</Button>
+					)}
 					<p className="mt-1 font-mono text-xs text-muted-foreground">
 						{observation.observation_id}
 					</p>
 				</div>
-				<div className="flex items-center gap-2">
+				<div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-2">
 					{actions}
 					<Button
 						type="button"
@@ -418,7 +440,7 @@ export function ObservationDetailPanel({
 			)}
 
 			<Tabs value={tab} onValueChange={setTab} className="p-4">
-				<TabsList className="h-auto flex-wrap justify-start">
+				<TabsList className="h-auto flex-wrap justify-start max-sm:[&>button]:px-2 max-sm:[&>button]:py-2 max-sm:[&>button]:text-xs">
 					<TabsTrigger value="overview">Overview</TabsTrigger>
 					<TabsTrigger value="input">Input</TabsTrigger>
 					<TabsTrigger value="output">Output</TabsTrigger>
@@ -477,7 +499,7 @@ export function ObservationDetailPanel({
 						]}
 						emptyLabel="No overview data."
 					/>
-					<div className="flex gap-2">
+					<div className="flex flex-wrap gap-2">
 						<Button
 							type="button"
 							size="sm"
@@ -627,6 +649,7 @@ export function ObservationDetailPanel({
 					<PromptProvenanceCard provenance={promptProvenance} />
 				</div>
 			)}
+			{scores}
 		</aside>
 	);
 }

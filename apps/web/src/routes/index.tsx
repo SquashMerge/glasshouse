@@ -95,8 +95,8 @@ export function DashboardPage() {
 					description={
 						<span className="block max-w-3xl">
 							Usage across every active and archived Project in your
-							organization. Counts are retained rows grouped by record start
-							time; this view does not grant access to telemetry details.
+							organization. Each retained trace and observation counts once by
+							start time. This view does not grant access to telemetry details.
 						</span>
 					}
 				/>
@@ -207,7 +207,7 @@ export function DashboardPage() {
 										{formatCount(data.totals.traces)}
 									</strong>
 									<p className="mt-1 text-xs text-muted-foreground">
-										Rows in this range
+										Distinct traces starting in this range
 									</p>
 								</CardContent>
 							</Card>
@@ -220,7 +220,7 @@ export function DashboardPage() {
 										{formatCount(data.totals.observations)}
 									</strong>
 									<p className="mt-1 text-xs text-muted-foreground">
-										Span, event, generation, and tool rows
+										Distinct spans, events, generations, and tools
 									</p>
 								</CardContent>
 							</Card>

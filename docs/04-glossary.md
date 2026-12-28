@@ -12,10 +12,10 @@ The current product name and Licensed Work named by the repository-root BSL 1.1 
 ## Observability
 
 ### Trace
-A request through your agent end-to-end. Top-level observability unit. Schema: `apps/api/src/schemas/traces.ts`.
+A request through your agent end-to-end. A logical Trace is keyed by `(organization_id, project_id, trace_id)`, not by OTLP export. Its identity comes from the preferred root, its time bounds and error status from all retained fragments. `span_rank` is the internal, deterministic root/start/ID/end/summary tie-break on both tables; empty means no recorded rank. Schema: `apps/api/src/schemas/traces.ts`.
 
 ### Observation (preferred over "span")
-One unit of work inside a Trace — one row per OTel span. Schema: `apps/api/src/schemas/traces.ts`. Has a `type`:
+One unit of work inside a Trace. Its logical key adds `observation_id` (OTel span ID) to the Trace key. Retries and conflicting copies count once. Schema: `apps/api/src/schemas/traces.ts`. Has a `type`:
 
 | `type`       | Meaning                          | Detected by (`apps/api/src/db/gen-ai-attrs.ts:78`)                          |
 | ------------ | -------------------------------- | ----------------------------------------------------------------------------- |
@@ -30,8 +30,14 @@ Recognized top-level OpenInference kind enum values survive `all_text` for class
 
 > **Don't say "span" when you mean "observation".** "Span" is reserved for the UI label (the "Spans" tab) and for `observation.type === "span"` specifically.
 
+### Exact discovery
+An authorized, time-bounded live search of canonical Observations and the Traces containing them, not logs or metrics. `observations.discovery` stores allowlisted post-redaction labels from one span and its own resource. Explicit `resource.*` and `attr.*` filters never fall back; normalized session, environment and version prefer span values. An empty array has no discovery coverage. [Contract and historical limits](03-otel-ingest.md#logical-traces-and-exact-discovery).
+
+### Exact Observation lookup
+On REST trace detail, `observation_ids` returns the canonical rows for up to seven OTLP span IDs in that Project and Trace, omitting missing IDs. The singular `observation_id` used by [External scores](api-scores.md) returns one canonical row or `404`. Choose one selector, without a cursor. Neither filters the logical Trace summary. See [trace detail](03-otel-ingest.md#viewing-trace-metadata).
+
 ### Trace cursor
-An opaque `next_cursor` that preserves an endpoint's stable keyset boundary and is not transferable to another endpoint. Trace and Observation list cursors are Project-scoped (`start_time, id`); Trace-detail and detail-SSE cursors are both Project- and trace-scoped (`start_time, observation_id`).
+An opaque `next_cursor` for a live keyset, not a snapshot. List cursors bind endpoint, organization, Project and filters. Traces use `(start_time, trace_id)`; Observations use `(start_time, observation_id, trace_id)`, both descending. Trace-detail and detail-SSE cursors are Project- and trace-scoped (`start_time, observation_id`, ascending).
 
 ### OTLP detail
 The redacted, bounded `Observation.otlp` envelope exposed by authenticated trace detail/SSE and the inspector's Events, Links, Resource and Context tabs. Retains resource/scope context, schema URLs, attributes, status/message, kind, trace state, flags, source dropped counts, span events and links. Span events are embedded evidence, not extra Observation rows. `truncated` reports retention omissions independently of source dropped counts.
@@ -49,7 +55,7 @@ Metric read cursors bind the authorized Organization, canonical Project UUID and
 
 ## Organization usage dashboard
 
-- `/` — authenticated organization homepage. It summarizes retained Trace and Observation rows for all active and archived Projects, with `24h`, `7d`, `30d`, and `90d` UTC ranges. Counts are grouped by `start_time` and are storage-row counts, not unique events or billing values.
+- `/` — authenticated organization homepage. It summarizes distinct retained Traces and Observations for all active and archived Projects, with `24h`, `7d`, `30d`, and `90d` UTC ranges. Counts are grouped by logical start time, not physical rows or billing values.
 - `GET /v1/organization/usage` — authenticated organization-wide aggregate metadata for the dashboard. Organization scope comes only from the authenticated Actor; Admin, User, and Read-only members receive the same aggregate. It does not authorize trace/Observation detail, query, export, or other Project operations. See `docs/03-otel-ingest.md`.
 - **Data through** — the usage response's `to` timestamp, displayed in UTC as the exclusive query range end. It is neither an ingestion watermark nor a last-update timestamp. **Refresh usage** refetches the selected range without navigation.
 
@@ -58,7 +64,7 @@ Metric read cursors bind the authorized Organization, canonical Project UUID and
 - `/observability` — the second sidebar destination, directly after Dashboard, with Traces, Spans, and Logs tabs. The "Spans" tab is really the observations table (all four types mixed); the label is a legacy holdover.
 - `observabilityTabFocus` — browser history state recording the selected tab's focus intent so keyboard selection survives a protected-page remount during URL navigation. It carries no credentials or telemetry.
 - **Observability filters** — URL-backed Trace, Span, and Log filters. Debounced changes retain the current textbox and caret while rows reload; browser Back/Forward restores the saved filter values. The Logs **Body** search label maps to `logs.q` in the UI URL and `filter[q]` in the API.
-- `/observability/traces/$id` — Trace detail: tree of observations + detail panel. Trace and Observation feedback use thumbs-up/down icon buttons with accessible labels and hover titles.
+- `/observability/traces/$id` — Trace detail: metadata, Waterfall or Tree and an Observation inspector. **External scores** beside **Trace** shows only Trace results. Selecting a marked span shows only that Observation’s scores in the inspector, even if it was already selected. **All external scores** opens the combined dialog, where **Open span** focuses the target’s inspector. Trace and Observation feedback use thumbs-up/down icon buttons with accessible labels and hover titles.
 - **Trace timing** — observation start/end times displayed in UTC. Timelines accept public API ISO timestamps ending in `Z` and zone-less ClickHouse UTC timestamps; invalid calendar values remain unavailable rather than being inferred. Bars, elapsed ruler and summary use one relative interval, combining exact source nanoseconds with existing legacy millisecond coordinates without subtracting rounded epoch numbers.
 
 ## Prompt UI
@@ -134,7 +140,10 @@ Metric read cursors bind the authorized Organization, canonical Project UUID and
 - **Experiment** — project-scoped compatibility view over an Evaluation Run's linked execution record. New starts require a JSON body with `project_id`, `dataset_id`, Evaluation identity/version, and idempotency key; they admit an immutable Run before tasks are queued and expose no mutable execution configuration in Experiment responses. Pre-version rows remain visibly `legacy_unversioned` rather than being assigned a fabricated historical snapshot. Claim, provider execution, persistence, tracing, completion, and restart recovery require the durable requesting Actor to retain execute access; unbound historical runs are cancelled. Retained `POST /v1/experiments` is body-scoped; list/detail/results/summary/events/cancel compatibility aliases require `?project_id=<UUID>`.
 - **Legacy experiment item-link quarantine** — content-free PostgreSQL record of a historical task or result whose mutable `dataset_item_id` belongs to a different Project than its Experiment. Migration `0064_legacy_dataset_item_project_scope.sql` quarantines and removes the unsafe link, cancels affected active work, and prevents new cross-Project legacy links with composite foreign keys.
 - **Benchmark suite** — project-scoped, longitudinal evaluation definition backed by a grounded golden Dataset whose items all provide expected outputs. Each run records its model/prompt label and ranks against prior runs. API: `/v1/benchmarks`.
-- **Score** — numeric measurement on a trace or experiment item, keyed by `name`.
+- **Score** — named result of a check. Its source determines what it means: a managed evaluator result, an external score and human Feedback are separate evidence.
+- **External score** — immutable numeric, boolean or categorical result reported by a product Actor for a Trace or one Observation in it. `POST /v1/scores` records the writer's evaluator name/version claim, target and value in `api_scores`, with server-set `writer_id`, `source: "api"` and `created_at`. `GET /v1/scores` and `GET /v1/scores/{id}` read within one active Project. See the [Scores API guide](api-scores.md).
+- **External score presence** — `GET /v1/scores/targets/presence` checks one Trace and up to 100 requested Observations in one active Project. `trace_has_scores` refers only to the Trace itself; `observation_ids` lists only requested spans with their own external scores. Neither field describes quality or telemetry availability.
+- **Externally reported trial result** — planned evidence about a particular attempt in an external run. A standalone external score is not a trial measurement, a managed Evaluation Run result or a release decision.
 - **Feedback** — immutable `human.feedback` Score plus mutable project-scoped review state; one new signal per authenticated durable Actor and trace or Observation. Historical unknown authors remain unknown. Negative `new` feedback appears in `/feedback` Needs review. Promotion appends a provenance-linked Dataset draft item rather than mutating a published Dataset. API: `/v1/feedback`; `/v1/feedback/mine` reads the current Actor's exact target.
 - **Governance policy version** — immutable project-scoped retention and ingress-redaction configuration. Each Project receives an audited automatically approved 30/90/90, no-redaction baseline; later Project-specific versions still require approval, and equivalent content is hash-idempotent. API/UI: `apps/api/src/routes/governance.ts`, `infra/db/migrations/0105_governance_policy_defaults.sql`, `/governance`.
 - **Retention run** — one bounded, project-scoped application of an approved governance policy. Metric batches budget physical rows, can split repeated point-ID groups, and report observed expired-row removals under the Project write fence. Its stored evidence has IDs, safe counts, status, and timings only; it never includes deleted source data. Summaries are available through `/v1/governance/retention/runs` and `/governance`. See `infra/db/migrations/0029_governance_policies.sql`.

@@ -13,7 +13,12 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 HARNESS = ROOT / "infra/scripts/test-otlp-sdk-integration.sh"
-SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics")
+SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "scores-roundtrip")
+
+
+def required_source(suite):
+    prefix = "" if suite == "scores-roundtrip" else "otlp-"
+    return f"./tests/integration/{prefix}{suite}.test.ts"
 
 FAKE_DOCKER = r'''#!/usr/bin/env python3
 import json
@@ -141,6 +146,12 @@ if "compose" in args:
         extra_cases = {
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
                          "ClickHouse upgrade/replay preserves legacy rows without invented nanos; fresh schema matches",
+                         "logical trace: child, identical retry, then root",
+                         "bounded discovery: only matching canonical spans in one resource context",
+                         "equal starts, conflicts and retries stay distinct across traces, Projects and organizations",
+                         "live discovery rechecks canonical winners, typed labels and redaction",
+                         "discovery survives scoped physical restore and follows whole-trace and Project deletion",
+                         "discovery prunes unrelated histories on both list and total queries",
                          *[f"official {transport} SDK fidelity, exact nanos, redaction={redaction}, retry and authenticated tenant denial"
                            for transport in ("http", "grpc") for redaction in ("false", "true")],
                          "bounded JSON detail preserves counts, precision and every continuation page",
@@ -168,6 +179,13 @@ if "compose" in args:
                         "official protobuf metadata is retained/redacted through HTTP and gRPC rather than silently dropped",
                         *[f"official Python SDK {transport} exporter succeeds only after metrics are stored and readable"
                           for transport in ("http", "grpc")]],
+            "scores-roundtrip": ["a lost response is replayable after expiry; neither conflicts nor retries need live telemetry",
+                                 "concurrent first writers serialize exact replay and conflicting category",
+                                 "Project and Actor isolate idempotency; a valid OTLP bearer has no score capability",
+                                 "authorization first: insert holds the writer role until commit, then even replay is denied",
+                                 "archive during target lookup: no Project/role lock retained and final authorization denies insert",
+                                 "demotion during target lookup: no Project/role lock retained and final authorization denies insert",
+                                 "permanent deletion clears only the deleted Project, with no feedback or audit content"],
         }
         names = extra_cases.get(suite_name, names)
         for transport in ("http", "grpc"):
@@ -459,7 +477,7 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
         calls = self.required_test_calls(state)
         self.assertEqual(len(calls), len(SUITES))
         for suite, call in zip(SUITES, calls):
-            self.assertIn(f"./tests/integration/otlp-{suite}.test.ts", call)
+            self.assertIn(required_source(suite), call)
             self.assertIn(f"Verified required OTLP {suite} cases", stdout)
         for call in calls:
             environment = call[call.index("env") + 1:call.index("bun")]
@@ -487,7 +505,7 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
                     code, _, _, state = self.run_harness(f"required_{failure}_{suite}")
                     self.assertNotEqual(code, 0)
                     calls = self.required_test_calls(state)
-                    self.assertTrue(any(f"./tests/integration/otlp-{suite}.test.ts" in call for call in calls))
+                    self.assertTrue(any(required_source(suite) in call for call in calls))
                     self.assertFalse(any("port" in call for call in state["calls"]), "must reject before later SDK work")
                     self.assertEqual(state["resources"], [], "all and only owned resources must be cleaned")
                     self.assertFalse(any(call[:2] == ["volume", "rm"] for call in state["calls"]))

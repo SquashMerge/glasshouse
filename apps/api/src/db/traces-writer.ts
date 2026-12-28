@@ -5,11 +5,14 @@ import { observationToInsertRow } from "./observation-row.js";
 import { boundText } from "./trace-payload-bounds.js";
 
 export type TenantScopedTrace = NormalizedTrace & {
+	span_rank?: string;
 	organization_id: string;
 	project_id: string;
 };
 
 export type TenantScopedObservation = NormalizedObservation & {
+	span_rank?: string;
+	discovery?: string[];
 	organization_id: string;
 	project_id: string;
 };
@@ -23,6 +26,7 @@ function traceToRow(t: TenantScopedTrace): ClickHouseRow {
 	const output = boundText(t.output_text);
 	return {
 		trace_id: t.trace_id,
+		span_rank: t.span_rank ?? "",
 		organization_id: t.organization_id,
 		project_id: t.project_id,
 		name: t.name,

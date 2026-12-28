@@ -33,23 +33,30 @@ export function labelFor(range: TimeRange): string {
 	return "Custom";
 }
 
-export function toApiParams(range: TimeRange): {
+export function toApiParams(
+	range: TimeRange,
+	precision: "seconds" | "milliseconds" = "seconds",
+): {
 	time_from?: string;
 	time_to?: string;
 } {
 	if (range.kind === "all") return {};
+	const format =
+		precision === "milliseconds"
+			? (d: Date) => d.toISOString()
+			: toClickhouseDatetime;
 	if (range.kind === "last") {
 		const now = new Date();
 		const from = new Date(now.getTime() - range.minutes * 60_000);
 		return {
-			time_from: toClickhouseDatetime(from),
-			time_to: toClickhouseDatetime(now),
+			time_from: format(from),
+			time_to: format(now),
 		};
 	}
 	if (!isTimeRangeValid(range)) return {};
 	return {
-		time_from: fromDatetimeLocal(range.from),
-		time_to: fromDatetimeLocal(range.to),
+		time_from: format(new Date(range.from)),
+		time_to: format(new Date(range.to)),
 	};
 }
 
@@ -66,13 +73,6 @@ export function timeRangeError(range: TimeRange): string | null {
 
 export function isTimeRangeValid(range: TimeRange): boolean {
 	return timeRangeError(range) === null;
-}
-
-function fromDatetimeLocal(v: string): string {
-	if (!v) return "";
-	const d = new Date(v);
-	if (Number.isNaN(d.getTime())) return "";
-	return toClickhouseDatetime(d);
 }
 
 function toClickhouseDatetime(d: Date): string {

@@ -122,7 +122,7 @@ describe("legacy pre-0006 trace payload upgrade", () => {
 					duration_ms: null,
 					status: "ok",
 					user_id: "",
-					session_id: "",
+					session_id: "legacy-session",
 					agent_id: "",
 					agent_version: "",
 					env: "test",
@@ -209,6 +209,26 @@ describe("legacy pre-0006 trace payload upgrade", () => {
 		);
 		const rawDetail = await detail.text();
 		expect(detail.status).toBe(200);
+		expect(JSON.parse(rawDetail).trace).toMatchObject({
+			session_id: "legacy-session",
+			start_time_unix_nano: null,
+			end_time_unix_nano: null,
+			duration_nano: null,
+			duration_ms: null,
+		});
+		const params = new URLSearchParams({
+			project_id: projectId,
+			"filter[time.from]": "2026-09-13T00:00:00Z",
+			"filter[time.to]": "2026-09-13T01:00:00Z",
+			"filter[session_id]": "legacy-session",
+		});
+		for (const endpoint of ["traces", "observations"]) {
+			const result = await fetch(`${baseUrl}/v1/${endpoint}?${params}`, {
+				headers: { authorization },
+			});
+			expect(result.status).toBe(200);
+			expect((await result.json()).total).toBe(0);
+		}
 		expect(encoder.encode(rawDetail).byteLength).toBeLessThanOrEqual(
 			MAX_TRACE_RESPONSE_BYTES,
 		);

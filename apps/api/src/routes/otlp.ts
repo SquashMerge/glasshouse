@@ -13,6 +13,7 @@ import {
 	OtlpWireResponse,
 } from "../schemas/otlp.js";
 import { normalizeSpan, resourceProjectId } from "../db/gen-ai-attrs.js";
+import { discoveryTokens } from "../db/trace-discovery.js";
 import { promptProvenanceFromAttributes } from "../db/observation-metadata.js";
 import {
 	policyRedactionOptions,
@@ -465,7 +466,7 @@ function isGzipLimitError(cause: unknown): boolean {
 
 type AggregatedTrace = {
 	trace: TenantScopedTrace;
-	isRoot: boolean;
+	rank: string;
 };
 
 class OtlpConflictError extends Error {}
@@ -571,7 +572,11 @@ export function createOtlpIngestHandler(
 										true,
 									),
 								};
-								const normalized = normalizeSpan(span, [], tenant.projectId);
+								const normalized = normalizeSpan(
+									span,
+									resourceAttributes,
+									tenant.projectId,
+								);
 								const trace: TenantScopedTrace = {
 									...normalized.trace,
 									organization_id: tenant.organizationId,
@@ -673,16 +678,22 @@ export function createOtlpIngestHandler(
 								observation.metadata = boundObservationMetadata(
 									redactMetadata(observation.metadata, redaction),
 								);
-								const isRoot = observation.parent_observation_id === null;
+								observation.discovery = redaction.redactInput
+									? []
+									: discoveryTokens(trace, span.attributes, resourceAttributes);
+								const rank = spanRank(trace, observation);
 								traces.set(
 									trace.trace_id,
-									aggregateTrace(existingTrace, trace, isRoot),
+									aggregateTrace(existingTrace, trace, rank),
 								);
-								observations.push(observation);
+								observations.push({ ...observation, span_rank: rank });
 							}
 						}
 					}
-					const traceRows = [...traces.values()].map(({ trace }) => trace);
+					const traceRows = [...traces.values()].map(({ trace, rank }) => ({
+						...trace,
+						span_rank: rank,
+					}));
 					const deduplicationTokens = otlpDeduplicationTokens(
 						parsed.wireDigest,
 						tenant,
@@ -711,7 +722,7 @@ export function createOtlpIngestHandler(
 		try {
 			for (const { trace } of traces.values())
 				resolvedDependencies.publishSync("trace.created", { trace });
-			for (const o of observations)
+			for (const { span_rank: _, discovery: _tokens, ...o } of observations)
 				resolvedDependencies.publishSync("observation.created", {
 					observation: o,
 				});
@@ -903,15 +914,30 @@ function redactAnyValueCollection(
 	return { [type]: { values } };
 }
 
+// Use the same bytewise minimum within and across exports. Hash only the
+// bounded, redacted representation, never the original request or retry token.
+function spanRank(
+	trace: TenantScopedTrace,
+	observation: TenantScopedObservation,
+) {
+	const root = observation.parent_observation_id ? "1" : "0";
+	const start = trace.start_time_unix_nano!.padStart(20, "0");
+	const end = (18446744073709551615n - BigInt(trace.end_time_unix_nano ?? 0))
+		.toString()
+		.padStart(20, "0");
+	const tie = createHash("sha256").update(JSON.stringify(trace)).digest("hex");
+	return `${root}${start}${observation.observation_id}${end}${tie}`;
+}
+
 function aggregateTrace(
 	existing: AggregatedTrace | undefined,
 	next: TenantScopedTrace,
-	nextIsRoot: boolean,
+	rank: string,
 ): AggregatedTrace {
-	if (!existing) return { trace: next, isRoot: nextIsRoot };
+	if (!existing) return { trace: next, rank };
 
 	// The root supplies the trace identity; all observations supply timing/status.
-	const identity = nextIsRoot && !existing.isRoot ? next : existing.trace;
+	const identity = rank < existing.rank ? next : existing.trace;
 	const start_time =
 		existing.trace.start_time < next.start_time
 			? existing.trace.start_time
@@ -931,7 +957,7 @@ function aggregateTrace(
 	const durationNano =
 		endNano === null ? null : endNano > startNano ? endNano - startNano : 0n;
 	return {
-		isRoot: existing.isRoot || nextIsRoot,
+		rank: rank < existing.rank ? rank : existing.rank,
 		trace: {
 			...identity,
 			start_time,

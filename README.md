@@ -47,7 +47,7 @@ User message
 
 The LLM call is maybe 30% of the actual behavior. The other 70% is routing, tools, prompts, guardrails, and business logic — all of which change independently and can regress independently.
 
-Most evaluation platforms measure a single LLM call. **Future P4/P5 Glasshouse** is designed to measure the whole agent as one versioned unit after the foundation-first Dataset, Evaluation, identity, and authorization work is complete.
+Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. Full external run imports and comparisons remain in the [roadmap](docs/02-roadmap.md).
 
 ## Planned P4/P5 agent-platform vision (not current behavior)
 
@@ -212,6 +212,20 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:3000/health | Backend health check (public; no auth) |
 | http://localhost:3000/openapi.json | OpenAPI 3.1 JSON document (auth-gated) |
 
+### Find traces from a run
+
+The trace list, detail and usage dashboard count a trace once per Project even when its child and root arrive in separate exports. The root supplies the name; duration covers the complete retained interval. The Spans tab counts the same span ID separately in different traces.
+
+For an authorized Project, use `GET /v1/traces` or `GET /v1/observations` with `project_id`, `filter[resource.bench.run_id]`, `filter[time.from]` and `filter[time.to]` (inclusive UTC, up to seven days). Combine with `filter[session_id]`, `filter[resource.bench.trial_id]` or allowlisted `filter[attr.…]` values to match one observation. Only observations with the requested discovery labels participate. On `413`, narrow the window or add a more selective label. This is a live view: repeat the window and deduplicate after late arrivals. Logs and metrics are outside this discovery contract. See [exact filters and coverage](docs/03-otel-ingest.md#logical-traces-and-exact-discovery).
+
+The [synthetic CLI](infra/scripts/trace-discovery.ts) follows both list cursors without fetching details. On a loopback test API with synthetic Basic credentials in `UI_USERNAME` and `UI_PASSWORD` and `E2E_API_BASE` set to its origin, run:
+
+```sh
+bun --no-env-file infra/scripts/trace-discovery.ts "$GLASSHOUSE_PROJECT_ID" run-1 2026-11-01T00:00:00Z 2026-11-01T01:00:00Z
+```
+
+For a self-contained example in the [isolated devcontainer](.devcontainer/README.md) with system Chromium installed, run `bun run build`, then `cd apps/api && bun --no-env-file tests/fixtures/trace-discovery.ts`. This creates disposable stores, sends a child, retry and root, verifies the CLI and browser, and removes the fixture databases.
+
 ### Optional OTLP/gRPC receiver
 
 Set `OTLP_GRPC_PORT` to enable the native OTLP endpoints at
@@ -346,6 +360,12 @@ export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production"
 ```
 
 The receiver supports OTLP/HTTP JSON and protobuf, plus an optional OTLP/gRPC listener. This is a breaking migration: update clients previously using `/v1/otel/v1/traces`. See [`docs/03-otel-ingest.md`](docs/03-otel-ingest.md) for details and limitations.
+
+### Check an answer and a tool call
+
+Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace and report `correctness` for the answer and `compliant` for the refund-policy Observation. Expand **External scores** beside **Trace** for the whole answer. Select the marked refund-policy row in **Waterfall** or **Tree** to see just that step’s results below the inspector’s details. **All external scores** opens both scopes together.
+
+`POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. External scores describe what your evaluator reported. They are separate from human Feedback and trial measurements in an external run, and do not change managed Evaluation Run gates.
 
 ### Client code generation
 

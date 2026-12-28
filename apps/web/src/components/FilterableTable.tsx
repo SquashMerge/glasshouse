@@ -59,9 +59,9 @@ export interface FilterableTableProps<TRow> {
 	 */
 	filterFields: FilterFieldDef[];
 
-	/** Merged, deduplicated rows for the current view (paginated + streamed). */
+	/** Deduplicated rows for the current view. */
 	items: TRow[];
-	/** Total count to display in the "X of Y" counter (host already adds SSE). */
+	/** Total count to display in the "X of Y" counter. */
 	total: number;
 	isLoading: boolean;
 	isError: Error | null;

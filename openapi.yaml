@@ -8452,6 +8452,207 @@ components:
       required:
         - confirmation
       type: object
+    Score:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        evaluator:
+          additionalProperties: false
+          properties:
+            name:
+              maxLength: 64
+              minLength: 1
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            version:
+              maxLength: 64
+              minLength: 1
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+          required:
+            - name
+            - version
+          type: object
+        id:
+          format: uuid
+          type: string
+        name:
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        project_id:
+          format: uuid
+          type: string
+        source:
+          enum:
+            - api
+          type: string
+        target:
+          $ref: '#/components/schemas/ScoreTarget'
+        value:
+          $ref: '#/components/schemas/ScoreValue'
+        writer_id:
+          format: uuid
+          type: string
+      required:
+        - project_id
+        - target
+        - name
+        - value
+        - evaluator
+        - id
+        - writer_id
+        - source
+        - created_at
+      type: object
+    ScoreCreate:
+      additionalProperties: false
+      properties:
+        evaluator:
+          additionalProperties: false
+          properties:
+            name:
+              maxLength: 64
+              minLength: 1
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            version:
+              maxLength: 64
+              minLength: 1
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+          required:
+            - name
+            - version
+          type: object
+        name:
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        project_id:
+          format: uuid
+          type: string
+        target:
+          $ref: '#/components/schemas/ScoreTarget'
+        value:
+          $ref: '#/components/schemas/ScoreValue'
+      required:
+        - project_id
+        - target
+        - name
+        - value
+        - evaluator
+      type: object
+    ScoreList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/Score'
+          maxItems: 100
+          type: array
+        next_cursor:
+          maxLength: 80
+          minLength: 80
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$
+          type:
+            - string
+            - 'null'
+      required:
+        - items
+        - next_cursor
+      type: object
+    ScorePresence:
+      additionalProperties: false
+      properties:
+        observation_ids:
+          items:
+            pattern: ^[0-9a-f]{16}$
+            type: string
+          maxItems: 100
+          type: array
+        trace_has_scores:
+          type: boolean
+      required:
+        - trace_has_scores
+        - observation_ids
+      type: object
+    ScoreTarget:
+      oneOf:
+        - additionalProperties: false
+          properties:
+            trace_id:
+              pattern: ^[0-9a-f]{32}$
+              type: string
+            type:
+              enum:
+                - trace
+              type: string
+          required:
+            - type
+            - trace_id
+          type: object
+        - additionalProperties: false
+          properties:
+            observation_id:
+              pattern: ^[0-9a-f]{16}$
+              type: string
+            trace_id:
+              pattern: ^[0-9a-f]{32}$
+              type: string
+            type:
+              enum:
+                - observation
+              type: string
+          required:
+            - type
+            - trace_id
+            - observation_id
+          type: object
+    ScoreValue:
+      oneOf:
+        - additionalProperties: false
+          properties:
+            type:
+              enum:
+                - numeric
+              type: string
+            value:
+              type: number
+          required:
+            - type
+            - value
+          type: object
+        - additionalProperties: false
+          properties:
+            type:
+              enum:
+                - boolean
+              type: string
+            value:
+              type: boolean
+          required:
+            - type
+            - value
+          type: object
+        - additionalProperties: false
+          properties:
+            type:
+              enum:
+                - categorical
+              type: string
+            value:
+              maxLength: 64
+              minLength: 1
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+          required:
+            - type
+            - value
+          type: object
     StoredAgentIntrospectionReportV1:
       additionalProperties: false
       properties:
@@ -16609,7 +16810,7 @@ paths:
         - metrics
   /v1/observations:
     get:
-      description: Returns a project-scoped page sorted by start_time DESC, observation_id DESC. limit defaults to 50, accepts zero, and clamps values above 200; malformed, fractional, or negative limits return 400. v1 offset pagination remains supported; use the opaque next_cursor keyset continuation for new clients and do not combine it with a positive offset. The raw UTF-8 JSON body is capped at 256 KiB; a byte-truncated page carries response_truncated and next_cursor. Input and output excerpts are limited to 200 Unicode code points; the retained and excerpt truncation flags distinguish storage clipping from list presentation.
+      description: 'Distinct observations per Project, trace and span, ordered by start_time DESC, observation_id DESC, trace_id DESC. All predicates apply to one canonical observation. env also requires the discovery bounds. Raw UTF-8 JSON capped at 256 KiB; response_truncated and next_cursor preserve continuation. Input/output excerpts: 200 Unicode code points. Session, agent_version, resource.* and attr.* filters require both inclusive UTC observation start bounds at most 7 days apart. At most 6 exact labels including env, case-sensitive strings, no duplicate or unknown parameters. All labels must match the same canonical observation. Normalized session, environment and version prefer the span over its resource; explicit resource/span keys never fall back. Observations without discovery labels are excluded. Discovery is live, not a snapshot: totals may change; restart and deduplicate after late data. Cursors bind scope and filters. ClickHouse limits per discovery query: 10,000 candidate trace IDs per set, 500,000 rows read, 256 MiB read, 10 seconds. On 413 narrow the window or add selective labels.'
       parameters:
         - description: Default 50. Zero is allowed. Values above 200 are clamped to 200; malformed, fractional, or negative values return 400.
           in: query
@@ -16628,12 +16829,152 @@ paths:
             minLength: 1
             type: string
         - in: query
+          name: filter[session_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[agent_version]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[resource.bench.run_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[resource.bench.trial_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.bench.run_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.bench.trial_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.session.id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.gen_ai.operation.name]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.gen_ai.request.model]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.tool.name]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+          in: query
+          name: filter[time.from]
+          required: false
+          schema:
+            description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+            pattern: ^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z| \d\d:\d\d:\d\d(?:\.\d{1,3})?)$
+            type: string
+        - description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+          in: query
+          name: filter[time.to]
+          required: false
+          schema:
+            description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+            pattern: ^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z| \d\d:\d\d:\d\d(?:\.\d{1,3})?)$
+            type: string
+        - in: query
+          name: filter[env]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[agent_id]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[name]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[input_text]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[status]
+          required: false
+          schema:
+            enum:
+              - ok
+              - error
+            type: string
+        - in: query
+          name: filter[duration]
+          required: false
+          schema:
+            maxLength: 32
+            pattern: ^\s*(?:<=|<|>=|>|=)?\s*\d+(?:\.\d+)?\s*$
+            type: string
+        - in: query
           name: project_id
           required: true
           schema:
             format: uuid
             type: string
-        - description: Opaque, project-scoped keyset cursor from next_cursor. Do not combine it with a positive v1 offset.
+        - description: Opaque keyset cursor from next_cursor. Reuse with the same endpoint, organization, Project and filters. Live results; restart on filter changes. Do not combine with a positive v1 offset.
           in: query
           name: cursor
           required: false
@@ -16641,6 +16982,30 @@ paths:
             maxLength: 2048
             minLength: 1
             pattern: ^[A-Za-z0-9_-]+$
+            type: string
+        - in: query
+          name: filter[model]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[trace_id]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[type]
+          required: false
+          schema:
+            enum:
+              - span
+              - event
+              - generation
+              - tool
             type: string
       responses:
         '200':
@@ -16654,7 +17019,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-          description: Invalid pagination parameters
+          description: Invalid filters, discovery window or pagination parameters
         '404':
           content:
             application/json:
@@ -16666,7 +17031,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-          description: A response cannot fit within the raw UTF-8 byte limit
+          description: Response byte limit or discovery read budget exceeded
         '501':
           content:
             application/json:
@@ -16710,7 +17075,7 @@ paths:
         - traces
   /v1/organization/usage:
     get:
-      description: Returns row counts for retained traces and observations across active and archived Projects in the authenticated Organization. Counts use start_time in the selected UTC interval and include aggregate metadata only.
+      description: Counts distinct retained traces and observations per Project across active and archived Projects in the authenticated Organization. Counts use logical start_time in the selected UTC interval and include aggregate metadata only.
       parameters:
         - in: query
           name: range
@@ -19601,9 +19966,292 @@ paths:
       summary: Permanently remove the latest prompt version and restore the previous version
       tags:
         - prompts
+  /v1/scores:
+    get:
+      description: Requires product_read. Exact, case-sensitive filters. trace_id includes Observation scores unless target_type=trace. observation_id requires trace_id. Newest first, then descending score ID. Reuse next_cursor only with the same Project and filters. Live traversal, not a snapshot.
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: query
+          name: trace_id
+          required: false
+          schema:
+            pattern: ^[0-9a-f]{32}$
+            type: string
+        - in: query
+          name: target_type
+          required: false
+          schema:
+            enum:
+              - trace
+              - observation
+            type: string
+        - in: query
+          name: observation_id
+          required: false
+          schema:
+            pattern: ^[0-9a-f]{16}$
+            type: string
+        - in: query
+          name: name
+          required: false
+          schema:
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+        - in: query
+          name: evaluator
+          required: false
+          schema:
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+        - in: query
+          name: evaluator_version
+          required: false
+          schema:
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+        - in: query
+          name: cursor
+          required: false
+          schema:
+            maxLength: 80
+            minLength: 80
+            pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$
+            type: string
+        - description: Page size, 1–100 (default 50)
+          in: query
+          name: limit
+          required: false
+          schema:
+            description: Page size, 1–100 (default 50)
+            pattern: ^(?:[1-9][0-9]?|100)$
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScoreList'
+          description: Score page
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project, operation, target or score unavailable
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: List external scores in an active Project
+      tags:
+        - scores
+    post:
+      description: Requires curation_write in an active Project, not an ingestion credential. Maximum 4096 JSON bytes. A new key requires visible telemetry in that Project, including the exact parent trace for an Observation. Same Actor and Project retries compare the typed request without rechecking telemetry. No metadata or caller-supplied provenance.
+      parameters:
+        - in: header
+          name: idempotency-key
+          required: true
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScoreCreate'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+          description: Identical replay
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+          description: Score recorded
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF verification failed
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project, operation, target or score unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Idempotency key used with a different request
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request too large
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Telemetry lookup unavailable
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Record an external score
+      tags:
+        - scores
+  /v1/scores/targets/presence:
+    get:
+      description: Requires product_read. Returns whether the Trace itself has external scores and only requested Observation IDs with their own scores. Does not check telemetry availability.
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: query
+          name: trace_id
+          required: true
+          schema:
+            pattern: ^[0-9a-f]{32}$
+            type: string
+        - description: Up to 100 distinct comma-separated span IDs. Omit for just the Trace.
+          in: query
+          name: observation_ids
+          required: false
+          schema:
+            description: Up to 100 distinct comma-separated span IDs. Omit for just the Trace.
+            maxLength: 1699
+            pattern: ^[0-9a-f]{16}(?:,[0-9a-f]{16}){0,99}$
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScorePresence'
+          description: Exact external score presence
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project, operation, target or score unavailable
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Check for external scores on a Trace and specified Observations
+      tags:
+        - scores
+  /v1/scores/{id}:
+    get:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Score'
+          description: External score
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project, operation, target or score unavailable
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Get an external score in an active Project
+      tags:
+        - scores
   /v1/traces:
     get:
-      description: Returns a project-scoped page sorted by start_time DESC, trace_id DESC. limit defaults to 50, accepts zero, and clamps values above 200; malformed, fractional, or negative limits return 400. v1 offset pagination remains supported; use the opaque next_cursor keyset continuation for new clients and do not combine it with a positive offset. The raw UTF-8 JSON body is capped at 256 KiB; a byte-truncated page carries response_truncated and next_cursor. Input and output excerpts are limited to 200 Unicode code points; the retained and excerpt truncation flags distinguish storage clipping from list presentation.
+      description: 'One logical trace per Project and trace ID ordered by start_time DESC, trace_id DESC. Root metadata and complete bounds; name/status/duration filter the logical row. Time and env alone filter that row, with discovery they apply to the matching observation. Raw UTF-8 JSON capped at 256 KiB; response_truncated and next_cursor preserve continuation. Input/output excerpts: 200 Unicode code points. Session, agent_version, resource.* and attr.* filters require both inclusive UTC observation start bounds at most 7 days apart. At most 6 exact labels including env, case-sensitive strings, no duplicate or unknown parameters. All labels must match the same canonical observation. Normalized session, environment and version prefer the span over its resource; explicit resource/span keys never fall back. Observations without discovery labels are excluded. Discovery is live, not a snapshot: totals may change; restart and deduplicate after late data. Cursors bind scope and filters. ClickHouse limits per discovery query: 10,000 candidate trace IDs per set, 500,000 rows read, 256 MiB read, 10 seconds. On 413 narrow the window or add selective labels.'
       parameters:
         - description: Default 50. Zero is allowed. Values above 200 are clamped to 200; malformed, fractional, or negative values return 400.
           in: query
@@ -19622,12 +20270,152 @@ paths:
             minLength: 1
             type: string
         - in: query
+          name: filter[session_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[agent_version]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[resource.bench.run_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[resource.bench.trial_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.bench.run_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.bench.trial_id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.session.id]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.gen_ai.operation.name]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.gen_ai.request.model]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[attr.tool.name]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+          in: query
+          name: filter[time.from]
+          required: false
+          schema:
+            description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+            pattern: ^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z| \d\d:\d\d:\d\d(?:\.\d{1,3})?)$
+            type: string
+        - description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+          in: query
+          name: filter[time.to]
+          required: false
+          schema:
+            description: Inclusive UTC start bound, 1970–2299, seconds or up to three fractional digits. ISO Z or legacy space-separated UTC.
+            pattern: ^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z| \d\d:\d\d:\d\d(?:\.\d{1,3})?)$
+            type: string
+        - in: query
+          name: filter[env]
+          required: false
+          schema:
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - in: query
+          name: filter[agent_id]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[name]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[input_text]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[status]
+          required: false
+          schema:
+            enum:
+              - ok
+              - error
+            type: string
+        - in: query
+          name: filter[duration]
+          required: false
+          schema:
+            maxLength: 32
+            pattern: ^\s*(?:<=|<|>=|>|=)?\s*\d+(?:\.\d+)?\s*$
+            type: string
+        - in: query
           name: project_id
           required: true
           schema:
             format: uuid
             type: string
-        - description: Opaque, project-scoped keyset cursor from next_cursor. Do not combine it with a positive v1 offset.
+        - description: Opaque keyset cursor from next_cursor. Reuse with the same endpoint, organization, Project and filters. Live results; restart on filter changes. Do not combine with a positive v1 offset.
           in: query
           name: cursor
           required: false
@@ -19635,6 +20423,20 @@ paths:
             maxLength: 2048
             minLength: 1
             pattern: ^[A-Za-z0-9_-]+$
+            type: string
+        - in: query
+          name: filter[q]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
+            type: string
+        - in: query
+          name: filter[scores]
+          required: false
+          schema:
+            maxLength: 256
+            minLength: 1
             type: string
       responses:
         '200':
@@ -19648,7 +20450,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-          description: Invalid pagination parameters
+          description: Invalid filters, discovery window or pagination parameters
         '404':
           content:
             application/json:
@@ -19660,7 +20462,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-          description: A response cannot fit within the raw UTF-8 byte limit
+          description: Response byte limit or discovery read budget exceeded
         '501':
           content:
             application/json:
@@ -19828,6 +20630,14 @@ paths:
           schema:
             format: uuid
             type: string
+        - description: Return only this canonical retained observation within the requested Project and trace, or 404 if unavailable. Cannot be combined with cursor or observation_ids.
+          in: query
+          name: observation_id
+          required: false
+          schema:
+            description: Return only this canonical retained observation within the requested Project and trace, or 404 if unavailable. Cannot be combined with cursor or observation_ids.
+            pattern: ^[0-9a-f]{16}$
+            type: string
         - description: Opaque, project- and trace-scoped keyset cursor from next_cursor.
           in: query
           name: cursor
@@ -19836,6 +20646,15 @@ paths:
             maxLength: 2048
             minLength: 1
             pattern: ^[A-Za-z0-9_-]+$
+            type: string
+        - description: Exact lookup of 1–7 distinct comma-separated lowercase OTLP span IDs within this trace. Returns matching canonical observations and the complete trace summary. No cursor or observation_id; reduce the batch on 413.
+          in: query
+          name: observation_ids
+          required: false
+          schema:
+            description: Exact lookup of 1–7 distinct comma-separated lowercase OTLP span IDs within this trace. Returns matching canonical observations and the complete trace summary. No cursor or observation_id; reduce the batch on 413.
+            maxLength: 118
+            pattern: ^[0-9a-f]{16}(,[0-9a-f]{16})*$
             type: string
       responses:
         '200':
@@ -19863,7 +20682,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-          description: Missing or invalid project_id
+          description: Invalid Project, cursor or observation selector
         '404':
           content:
             application/json:
@@ -19874,7 +20693,7 @@ paths:
                   message:
                     type: string
                 type: object
-          description: Trace not found
+          description: Trace or requested observation not found
         '413':
           content:
             application/json:
