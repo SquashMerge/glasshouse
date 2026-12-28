@@ -100,7 +100,7 @@ make down
 # Stops the full local stack when finished.
 ```
 
-The dashboard is available at `http://localhost:5173`; API documentation is at `http://localhost:3000/reference` unless ports were changed in `infra/.env`. PostgreSQL, ClickHouse, and Valkey are published on loopback only, so their development ports are not reachable from other hosts by default.
+The dashboard is available at `http://localhost:5173`; API documentation is at `http://localhost:3000/reference` unless ports were changed in `infra/.env`. All development Compose ports default to IPv4 loopback. `API_BIND_ADDRESS` and `WEB_BIND_ADDRESS` in `infra/.env` opt the respective service into a different host interface. `API_PORT` and `WEB_PORT` override only the Compose host ports; the container listeners, health checks, and proxy keep ports 3000 and 5173.
 
 ### Fast local API and frontend iteration
 
@@ -116,6 +116,8 @@ make dev-backend
 make dev-frontend
 # Runs the Vite app on the host and proxies API routes to the local backend.
 ```
+
+`make dev-frontend` binds to `127.0.0.1`. To change it, set `WEB_BIND_ADDRESS` in the shell that starts Vite; this target does not source `infra/.env`.
 
 `make dev-backend` runs both schema systems concurrently before it starts the API watcher. They run once for each explicit `make dev-backend` invocation, not for every watch-triggered source reload. Run either command below only when intentionally applying a single schema system:
 

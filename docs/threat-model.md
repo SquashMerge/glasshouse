@@ -359,7 +359,11 @@ weak required secrets, the development GEPA CLI mode, and the explicit
 development LLM override at startup. These are configuration controls, not a
 replacement for host firewalling, proxy hardening, secret management, or
 backup/restore testing. The local `make dev` Compose path remains development-
-only and is not a production security boundary.
+only and is not a production security boundary. Its published API and dashboard
+ports default to IPv4 loopback, as does the separate `make dev-frontend` Vite
+listener. Bind overrides can expose these development endpoints over plain HTTP;
+do not enable them on untrusted networks. These defaults do not configure the
+separately launched native API (`make dev-backend`).
 
 Production Compose explicitly maps the required Valkey password, deployment
 redaction floor, and Evaluation model/budget envelope into the API environment;

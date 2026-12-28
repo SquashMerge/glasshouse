@@ -170,6 +170,8 @@ bun install --frozen-lockfile
 
 Brings up the full stack (Postgres + ClickHouse + Valkey + Hono API + Vite web) with healthchecks and waits for all services to be ready. Every API start validates PostgreSQL migration filenames, then runs the PostgreSQL and ClickHouse migration runners concurrently and starts serving only after both succeed. PostgreSQL waits for the `node-pg-migrate` advisory lock before applying or verifying migrations, while ClickHouse checksum-verifies changesets before skipping ones it has already applied. ClickHouse schema application is serialized with a PostgreSQL advisory lock, so multiple API instances sharing the same PostgreSQL and ClickHouse instances cannot apply one changeset concurrently.
 
+Development Compose publishes the API and dashboard on `127.0.0.1` by default. Set `API_BIND_ADDRESS` or `WEB_BIND_ADDRESS` in `infra/.env` only when you intend to expose that service on another host interface. `API_PORT` and `WEB_PORT` change the published host ports without changing the container listeners. Development endpoints use plain HTTP; keep them off untrusted networks.
+
 ### Local dev (deps in Docker, api + web via bun)
 
 If you want fast HMR on the api + frontend without rebuilding Docker images on every change, run the data services in Docker and the api + web locally with bun. Open three terminals:
@@ -187,7 +189,7 @@ make dev-frontend
 
 The local api connects to Postgres / ClickHouse / Valkey on `localhost` (the ports docker compose maps to the host). `make dev-backend` runs the same concurrent migration step before starting its watcher, so a fresh `deps-up` stack is migrated automatically. Watch-triggered source reloads do not repeat migrations.
 
-The Vite dev server proxies `/v1/*`, `/openapi.json`, `/reference`, and `/health` to `localhost:3000`.
+The Vite dev server listens on `127.0.0.1` by default and proxies `/v1/*`, `/openapi.json`, `/reference`, and `/health` to `localhost:3000`. Set `WEB_BIND_ADDRESS` in the shell running `make dev-frontend` to opt in to another interface. This does not change how the separately started `make dev-backend` API listens.
 
 Don't run `make dev` and `make deps-up` at the same time — the ports collide.
 
