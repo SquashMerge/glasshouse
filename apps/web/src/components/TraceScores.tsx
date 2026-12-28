@@ -67,12 +67,12 @@ export function ObservationScores({
 	const content = useId();
 	return (
 		<section
-			className="grid grid-cols-[minmax(0,1fr)_auto_2rem] items-center border-t px-4 py-1"
+			className="grid grid-cols-[minmax(0,1fr)_auto_2rem] items-center gap-x-1 border-t px-3 py-1 sm:px-4"
 			aria-labelledby={label}
 		>
 			<label
 				htmlFor={label}
-				className="col-start-1 row-start-1 flex min-h-11 cursor-pointer items-center px-2 text-sm font-medium"
+				className="col-start-1 row-start-1 flex min-h-11 cursor-pointer items-center pl-1 text-xs font-medium sm:pl-2 sm:text-sm"
 			>
 				<span>External scores</span>
 			</label>
@@ -312,7 +312,8 @@ function ScoreResults({
 			size="sm"
 			className={cn(
 				"min-h-9 px-2!",
-				observationContentId && "col-start-2 row-start-1 text-muted-foreground",
+				observationContentId &&
+					"col-start-2 row-start-1 text-muted-foreground max-sm:gap-1.5 max-sm:px-1.5!",
 			)}
 			aria-disabled={scores.isFetching || lookup?.status === "loading"}
 			onClick={() => {

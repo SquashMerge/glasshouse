@@ -655,6 +655,16 @@ test("a support response and its refund check have external scores independent o
 		);
 		expect(labelBox!.x + labelBox!.width).toBeLessThan(refreshBox!.x);
 		expect(refreshBox!.x + refreshBox!.width).toBeLessThan(chevronBox!.x);
+		if (width >= 375) {
+			expect(
+				await spanLabel.evaluate((element) => {
+					const labelText = document.createRange();
+					labelText.selectNodeContents(element);
+					return labelText.getClientRects().length;
+				}),
+				`External scores label wraps at ${width}px`,
+			).toBe(1);
+		}
 		if (width === 375) {
 			await disclosure.focus();
 			await page.keyboard.press("Tab");
