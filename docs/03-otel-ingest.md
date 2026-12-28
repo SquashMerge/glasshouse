@@ -172,7 +172,7 @@ The detail header uses the logical Trace's name, status, start and duration, eve
 
 Live detail coalesces updates into one scoped lookup per burst, without advancing the user's cursor. After a partial snapshot, even a previously unseen ID may be an off-page retry, so the UI waits for the retained winner. With a complete snapshot, new IDs can appear immediately.
 
-On resume or reconnect, a complete snapshot replaces all loaded Observations. A partial snapshot supplies a fresh cursor. Glasshouse rechecks loaded rows outside that snapshot together with pending updates in one lookup of up to seven IDs. Those rows may be stale until the check finishes. If the set is too large or verification fails, use **Refresh** to discard the stale rows and cursor and start again at the first page, then load any later pages you need.
+On resume or reconnect, a complete snapshot replaces all loaded Observations. A partial snapshot supplies a fresh cursor. Glasshouse rechecks loaded rows outside that snapshot together with pending updates in one lookup of up to seven IDs. Those rows may be stale until the check finishes. If the set is too large or verification fails, use **Refresh** at the top right of the trace card, next to **Stream**, to discard the stale rows and cursor and start again at the first page. Then load any later pages you need.
 
 When the window regains focus, trace detail is hidden while Glasshouse rechecks your session and Project access. If you return to the same identity and Project, your selected Observation and unsent feedback stay in the page. Changing identity or Project, losing Project access, or reloading the page discards those drafts.
 

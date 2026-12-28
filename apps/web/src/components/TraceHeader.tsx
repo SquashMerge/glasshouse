@@ -172,30 +172,49 @@ export function TraceHeader({
 			className="space-y-2 rounded-lg border bg-card p-3 sm:space-y-3 sm:p-4"
 			data-testid="trace-header"
 		>
-			<div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
-				<div className="min-w-0 space-y-1">
-					<div className="flex min-h-6 items-center gap-2 text-xs font-medium text-muted-foreground">
-						Trace
-						{traceScores && (
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-3">
+				<div className="flex min-h-6 items-center gap-2 text-xs font-medium text-muted-foreground">
+					Trace
+					{traceScores && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							className="h-6! gap-1! px-1!"
+							aria-label="Trace external scores"
+							aria-controls={scoresId}
+							aria-expanded={scoresOpen}
+							onClick={() => setScoresOpen((open) => !open)}
+						>
+							<LuListChecks aria-hidden="true" className="size-3.5" />
+							External scores
+							<LuChevronDown
+								aria-hidden="true"
+								className={cn("size-3", scoresOpen && "rotate-180")}
+							/>
+						</Button>
+					)}
+				</div>
+				{(streamControl || onRefresh) && (
+					<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-2">
+						{streamControl}
+						{onRefresh && (
 							<Button
 								type="button"
-								variant="ghost"
+								variant="outline"
 								size="sm"
-								className="h-6! gap-1! px-1!"
-								aria-label="Trace external scores"
-								aria-controls={scoresId}
-								aria-expanded={scoresOpen}
-								onClick={() => setScoresOpen((open) => !open)}
+								onClick={onRefresh}
+								data-testid="refresh-trace"
 							>
-								<LuListChecks aria-hidden="true" className="size-3.5" />
-								External scores
-								<LuChevronDown
-									aria-hidden="true"
-									className={cn("size-3", scoresOpen && "rotate-180")}
-								/>
+								<LuRefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+								Refresh
 							</Button>
 						)}
 					</div>
+				)}
+			</div>
+			<div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1 sm:gap-3">
+				<div className="min-w-0 space-y-1">
 					<h1
 						className="truncate text-lg font-semibold"
 						data-testid="trace-name"
@@ -235,21 +254,8 @@ export function TraceHeader({
 						</span>
 					</div>
 				</div>
-				<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-2">
+				<div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 sm:gap-2 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-2">
 					{actions}
-					{streamControl}
-					{onRefresh && (
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							onClick={onRefresh}
-							data-testid="refresh-trace"
-						>
-							<LuRefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-							Refresh
-						</Button>
-					)}
 					<Button
 						type="button"
 						variant="outline"

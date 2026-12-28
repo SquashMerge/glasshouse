@@ -751,7 +751,7 @@ function TraceDetailPageContent({
 				streamControl={
 					<StreamToggle
 						sse={stream}
-						className="max-w-full max-sm:[&>button]:gap-1 max-sm:[&>button>span:last-child]:min-w-0"
+						className="max-w-full max-sm:[&>button]:grid max-sm:[&>button]:grid-cols-[auto_auto_auto] max-sm:[&>button]:gap-x-1 max-sm:[&>button]:gap-y-0 max-sm:[&>button]:px-1.5 max-sm:[&>button>span:last-child]:col-span-full max-sm:[&>button>span:last-child]:min-w-0 max-sm:[&>button>span:last-child]:text-center"
 					/>
 				}
 				actions={
