@@ -142,6 +142,20 @@ const evaluationsRoute = createRoute({
 		"EvaluationsPage",
 	),
 });
+const externalEvaluations = lazyRouteComponent(
+	() => import("./routes/evaluations"),
+	"ExternalEvaluationsPage",
+);
+const externalRunsRoute = createRoute({
+	getParentRoute: () => protectedRoute,
+	path: "/evaluations/external",
+	component: externalEvaluations,
+});
+const externalRunRoute = createRoute({
+	getParentRoute: () => protectedRoute,
+	path: "/evaluations/external/$runId",
+	component: externalEvaluations,
+});
 const evaluationDetailRoute = createRoute({
 	getParentRoute: () => protectedRoute,
 	path: "/evaluation-definitions/$slug",
@@ -240,6 +254,8 @@ const router = createRouter({
 			datasetsRoute,
 			datasetDetailRoute,
 			evaluationsRoute,
+			externalRunsRoute,
+			externalRunRoute,
 			evaluationDetailRoute,
 			evaluationRunDetailRoute,
 			feedbackRoute,

@@ -187,7 +187,7 @@ vi.mock("../../src/components/ProjectProvider", () => ({
 // We mock `@tanstack/react-router` so we can supply our own `useParams` /
 // `useLocation` values without standing up a real router instance.
 let __params: { id: string } = { id: VALID_ID };
-let __location: { searchStr: string } = { searchStr: "" };
+let __location = { searchStr: "", state: { __TSR_key: "initial" } };
 
 vi.mock("@tanstack/react-router", async () => {
 	const actual = await vi.importActual<typeof import("@tanstack/react-router")>(
@@ -208,9 +208,12 @@ vi.mock("@tanstack/react-router", async () => {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function setRoute(id: string, span?: string): void {
+function setRoute(id: string, span?: string, key = "initial"): void {
 	__params = { id };
-	__location = { searchStr: span ? `?span=${span}` : "" };
+	__location = {
+		searchStr: span ? `?span=${span}` : "",
+		state: { __TSR_key: key },
+	};
 }
 
 function makeObservation(
@@ -1313,6 +1316,115 @@ describe("TraceDetailPage — invalid id gate", () => {
 });
 
 describe("TraceDetailPage — ?span= deep-link", () => {
+	const rootId = "a".repeat(16);
+	const childId = "9345678901234567";
+	const root = makeObservation({ observation_id: rootId });
+	const child = makeObservation({
+		observation_id: childId,
+		parent_observation_id: rootId,
+		name: "reported child",
+	});
+
+	function expectSelection(id: string) {
+		expect(screen.getByRole("treeitem", { selected: true })).toHaveAttribute(
+			"data-observation-id",
+			id,
+		);
+		expect(screen.getByTestId("observation-detail")).toHaveAttribute(
+			"data-observation-id",
+			id,
+		);
+	}
+
+	it("selects a later page once, preserves user selection on updates and re-arms on navigation", async () => {
+		selectedProjectId = PROJECT_ID;
+		const span = `%22${childId}%22`;
+		const { rerender } = renderAt(VALID_ID, span);
+		const callbacks = handleByTraceId.get(VALID_ID)!.callbacks!;
+		await act(async () => {
+			callbacks.onSnapshot({
+				observations: [root],
+				snapshot_truncated: true,
+				next_cursor: "later-page",
+			});
+		});
+		expectSelection(rootId);
+		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			trace: { trace_id: VALID_ID } as TraceRow,
+			observations: [child as unknown as ObservationRow],
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "Load remaining observations" }),
+		);
+		await waitFor(() => expectSelection(childId));
+		expect(mockedGetTraceDetail).toHaveBeenCalledExactlyOnceWith(VALID_ID, {
+			project_id: PROJECT_ID,
+			cursor: "later-page",
+			signal: expect.any(AbortSignal),
+		});
+
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("button", { name: "Select root waterfall bar" }),
+			);
+		});
+		expectSelection(rootId);
+		await act(async () => callbacks.onObservation({ observation: child }));
+		expectSelection(rootId);
+
+		async function visit(target: string, key: string) {
+			setRoute(VALID_ID, target, key);
+			await act(async () => rerender(<TraceDetailPage />));
+		}
+		await visit(span, "new-entry");
+		expectSelection(childId);
+		await visit(rootId, "root");
+		expectSelection(rootId);
+		await visit(span, "new-entry");
+		expectSelection(childId);
+	});
+
+	it("lets a user choice supersede a pending link only in the current Project", async () => {
+		selectedProjectId = PROJECT_ID;
+		const { rerender } = renderAt(VALID_ID, childId);
+		const callbacks = handleByTraceId.get(VALID_ID)!.callbacks!;
+		await act(async () => callbacks.onSnapshot({ observations: [root] }));
+		fireEvent.click(screen.getByRole("treeitem"));
+		await act(async () => callbacks.onObservation({ observation: child }));
+		expectSelection(rootId);
+
+		selectedProjectId = OTHER_PROJECT_ID;
+		rerender(<TraceDetailPage />);
+		expect(projectIdByTraceId.get(VALID_ID)).toBe(OTHER_PROJECT_ID);
+		expect(screen.queryByRole("treeitem")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("observation-detail")).not.toBeInTheDocument();
+		await act(async () => {
+			handleByTraceId.get(VALID_ID)!.callbacks!.onSnapshot({
+				observations: [root, child],
+			});
+		});
+		expectSelection(childId);
+	});
+
+	it("falls back to the root if a complete reconnect snapshot replaces the linked live row", async () => {
+		selectedProjectId = PROJECT_ID;
+		renderAt(VALID_ID, childId);
+		const callbacks = handleByTraceId.get(VALID_ID)!.callbacks!;
+		await act(async () => callbacks.onObservation({ observation: child }));
+		expect(screen.queryByRole("treeitem")).not.toBeInTheDocument();
+		await act(async () => {
+			callbacks.onSnapshot({ observations: [root] });
+			callbacks.onObservation({ observation: child });
+		});
+		expectSelection(childId);
+		await act(async () => callbacks.onSnapshot({ observations: [root] }));
+		expectSelection(rootId);
+		await act(async () => callbacks.onObservation({ observation: child }));
+		expect(screen.getAllByRole("treeitem")).toHaveLength(2);
+		expectSelection(rootId);
+	});
+
 	it("auto-selects the observation whose id matches ?span= once the snapshot arrives", async () => {
 		// The spans-tab row click navigates with `?span=<observation_id>`.
 		// The trace detail page resolves it to the matching observation via a

@@ -134,6 +134,7 @@ export function TraceDetailPage() {
 			key={`${id}:${projectId ?? ""}`}
 			id={id}
 			searchStr={location.searchStr}
+			navigationKey={location.state?.__TSR_key}
 			projectId={projectId}
 			suspended={suspended}
 			canCurate={canCurate}
@@ -144,21 +145,24 @@ export function TraceDetailPage() {
 function TraceDetailPageContent({
 	id,
 	searchStr,
+	navigationKey,
 	projectId: selectedProjectId,
 	suspended,
 	canCurate,
 }: {
 	id: string;
 	searchStr: string;
+	navigationKey: string | undefined;
 	projectId: string | null;
 	suspended: boolean;
 	canCurate: boolean;
 }) {
 	const projectId = suspended ? null : selectedProjectId;
-	const spanDeepLink = React.useMemo(
-		() => new URLSearchParams(searchStr).get("span"),
-		[searchStr],
-	);
+	const spanDeepLink = React.useMemo(() => {
+		const span = new URLSearchParams(searchStr).get("span");
+		// TanStack quotes numeric-looking string IDs to preserve them as strings.
+		return span?.replace(/^"([a-f0-9]{16})"$/, "$1") ?? null;
+	}, [searchStr]);
 	const validId = TRACE_ID_REGEX.test(id);
 	const [model, setModel] = React.useState<TraceModel<TraceRow>>(() =>
 		createTraceModel<TraceRow>({ observations: [] }),
@@ -320,13 +324,14 @@ function TraceDetailPageContent({
 		if (suspended) cancelLookup();
 	}, [suspended, cancelLookup]);
 
+	// A new history entry can target the same span. Live updates must not re-arm it.
 	React.useLayoutEffect(() => {
 		pendingSpan.current = spanDeepLink;
 		setScoreSelection(null);
 		returnToScores.current = false;
 		setLookup(null);
 		return () => lookupController.current?.abort();
-	}, [spanDeepLink]);
+	}, [navigationKey, spanDeepLink]);
 
 	React.useLayoutEffect(() => {
 		if (!focusInspectorVersion) return;
@@ -611,6 +616,7 @@ function TraceDetailPageContent({
 		[model],
 	);
 
+	// A fallback leaves the link pending for later pages; an explicit choice wins.
 	React.useEffect(() => {
 		if (observations.length === 0) {
 			setSelectedObservationId(null);
@@ -634,7 +640,7 @@ function TraceDetailPageContent({
 			observations.find((observation) => !observation.parent_observation_id) ??
 			observations[0];
 		setSelectedObservationId(root?.observation_id ?? null);
-	}, [observations, model, selectedObservationId, spanDeepLink]);
+	}, [navigationKey, observations, model, selectedObservationId, spanDeepLink]);
 
 	const selectedObservation = selectedObservationId
 		? (model.observationsById.get(selectedObservationId) ?? null)

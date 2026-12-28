@@ -88,6 +88,7 @@ import {
 	putAgentIntrospectionRoute,
 } from "./routes/agent-introspection.js";
 import { agentIntrospectionValidationCategory } from "./schemas/agent-introspection.js";
+import { externalEvaluationRoutes } from "./routes/external-evaluation-runs.js";
 import {
 	createEvaluationGateApprovalRoute,
 	getEvaluationGateApprovalRoute,
@@ -476,6 +477,8 @@ register(retryEvaluationRunRoute, handleRetryEvaluationRun);
 register(getEvaluationRunEventsRoute, handleGetEvaluationRunEvents);
 register(putAgentIntrospectionRoute, handlePutAgentIntrospection);
 register(getAgentIntrospectionRoute, handleGetAgentIntrospection);
+for (const [route, handler] of externalEvaluationRoutes)
+	register(route, handler);
 
 register(createEvaluationGateApprovalRoute, handleCreateEvaluationGateApproval);
 register(listEvaluationGateApprovalsRoute, handleListEvaluationGateApprovals);

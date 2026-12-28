@@ -638,6 +638,138 @@ export async function getEvaluationGateRun(input: {
 		"getEvaluationGateRun",
 	);
 }
+
+export interface ExternalRunSummary {
+	id: string;
+	project_id: string;
+	source: "client_reported";
+	reported_by_actor_id: string;
+	predecessor_id: string | null;
+	created_at: string;
+	sealed_at: string | null;
+	sealed_by_actor_id: string | null;
+	state: "uploading" | "sealed_complete" | "sealed_partial";
+	coverage: {
+		planned: number;
+		observed: number;
+		eligible: number;
+		excluded: number;
+		missing: number;
+		failed: number;
+		unavailable: number;
+	};
+	manifest: {
+		version: "external.v1";
+		runner: string;
+		scorer: string;
+		host: string;
+		model: string;
+		options: string;
+		corpus: string;
+		revision: string;
+		protocol: string;
+		arms: { arm: string; build: string }[];
+	};
+}
+
+export type ExternalScore = { name: string } & (
+	| { type: "numeric"; value: number; unit?: string }
+	| { type: "boolean"; value: boolean }
+	| { type: "categorical"; value: string }
+);
+
+interface ExternalCell {
+	item_key: string;
+	arm: string;
+	trial_index: number;
+}
+
+export interface ExternalAttempt extends ExternalCell {
+	id: string;
+	batch_id: string;
+	attempt_index: number;
+	received_at: string;
+	reported_by_actor_id: string;
+	outcome: "measured" | "failed" | "excluded" | "unavailable";
+	scores: ExternalScore[];
+	trace: { trace_id: string; observation_id?: string } | null;
+}
+
+export interface ExternalTrial extends ExternalCell {
+	category: string;
+	latest_attempt_index: number | null;
+	attempts: ExternalAttempt[];
+}
+
+const externalRoot = "/v1/external-evaluation-runs";
+function externalPage(projectId: string, cursor?: string) {
+	const params = new URLSearchParams({ project_id: projectId, limit: "6" });
+	if (cursor) params.set("cursor", cursor);
+	return params;
+}
+
+export async function listExternalRuns(
+	projectId: string,
+	cursor: string | undefined,
+	signal: AbortSignal,
+) {
+	const page = await responseJson<{
+		items: ExternalRunSummary[];
+		next_cursor: string | null;
+	}>(
+		await authedFetch(`${externalRoot}?${externalPage(projectId, cursor)}`, {
+			signal,
+		}),
+		"listExternalRuns",
+	);
+	if (page.items.some((run) => run.project_id !== projectId))
+		throw new Error("Unexpected project");
+	return page;
+}
+
+// The detail response also includes all item and metric definitions. Use the
+// pinned summary fields here and read categories and scores from bounded trials.
+export async function getExternalRun(
+	projectId: string,
+	runId: string,
+	signal: AbortSignal,
+) {
+	const query = new URLSearchParams({ project_id: projectId });
+	const run = await responseJson<ExternalRunSummary>(
+		await authedFetch(`${externalRoot}/${encodeURIComponent(runId)}?${query}`, {
+			signal,
+		}),
+		"getExternalRun",
+	);
+	if (run.project_id !== projectId || run.id !== runId)
+		throw new Error("Unexpected run");
+	return run;
+}
+
+export async function listExternalTrials(
+	projectId: string,
+	runId: string,
+	cursor: string | undefined,
+	signal: AbortSignal,
+) {
+	const page = await responseJson<
+		Pick<ExternalRunSummary, "project_id" | "state" | "coverage"> & {
+			run_id: string;
+			items: ExternalTrial[];
+			next_cursor: string | null;
+		}
+	>(
+		await authedFetch(
+			`${externalRoot}/${encodeURIComponent(runId)}/trials?${externalPage(projectId, cursor)}`,
+			{ signal },
+		),
+		"listExternalTrials",
+	);
+	if (page.project_id !== projectId || page.run_id !== runId)
+		throw new Error("Unexpected trial page");
+	return page;
+}
+
 export interface EvaluationRun {
 	id: string;
 	organization_id: string;

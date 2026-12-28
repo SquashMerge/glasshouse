@@ -182,15 +182,15 @@ require_private_test_stack() {
 
 run_required_regressions() {
   local suite test_file
-  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics scores-roundtrip; do
+  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics scores-roundtrip external-results; do
     if ! require_private_test_stack; then
       printf '%s\n' 'OTLP SDK harness test stack ownership or network is unproven; refusing test execution.' >&2
       return 1
     fi
-    test_file="./tests/integration/otlp-${suite}.test.ts"
-    if [[ "$suite" == "scores-roundtrip" ]]; then
-      test_file="./tests/integration/scores-roundtrip.test.ts"
-    fi
+    case "$suite" in
+      scores-roundtrip|external-results) test_file="./tests/integration/${suite}.test.ts" ;;
+      *) test_file="./tests/integration/otlp-${suite}.test.ts" ;;
+    esac
     "${compose[@]}" exec -T otlp-tests env -i \
       PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp NODE_ENV=test \
       GLASSHOUSE_CONTAINER_NETWORK=1 OTLP_SHUTDOWN_DISPOSABLE=1 \

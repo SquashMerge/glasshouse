@@ -305,10 +305,13 @@ who submitted it and when, not proof of which check actually ran. No managed
 Run or Dataset is required. This contributes to #63 and #67 without
 completing their broader evaluation and comparison requirements.
 
-Importing external trial results, grouping them into runs, comparing versions
-and validating a benchmark integration remain future work. External reports
-are advisory; they do not replace managed Run evidence or qualify for release
-gates. Session-wide scores are out of scope.
+The separate [external results API](external-evaluation-results.md) records
+a pinned run plan, trial attempts and a complete or partial seal. Inspect
+coverage, reported measurements and optional trace links in **Evaluations →
+External**. Comparing external runs across versions and validating a benchmark
+integration remain future work. External reports are advisory; they do not
+replace managed Run evidence or qualify for release gates. Session-wide scores
+are out of scope.
 
 #### P3 non-goals
 

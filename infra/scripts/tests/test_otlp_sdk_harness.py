@@ -13,12 +13,13 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 HARNESS = ROOT / "infra/scripts/test-otlp-sdk-integration.sh"
-SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "scores-roundtrip")
+SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "scores-roundtrip", "external-results")
 
 
-def required_source(suite):
-    prefix = "" if suite == "scores-roundtrip" else "otlp-"
-    return f"./tests/integration/{prefix}{suite}.test.ts"
+def suite_path(suite):
+    name = suite if suite in ("scores-roundtrip", "external-results") else f"otlp-{suite}"
+    return f"./tests/integration/{name}.test.ts"
+
 
 FAKE_DOCKER = r'''#!/usr/bin/env python3
 import json
@@ -144,6 +145,19 @@ if "compose" in args:
                  + ["deep extensions cannot bypass public authentication, tenant provenance, or body bounds"] if deep else
                  [f"API shuts down HTTP and gRPC on {signal}" for signal in ("SIGTERM", "SIGINT")])
         extra_cases = {
+            "external-results": [
+                "external list reads only current Project evidence",
+                "external create pins the matrix with current Actor and immutable retry identity",
+                "external append is atomic, ordered by index, replayable after seal and never executes work",
+                "external bounds, strict typed values, units and selectors are enforced before persistence",
+                "external partial, unavailable and failed are distinct; successor and cursor scope stay pinned",
+                "external private references resolve only live scoped trace and exact child",
+                "external fresh and populated 90063 upgrade apply and replay through the production ledger",
+                "external seal and append serialize on the run in either order",
+                "external reads and writes reauthorize after waiting for revocation and archive",
+                "external limits accept a full plan and full batch without unbounded reads",
+                "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
+            ],
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
                          "ClickHouse upgrade/replay preserves legacy rows without invented nanos; fresh schema matches",
                          "logical trace: child, identical retry, then root",
@@ -477,7 +491,8 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
         calls = self.required_test_calls(state)
         self.assertEqual(len(calls), len(SUITES))
         for suite, call in zip(SUITES, calls):
-            self.assertIn(required_source(suite), call)
+            self.assertIn(suite_path(suite), call)
+            self.assertIn(f"--reporter-outfile=/tmp/otlp-{suite}.xml", call)
             self.assertIn(f"Verified required OTLP {suite} cases", stdout)
         for call in calls:
             environment = call[call.index("env") + 1:call.index("bun")]
@@ -505,7 +520,7 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
                     code, _, _, state = self.run_harness(f"required_{failure}_{suite}")
                     self.assertNotEqual(code, 0)
                     calls = self.required_test_calls(state)
-                    self.assertTrue(any(required_source(suite) in call for call in calls))
+                    self.assertTrue(any(suite_path(suite) in call for call in calls))
                     self.assertFalse(any("port" in call for call in state["calls"]), "must reject before later SDK work")
                     self.assertEqual(state["resources"], [], "all and only owned resources must be cleaned")
                     self.assertFalse(any(call[:2] == ["volume", "rm"] for call in state["calls"]))

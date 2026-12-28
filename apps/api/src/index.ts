@@ -79,10 +79,21 @@ function isJsonContentType(contentType: string | undefined): boolean {
 	);
 }
 
+function isExternalEvidence(path: string) {
+	return (
+		path === "/v1/external-evaluation-runs" ||
+		path.startsWith("/v1/external-evaluation-runs/")
+	);
+}
+
 function projectOperationForRequest(
 	path: string,
 	method: string,
 ): ProjectOperation {
+	if (isExternalEvidence(path))
+		return method === "GET" || method === "HEAD"
+			? "product_read"
+			: "curation_write";
 	if (path.startsWith("/v1/prompts/")) {
 		if (method === "POST" && /^\/v1\/prompts\/[^/]+\/render$/.test(path))
 			return "product_read";
@@ -196,6 +207,15 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 		}
 	});
 	apiApp.onError((error, c) => {
+		if (
+			isExternalEvidence(c.req.path) &&
+			error instanceof HTTPException &&
+			[400, 415].includes(error.status)
+		)
+			return c.json(
+				{ code: "BAD_REQUEST", message: "Request validation failed" },
+				400,
+			);
 		if (isOtlpIngestRequest(c.req.method, c.req.path))
 			return otlpErrorResponse(
 				c.req.raw,
@@ -227,11 +247,14 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 		await next();
 	});
 	// Body size limit applied before auth so unauth'd large payloads don't waste auth work.
-	const defaultLimit = bodySizeLimit(MAX_BODY_BYTES);
-	const scoreLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 4096));
-	apiApp.use((c, next) =>
-		c.req.path === "/v1/scores" ? scoreLimit(c, next) : defaultLimit(c, next),
-	);
+	const defaultBodyLimit = bodySizeLimit(MAX_BODY_BYTES);
+	const scoreBodyLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 4096));
+	const externalBodyLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 1_048_576));
+	apiApp.use((c, next) => {
+		if (c.req.path === "/v1/scores") return scoreBodyLimit(c, next);
+		if (isExternalEvidence(c.req.path)) return externalBodyLimit(c, next);
+		return defaultBodyLimit(c, next);
+	});
 
 	apiApp.get("/health", () => resolvedDependencies.handleHealth());
 	apiApp.get("/v1/health", () => resolvedDependencies.handleHealth());

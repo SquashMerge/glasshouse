@@ -131,9 +131,15 @@ it("keeps route components preloadable without changing route IDs or public/prot
 	const pages = routes.filter(
 		(route) => route.options.path !== undefined && route.id !== "__root__",
 	);
-	expect(pages).toHaveLength(24);
+	expect(pages).toHaveLength(26);
 	expect(pages.map((route) => route.fullPath)).toEqual(
-		expect.arrayContaining(["/audit-log", "/instance-recovery", "/metrics"]),
+		expect.arrayContaining([
+			"/audit-log",
+			"/instance-recovery",
+			"/metrics",
+			"/evaluations/external",
+			"/evaluations/external/$runId",
+		]),
 	);
 	for (const route of pages) {
 		expect(route.options.component).toHaveProperty(

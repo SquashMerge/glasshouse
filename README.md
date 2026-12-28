@@ -4,6 +4,9 @@
 
 > Glasshouse is designed to make agent behavior visible, inspectable, and testable.
 
+- **Evaluations → Managed** runs a pinned Evaluation against a Dataset version.
+- **Evaluations → External** shows [results reported by your own runner](docs/external-evaluation-results.md). Inspect coverage, pinned versions, retries, typed scores and available traces in the active Project. Recording status is not a release verdict.
+
 **Local dev stack:** PostgreSQL 18.6 + ClickHouse 26.10.2.103 + [Valkey 9.1.3](https://valkey.io) (open-source Redis fork) + Hono + React dashboard, behind `make dev`.
 
 See the [supported datastore contract](docs/datastore-upgrades.md) for version sources and verification. Backup/restore supports the current versions; legacy datastore migration and cross-version restore are unsupported.
@@ -47,7 +50,7 @@ User message
 
 The LLM call is maybe 30% of the actual behavior. The other 70% is routing, tools, prompts, guardrails, and business logic — all of which change independently and can regress independently.
 
-Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. Full external run imports and comparisons remain in the [roadmap](docs/02-roadmap.md).
+Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. To report a run with planned trials and attempts, use the separate [external results API](docs/external-evaluation-results.md). Trace links are optional there. External run comparisons remain on the [roadmap](docs/02-roadmap.md).
 
 ## Planned P4/P5 agent-platform vision (not current behavior)
 
@@ -219,8 +222,10 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:5173 | Dashboard (auth-gated; fresh setup or sign-in redirect) |
 | http://localhost:5173/observability | Trace, observation, and log lists (auth-gated) |
 | http://localhost:5173/observability/traces/:id | Trace detail with observation tree (auth-gated) |
+| http://localhost:5173/evaluations/external | Read-only external runs and trial evidence for the selected Project |
 | http://localhost:3000/v1/traces | OTLP HTTP/JSON trace ingest (POST; auth-gated) and product trace list (GET) |
 | http://localhost:3000/v1/logs | OTLP HTTP JSON/protobuf log ingest (POST; auth-gated) and typed product log list (GET) |
+| http://localhost:3000/v1/external-evaluation-runs | [External evaluation results API](docs/external-evaluation-results.md): record and inspect Project-scoped, client-reported attempts and seals (`project_id` required); no managed execution or approval |
 | http://localhost:3000/reference | Scalar UI for the typed OpenAPI contract (auth-gated) |
 | http://localhost:3000/health | Backend health check (public; no auth) |
 | http://localhost:3000/openapi.json | OpenAPI 3.1 JSON document (auth-gated) |
