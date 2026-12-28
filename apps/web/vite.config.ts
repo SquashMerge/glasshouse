@@ -99,7 +99,7 @@ export default defineConfig({
     license: { fileName: "licenses/bundled.md" },
   },
   server: {
-    host: "0.0.0.0",
+    host: process.env.WEB_BIND_ADDRESS || "127.0.0.1",
     port: 5173,
     headers: developmentSecurityHeaders,
     proxy: {

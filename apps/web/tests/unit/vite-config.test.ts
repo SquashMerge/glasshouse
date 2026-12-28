@@ -1,5 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import viteConfig from "../../vite.config";
+
+describe("Vite development bind address", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
+	it.each([
+		[undefined, "127.0.0.1"],
+		["", "127.0.0.1"],
+		["0.0.0.0", "0.0.0.0"],
+	])("resolves WEB_BIND_ADDRESS=%s to %s", async (address, expected) => {
+		vi.stubEnv("WEB_BIND_ADDRESS", address);
+		vi.resetModules();
+		const { default: config } = await import("../../vite.config");
+		expect(config.server?.host).toBe(expected);
+	});
+});
 
 describe("Vite security headers", () => {
 	it("allows the React dev preamble without weakening preview CSP", () => {
