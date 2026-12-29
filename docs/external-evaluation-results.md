@@ -91,7 +91,7 @@ Expect `sealed_partial`: two planned cells, one observed and eligible, one missi
 
 Every request requires exactly one `?project_id=<uuid>` for an active Project. Omit `x-glasshouse-project-id`; it cannot substitute for the query and must agree if present. Use configured Basic auth or a [local session](local-sessions-runbook.md). A presented session cookie takes precedence even when invalid. All POSTs require trusted request origin checks and, for cookies, `x-glasshouse-csrf`. OTLP bearer credentials do not work here.
 
-Effective Project authority is checked on each request, including retries. Admin, User and Read-only can use the GET endpoints and `POST /compare` (`product_read`); only Admin and User can create, append or seal (`curation_write`), even in compatibility mode. Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
+Effective Project authority is checked on each request, including retries. Admin, User and Read-only can use the GET endpoints, `POST /compare` and `POST /history` (`product_read`); only Admin and User can create, append or seal (`curation_write`), even in compatibility mode. Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
 
 | Method and path | Success |
 |---|---|
@@ -99,6 +99,7 @@ Effective Project authority is checked on each request, including retries. Admin
 | `POST /v1/external-evaluation-runs/{id}/attempts/batch` | 201: append `attempts` atomically; includes `batch_id` and ordered `attempt_ids` |
 | `POST /v1/external-evaluation-runs/{id}/seal` | 200: `mode` must be `complete` when none are missing, `partial` otherwise |
 | `POST /v1/external-evaluation-runs/compare` | 200: read sealed arms, including descriptive mismatches; no retry key or write receipt |
+| `POST /v1/external-evaluation-runs/history` | 200: read a window of retained seals against an explicit baseline; no retry key or write receipt |
 | `GET /v1/external-evaluation-runs` | 200: `items` newest first; summary manifests omit `items`, `definitions` and `comparison` |
 | `GET /v1/external-evaluation-runs/{id}` | 200: the run itself, with full manifest and current coverage |
 | `GET /v1/external-evaluation-runs/{id}/trials` | 200: `run_id`, `project_id`, `state`, `coverage`, `items` in plan order (including missing cells), `next_cursor` |
@@ -107,7 +108,7 @@ POST strict JSON with `Content-Type: application/json`. For writes, supply a fre
 
 Only list and trials take query parameters `limit` (1–20, default 20) and `cursor` (up to 320 characters). Pass `next_cursor` unchanged on the same endpoint, Organization, Project and, for trials, run until null. These opaque positions are neither signed authorization nor snapshots. Restart pagination when scope changes; coverage can change while uploading.
 
-Errors: 400 invalid request, plan, score or cursor; 401 unauthenticated; 403 origin/CSRF failure; 404 unavailable Project, authority or evidence; 409 changed retry, duplicate attempt, unsealed predecessor or seal/state conflict; 413 oversized body or comparison response; 500 server failure. Do not infer resource existence from a denial.
+Errors: 400 invalid request, plan, score or cursor; 401 unauthenticated; 403 origin/CSRF failure; 404 unavailable Project, authority or evidence; 409 changed retry, duplicate attempt, unsealed predecessor or seal/state conflict; 413 oversized body or comparison/history response; 500 server failure. Do not infer resource existence from a denial.
 
 ## Compare sealed arms
 
@@ -153,6 +154,30 @@ Declare each definition once. Roles are `quality`, `performance`, `usage` or `co
 A headline and directional changes require complete seals, a strict ordered metric, matching exclusions, no failed/unavailable outcomes or omitted scores, and at least one pair. Filtering cannot restore eligibility. Deltas are candidate minus baseline, in percentage points for rates or the metric unit for medians. Numeric summaries also include mean and linearly interpolated p25/p75/p90. The median and percentiles use exact rank weights and round the interpolated value to binary64. A positive baseline median can support a **descriptive available-sample** ratio even with omissions; it is not a paired effect. A ratio that overflows or rounds a nonzero quotient to zero is withheld as `out_of_range`. Whole-arm boolean rates may show a descriptive 95% Wilson interval (z ≈ 1.96) with the denominator, only for eligible pairs with no repeated contributing item on either side. This does not establish independent sampling.
 
 For example, with eight planned trials and two matching exclusions, 3/6 versus 4/6 gives +16.67 percentage points. Omit the fourth true candidate trial and seal partial: 3/5, two excluded, one missing, **no delta**. With numeric samples `[0,10,20,30,40,missing]` and `[0,10,20,40,50,60]`, the available medians are 20 and 30 (1.50×); the five shared scores have medians 20 and 20. The omitted score prevents reporting a paired delta.
+
+## Read advisory history
+
+Send strict JSON to `POST /v1/external-evaluation-runs/history?project_id=<uuid>`:
+
+```json
+{
+  "version": "history.v1",
+  "baseline": { "run_id": "00000000-0000-4000-8000-000000000001", "arm": "control" },
+  "metric": "latency",
+  "candidate_arm": "variant",
+  "limit": 4
+}
+```
+
+Use a real sealed baseline, not a latest-run convention. The baseline must have a `paired.v1` declaration, the named metric and at least one planned cell for the selected arm (400 otherwise). An unavailable run or unknown arm returns 404; an uploading baseline returns 409. Partial seals are allowed. The response identifies the Project, `client_reported` source, effective `selector`, baseline `metric` policy, type and nullable unit, `baseline` observation and ordered `points`.
+
+One exact, case-sensitive `candidate_arm` is selected across builds in the **same declared suite and scenario**. Optionally add `"build": "B2"` to require that exact arm build; no fallback. This is the tested revision, not `manifest.revision` or the runner, scorer or corpus revision. The unfiltered selector returns `build: null`. Undeclared runs and other series are skipped, as is the exact baseline coordinate; another arm on its seal can appear. Other pin, policy or matrix mismatches stay visible with `compatibility: "incompatible"`, reasons, coverage and `summary: null`. Compatible same-build observations are repeats, not strict paired comparisons. History reports no deltas.
+
+Read the seal state, `partial` reason (either side), planned and observed coverage, eligible trials, supplied `denominator`, `omitted` and `distinct_items` together. Summaries are descriptive whole-arm statistics, not paired results. Missing values are not zero; measured false and numeric zero count. A boolean `true_count` of zero with zero supplied trials has **no rate**. Categorical policies report coverage only, not a chart series or sample labels. Calibrate the evaluator against independently reviewed examples and reserve a holdout before interpreting changes across builds. Client reports do not prove execution or approve a release.
+
+The integer body `limit` (1–4, default 4) bounds **seals examined**, not matches. `scanned_seals` excludes one possible lookahead. Order is descending seal time, then descending run UUID for millisecond ties, not creation time. Send `next_cursor` as `cursor` (at most 320 characters) with the same Actor, scope, baseline and effective selectors until null. The next page starts strictly after the last consumed seal, even on an empty page. This is a live traversal: concurrent seals may be missed. Even a finished traversal with no matches does not say whether a revision was submitted or is uploading.
+
+Each page can read the baseline and four selected arms (50,000 planned cells) and returns at most 256 KiB, with `Cache-Control: no-store`. No trials, trace references or attempts are returned. Repeated reads still cost database and projection work; limit request rates accordingly.
 
 ## Bounds and interpretation
 

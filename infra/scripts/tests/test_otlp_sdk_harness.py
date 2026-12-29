@@ -172,6 +172,11 @@ if "compose" in args:
                 "external comparison filters rows without losing differently categorized counterparts",
                 "external comparison continues at a whole item when wide distributions reach the byte limit",
                 "external comparison bounds five trace-free CI arms without truncating denominators",
+                "external history reads another arm of the baseline seal without changing comparison",
+                "external history rejects invalid selections and rechecks principal and cursor scope",
+                "external history preserves sparse latest measurements and incompatible revision coverage",
+                "external history follows seal ties through empty windows without build or arm fallback",
+                "external history uses indexed keysets and one bounded batch for 50000 cells",
                 "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
             ],
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
@@ -579,6 +584,10 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
     def test_duplicate_external_comparison_fails_with_all_other_cases_present(self):
         self.assert_comparison_rejected(
             "duplicate", "external comparison pins paired policy and separates paired from available samples")
+
+    def test_missing_external_history_plan_fails_with_all_other_cases_present(self):
+        self.assert_comparison_rejected(
+            "absent", "external history uses indexed keysets and one bounded batch for 50000 cells")
 
     def test_required_regressions_refuse_unproven_owner_or_network_before_execution(self):
         scenarios = ["required_foreign_owner"] + [

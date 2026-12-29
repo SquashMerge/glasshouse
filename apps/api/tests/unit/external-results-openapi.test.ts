@@ -55,17 +55,138 @@ async function document() {
 	};
 	return (await openapiApp.request("/openapi.json")).json() as Promise<{
 		components: { schemas: Record<string, object> };
-		paths: {
-			"/v1/external-evaluation-runs/compare": {
+		paths: Record<
+			`/v1/external-evaluation-runs/${"compare" | "history"}`,
+			{
 				post: {
+					operationId: string;
 					parameters: { name: string }[];
 					requestBody: JsonBody;
 					responses: Record<number, JsonBody>;
 				};
-			};
-		};
+			}
+		>;
 	}>;
 }
+
+test("external history OpenAPI closes the read selection and bounded nullable projections", async () => {
+	const doc = await document();
+	const path = doc.paths["/v1/external-evaluation-runs/history"];
+	expect(path).toBeDefined();
+	expect(Object.keys(path)).toEqual(["post"]);
+	const op = path.post;
+	expect(op.operationId).toBe("readExternalHistory");
+	expect(op.parameters.map((p) => p.name)).toEqual(["project_id"]);
+	for (const status of [400, 401, 403, 404, 409, 413, 500])
+		expect(op.responses[status]!.content["application/json"].schema.$ref).toBe(
+			"#/components/schemas/ErrorEnvelope",
+		);
+	const validate = (schema: object) =>
+		new Ajv2020({ strict: false, validateFormats: false }).compile({
+			...schema,
+			components: doc.components,
+		});
+	const request = validate(op.requestBody.content["application/json"].schema);
+	const response = validate(
+		op.responses[200]!.content["application/json"].schema,
+	);
+	const query = {
+		version: "history.v1",
+		baseline: { run_id: id, arm: "a" },
+		candidate_arm: "Variant",
+		metric: "exact",
+	};
+	expect(request(query)).toBe(true);
+	expect(request({ ...query, build: "B2", limit: 1, cursor: "abc" })).toBe(
+		true,
+	);
+	for (const fields of [
+		{ baseline: { ...query.baseline, build: "b1" } },
+		{ baseline: undefined },
+		{ candidate_arm: "" },
+		{ candidate_arm: undefined },
+		{ build: "a b" },
+		{ metric: undefined },
+		{ version: "History.v1" },
+		{ limit: 0 },
+		{ limit: 5 },
+		{ limit: "2" },
+		{ limit: 1.5 },
+		{ cursor: "x".repeat(321) },
+		{ cursor: "" },
+		{ project_id: id },
+		{ view: "summary" },
+	])
+		expect(request({ ...query, ...fields })).toBe(false);
+	const baseline = {
+		...query.baseline,
+		build: "b1",
+		sealed_at: now,
+		state: "sealed_complete",
+		compatibility: "compatible",
+		reasons: [],
+		coverage: run.coverage,
+		denominator: 1,
+		omitted: 0,
+		distinct_items: 1,
+		summary: {
+			true_count: 0,
+			rate: 0,
+			mean: null,
+			median: null,
+			p25: null,
+			p75: null,
+			p90: null,
+			descriptive_wilson_95: { lower: 0, upper: 0.8 },
+		},
+	};
+	const mismatch = {
+		...baseline,
+		arm: "Variant",
+		compatibility: "incompatible",
+		reasons: ["runner"],
+		summary: null,
+	};
+	const result = {
+		version: query.version,
+		project_id: id,
+		source: "client_reported",
+		selector: {
+			suite: "s",
+			scenario: "test",
+			candidate_arm: "Variant",
+			build: null,
+			limit: 4,
+		},
+		metric: {
+			name: "exact",
+			type: "boolean",
+			unit: null,
+			version: "v1",
+			role: "quality",
+			direction: "higher",
+			aggregation: "rate",
+		},
+		baseline,
+		points: [mismatch],
+		scanned_seals: 1,
+		next_cursor: null,
+	};
+	expect(response(result)).toBe(true);
+	expect(response({ ...result, points: [], next_cursor: "abc" })).toBe(true);
+	for (const fields of [
+		{ is_pass: true },
+		{ scanned_seals: 5 },
+		{ baseline: { ...baseline, manifest } },
+		{ baseline: { ...baseline, summary: null } },
+		{ points: Array(5).fill(mismatch) },
+		{ points: [{ ...mismatch, summary: baseline.summary }] },
+		{ points: [{ ...mismatch, reasons: ["unknown"] }] },
+		{ points: [{ ...mismatch, trace: null }] },
+		{ points: [{ ...baseline, summary: { ...baseline.summary, delta: 0 } }] },
+	])
+		expect(response({ ...result, ...fields })).toBe(false);
+});
 
 test("external comparison OpenAPI describes strict selectors and nullable evidence without a write key", async () => {
 	const doc = await document();
@@ -210,7 +331,7 @@ test("external OpenAPI strictly accepts real manifest, attempt, receipt and null
 		"413",
 		"500",
 	]);
-	expect(methods).toHaveLength(7);
+	expect(methods).toHaveLength(8);
 	for (const [method, operation] of methods)
 		expect(operation.security).toEqual([
 			method === "post"

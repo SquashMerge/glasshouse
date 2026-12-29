@@ -31,6 +31,11 @@ REQUIRED_NAMES = {
         "external comparison filters rows without losing differently categorized counterparts",
         "external comparison continues at a whole item when wide distributions reach the byte limit",
         "external comparison bounds five trace-free CI arms without truncating denominators",
+        "external history reads another arm of the baseline seal without changing comparison",
+        "external history rejects invalid selections and rechecks principal and cursor scope",
+        "external history preserves sparse latest measurements and incompatible revision coverage",
+        "external history follows seal ties through empty windows without build or arm fallback",
+        "external history uses indexed keysets and one bounded batch for 50000 cells",
         "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
     ],
     "fidelity": [

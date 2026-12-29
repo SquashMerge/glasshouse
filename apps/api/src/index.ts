@@ -90,7 +90,11 @@ function projectOperationForRequest(
 	path: string,
 	method: string,
 ): ProjectOperation {
-	if (method === "POST" && path === "/v1/external-evaluation-runs/compare")
+	if (
+		method === "POST" &&
+		(path === "/v1/external-evaluation-runs/compare" ||
+			path === "/v1/external-evaluation-runs/history")
+	)
 		return "product_read";
 	if (isExternalEvidence(path))
 		return method === "GET" || method === "HEAD"

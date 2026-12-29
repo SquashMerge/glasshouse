@@ -25,6 +25,7 @@ import {
 	externalTrials,
 	sealExternal,
 } from "../schemas/external-evaluation-runs.js";
+import { externalHistory, historyQuery } from "../schemas/external-history.js";
 import { trustedTenant } from "../tenancy.js";
 
 const root = "/v1/external-evaluation-runs";
@@ -85,6 +86,11 @@ function handle<Body = never>(
 				page,
 				op,
 			);
+			if (op.kind === "history") {
+				const body = JSON.stringify(result);
+				if (Buffer.byteLength(body) > 256 * 1024) throw new EvidenceError(413);
+				return c.body(body, 200, { "Content-Type": "application/json" });
+			}
 			const created =
 				(op.kind === "create" || op.kind === "append") &&
 				"replayed" in result &&
@@ -148,6 +154,33 @@ export const externalEvaluationRoutes = [
 		}),
 		handle<z.infer<typeof compareExternal>>((c) => ({
 			kind: "compare",
+			input: c.req.valid("json"),
+		})),
+	],
+	[
+		createRoute({
+			method: "post",
+			path: `${root}/history`,
+			tags,
+			operationId: "readExternalHistory",
+			summary: "Read advisory history for one named arm across retained seals",
+			request: {
+				query: externalScope,
+				body: { required: true, content: content(historyQuery) },
+			},
+			responses: {
+				200: response(
+					"Live seal window; follow next_cursor even when points is empty",
+					externalHistory,
+				),
+				...errors,
+				403: response("Origin or CSRF failure"),
+				409: response("Baseline still uploading"),
+				413: response("Request or response exceeds the byte limit"),
+			},
+		}),
+		handle<z.infer<typeof historyQuery>>((c) => ({
+			kind: "history",
 			input: c.req.valid("json"),
 		})),
 	],
