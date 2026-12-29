@@ -39,8 +39,11 @@ const run = {
 	project_id: project,
 	state: "sealed_complete",
 	source: "client_reported",
+	created_at: "2026-12-01T08:09:10.000Z",
 	manifest: {
 		runner: "synthetic",
+		model: "finch",
+		revision: "r14",
 		arms: [
 			{ arm: "base", build: "b1" },
 			{ arm: "new", build: "b2" },
@@ -114,6 +117,24 @@ async function choose() {
 	fireEvent.click(submit());
 	await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
 }
+
+it("can select a run when creation time is unavailable", async () => {
+	fetchMock
+		.mockReset()
+		.mockResolvedValueOnce(
+			Response.json({ ...list, items: [{ ...run, created_at: "invalid" }] }),
+		)
+		.mockResolvedValueOnce(Response.json(detail));
+	render(draw(new QueryClient()));
+	const baseline = await screen.findByLabelText("Baseline run");
+	expect(baseline.querySelector(`option[value="${run.id}"]`)).toHaveTextContent(
+		"finch · r14",
+	);
+	change("Baseline run", run.id);
+	expect(screen.getByText("Creation time unavailable")).toBeVisible();
+	await waitFor(() => expect(screen.getByLabelText("Metric")).toBeEnabled());
+});
+
 it.each(["actor", "organization", "project", "suspension"])(
 	"dispatches only on request and cancels on %s",
 	async (boundary) => {

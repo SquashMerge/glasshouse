@@ -36,7 +36,18 @@ type RunOption = Pick<ExternalRunSummary, "state" | "id" | "created_at"> & {
 	>;
 };
 function createdAt(run: RunOption) {
-	return `${new Date(run.created_at).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+	const date = new Date(run.created_at);
+	return Number.isNaN(date.getTime())
+		? null
+		: `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+function RunCreatedAt({ run }: { run: RunOption }) {
+	const date = createdAt(run);
+	return date ? (
+		<time dateTime={run.created_at}>{date}</time>
+	) : (
+		<span>Creation time unavailable</span>
+	);
 }
 type Slot = { label: string; run?: RunOption; arm: string };
 function pickerSlot(index: number): Slot {
@@ -255,7 +266,8 @@ function Workspace({ scope }: { scope: Scope }) {
 									value={r.id}
 								>
 									{r.manifest.runner} · {r.manifest.model} ·{" "}
-									{r.manifest.revision} · {createdAt(r)} ·{" "}
+									{r.manifest.revision} ·{" "}
+									{createdAt(r) ?? "Creation time unavailable"} ·{" "}
 									{r.state.replace("_", " ")} · {r.id}
 								</option>
 							))}
@@ -264,7 +276,7 @@ function Workspace({ scope }: { scope: Scope }) {
 							<div className="space-y-1 text-xs text-muted-foreground">
 								<p>
 									{run.manifest.model} · {run.manifest.revision} ·{" "}
-									<time dateTime={run.created_at}>{createdAt(run)}</time>
+									<RunCreatedAt run={run} />
 								</p>
 								<p className="font-mono">{run.id}</p>
 							</div>
