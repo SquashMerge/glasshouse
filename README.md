@@ -5,7 +5,7 @@
 > Glasshouse is designed to make agent behavior visible, inspectable, and testable.
 
 - **Evaluations → Managed** runs a pinned Evaluation against a Dataset version.
-- **Evaluations → External** shows [results reported by your own runner](docs/external-evaluation-results.md). Inspect coverage, pinned versions, retries, typed scores and available traces in the active Project. Recording status is not a release verdict.
+- **Evaluations → External** shows [results reported by your own runner](docs/external-evaluation-results.md). Inspect coverage, pinned versions, retries, typed scores and available traces in the active Project. The [API example](docs/external-evaluation-results.md#report-a-synthetic-result-on-loopback) also compares sealed arms and explains missing evidence. Recording status is not a release verdict.
 
 **Local dev stack:** PostgreSQL 18.6 + ClickHouse 26.10.2.103 + [Valkey 9.1.3](https://valkey.io) (open-source Redis fork) + Hono + React dashboard, behind `make dev`.
 
@@ -226,6 +226,7 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:3000/v1/traces | OTLP HTTP/JSON trace ingest (POST; auth-gated) and product trace list (GET) |
 | http://localhost:3000/v1/logs | OTLP HTTP JSON/protobuf log ingest (POST; auth-gated) and typed product log list (GET) |
 | http://localhost:3000/v1/external-evaluation-runs | [External evaluation results API](docs/external-evaluation-results.md): record and inspect Project-scoped, client-reported attempts and seals (`project_id` required); no managed execution or approval |
+| http://localhost:3000/v1/external-evaluation-runs/compare | [Read-only POST](docs/external-evaluation-results.md#compare-sealed-arms): compare a sealed baseline arm with up to four candidates in the same Project |
 | http://localhost:3000/reference | Scalar UI for the typed OpenAPI contract (auth-gated) |
 | http://localhost:3000/health | Backend health check (public; no auth) |
 | http://localhost:3000/openapi.json | OpenAPI 3.1 JSON document (auth-gated) |

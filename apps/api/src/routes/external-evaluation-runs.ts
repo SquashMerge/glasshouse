@@ -9,6 +9,10 @@ import { pgPool } from "../db/postgres.js";
 import { logger } from "../lib/logger.js";
 import { ErrorEnvelope, IdParam } from "../schemas/common.js";
 import {
+	compareExternal,
+	externalComparison,
+} from "../schemas/external-comparison.js";
+import {
 	appendExternal,
 	createExternal,
 	externalBatchReceipt,
@@ -101,6 +105,7 @@ function handle<Body = never>(
 				400: "BAD_REQUEST",
 				404: "NOT_FOUND",
 				409: "CONFLICT",
+				413: "PAYLOAD_TOO_LARGE",
 				500: "INTERNAL",
 			}[status];
 			return c.json(
@@ -118,6 +123,34 @@ function handle<Body = never>(
 }
 
 export const externalEvaluationRoutes = [
+	[
+		createRoute({
+			method: "post",
+			path: `${root}/compare`,
+			tags,
+			operationId: "compareExternalRuns",
+			summary:
+				"Compare sealed client-reported arms (read-only; no gate or execution)",
+			request: {
+				query: externalScope,
+				body: { required: true, content: content(compareExternal) },
+			},
+			responses: {
+				200: response(
+					"Sealed evidence, including descriptive mismatches",
+					externalComparison,
+				),
+				...errors,
+				403: response("Origin or CSRF failure"),
+				409: response("Selection still uploading"),
+				413: response("Request or response exceeds the byte limit"),
+			},
+		}),
+		handle<z.infer<typeof compareExternal>>((c) => ({
+			kind: "compare",
+			input: c.req.valid("json"),
+		})),
+	],
 	[
 		createRoute({
 			method: "post",

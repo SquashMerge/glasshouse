@@ -1,6 +1,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -156,6 +157,20 @@ if "compose" in args:
                 "external seal and append serialize on the run in either order",
                 "external reads and writes reauthorize after waiting for revocation and archive",
                 "external limits accept a full plan and full batch without unbounded reads",
+                "external comparison reads authorized sealed arms without inferring legacy semantics",
+                "external comparison distinguishes equal counts from matched planned coordinates",
+                "external comparison requires current authority for the entire selection and a terminal seal",
+                "external comparison keeps cookie CSRF and organization boundaries on read-only POST",
+                "external comparison preserves declaration identity and never creates managed work",
+                "external comparison rejects undefined policies and distinguishes numeric zero from absent semantics",
+                "external comparison evaluates mixed candidates independently against canonical pins and plans",
+                "external comparison cannot hide lost coverage, shifted exclusions or failed repeats in a group",
+                "external comparison discloses only live exact scoped references and preserves attempt provenance",
+                "external comparison pins paired policy and separates paired from available samples",
+                "external comparison pages categories, sparse trials and exact attempts without crossing selections",
+                "external comparison filters rows without losing differently categorized counterparts",
+                "external comparison continues at a whole item when wide distributions reach the byte limit",
+                "external comparison bounds five trace-free CI arms without truncating denominators",
                 "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
             ],
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
@@ -209,13 +224,15 @@ if "compose" in args:
             names = []
         suite = ET.Element("testsuite")
         for name in names:
+            if scenario == f"required_absent_{name}":
+                continue
             tag = "deep" if deep else ("term" if name.endswith("SIGTERM") else "int")
             if (scenario == f"required_absent_{tag}" and (not deep or "80000 wrappers" in name)) or (deep and scenario == "required_empty_deep"):
                 continue
             case = ET.SubElement(suite, "testcase", name=name)
             if scenario in (f"required_skip_{tag}", f"required_skip_{suite_name}"):
                 ET.SubElement(case, "skipped")
-            if scenario == f"required_duplicate_{suite_name}":
+            if scenario in (f"required_duplicate_{suite_name}", f"required_duplicate_{name}"):
                 ET.SubElement(suite, "testcase", name=name)
             if scenario == "required_failure_report":
                 ET.SubElement(case, "failure")
@@ -544,6 +561,23 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
                     self.assertIn("required case absent or duplicated", stderr)
                     self.assertFalse(any("port" in call for call in state["calls"]))
                     self.assertEqual(state["resources"], [])
+
+    def assert_comparison_rejected(self, failure, name):
+        code, stdout, stderr, state = self.run_harness(f"required_{failure}_{name}")
+        self.assertTrue(any(suite_path("external-results") in call for call in self.required_test_calls(state)))
+        self.assertNotIn("Verified required OTLP external-results cases", stdout)
+        self.assertNotEqual(code, 0)
+        self.assertIn(f"required case absent or duplicated: {re.escape(name)}", stderr)
+        self.assertFalse(any("port" in call for call in state["calls"]))
+        self.assertEqual(state["resources"], [])
+
+    def test_missing_external_comparison_fails_with_all_other_cases_present(self):
+        self.assert_comparison_rejected(
+            "absent", "external comparison filters rows without losing differently categorized counterparts")
+
+    def test_duplicate_external_comparison_fails_with_all_other_cases_present(self):
+        self.assert_comparison_rejected(
+            "duplicate", "external comparison pins paired policy and separates paired from available samples")
 
     def test_required_regressions_refuse_unproven_owner_or_network_before_execution(self):
         scenarios = ["required_foreign_owner"] + [

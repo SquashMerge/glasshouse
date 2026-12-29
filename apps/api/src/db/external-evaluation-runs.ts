@@ -1,12 +1,26 @@
+import { createHash } from "node:crypto";
 import { z } from "@hono/zod-openapi";
 import type { Pool, PoolClient } from "pg";
+import {
+	type Arm,
+	comparisonGroups,
+	type Observation,
+	projectComparison,
+} from "../lib/external-comparison.js";
 import type { TrustedTenantContext } from "../middleware/auth.js";
+import {
+	type CompareExternal,
+	type ExternalComparison,
+	externalComparison,
+	type GroupQuery,
+} from "../schemas/external-comparison.js";
 import {
 	type Attempt,
 	type Cell,
 	type CreateExternal,
 	type Page,
 	type Seal,
+	externalManifest,
 	externalRun,
 	externalRuns,
 	externalTrials,
@@ -23,12 +37,13 @@ import {
 
 export type ExternalOperation =
 	| { kind: "list" }
+	| { kind: "compare"; input: CompareExternal }
 	| { kind: "detail" | "trials"; id: string }
 	| { kind: "create"; key: string; input: CreateExternal }
 	| { kind: "append"; key: string; id: string; attempts: Attempt[] }
 	| { kind: "seal"; key: string; id: string; mode: Seal["mode"] };
 export class EvidenceError extends Error {
-	constructor(readonly status: 400 | 404 | 409) {
+	constructor(readonly status: 400 | 404 | 409 | 413) {
 		super("External evaluation request rejected");
 	}
 }
@@ -109,7 +124,7 @@ async function list(db: PoolClient, scope: Scope, page: Page) {
 	const after = decode(scope, page.cursor, runOrder);
 	const limit = Number(page.limit ?? 20);
 	const { rows } = await db.query(
-		`SELECT ${projection}, r.manifest - 'items' - 'definitions' AS manifest FROM (
+		`SELECT ${projection}, r.manifest - 'items' - 'definitions' - 'comparison' AS manifest FROM (
  SELECT * FROM external_evaluation_runs WHERE organization_id=$1 AND project_id=$2
  AND ($3::timestamptz IS NULL OR (created_at,id)<($3::timestamptz,$4::uuid))
  ORDER BY created_at DESC,id DESC LIMIT $5) r ${coverageJoin} ORDER BY r.created_at DESC,r.id DESC`,
@@ -310,17 +325,37 @@ async function trials(db: PoolClient, scope: Scope, page: Page, run: Run) {
 		[...scope, run.id, after?.[4] ?? 0, limit + 1],
 	);
 	const cells = rows.slice(0, limit);
+	return externalTrials.parse({
+		run_id: run.id,
+		project_id: run.project_id,
+		state: run.state,
+		coverage: run.coverage,
+		items: await hydrateTrials(db, scope, run.id, run.manifest, cells),
+		next_cursor:
+			rows.length > limit
+				? encode(["plan.v1", ...scope, run.id, cells.at(-1)!.position])
+				: null,
+	});
+}
+
+async function hydrateTrials(
+	db: PoolClient,
+	scope: Scope,
+	runId: string,
+	manifest: Run["manifest"],
+	cells: (Cell & { position: number })[],
+) {
 	const result = await db.query<AttemptRow>(
 		`SELECT a.position,a.id,a.batch_id,a.attempt_index,a.outcome,a.scores,a.trace_id,a.observation_id,b.reported_by_actor_id,b.received_at
  FROM external_evaluation_attempts a JOIN external_evaluation_batches b ON (b.organization_id,b.project_id,b.run_id,b.id)=(a.organization_id,a.project_id,a.run_id,a.batch_id)
  WHERE a.organization_id=$1 AND a.project_id=$2 AND a.run_id=$3 AND a.position=ANY($4::int[]) ORDER BY a.position,a.attempt_index DESC`,
-		[...scope, run.id, cells.map((c) => c.position)],
+		[...scope, runId, cells.map((c) => c.position)],
 	);
 	const visible = await liveReferences(scope, result.rows);
 	const categories = new Map(
-		run.manifest.items.map((i) => [i.item_key, i.category]),
+		manifest.items.map((i) => [i.item_key, i.category]),
 	);
-	const items = cells.map(({ position, ...cell }) => {
+	return cells.map(({ position, ...cell }) => {
 		const attempts = result.rows
 			.filter((a) => a.position === position)
 			.map(({ position: _, trace_id, observation_id, received_at, ...a }) => {
@@ -334,25 +369,198 @@ async function trials(db: PoolClient, scope: Scope, page: Page, run: Run) {
 			});
 		return {
 			...cell,
-			category: categories.get(cell.item_key),
+			category: categories.get(cell.item_key)!,
 			latest_attempt_index: attempts[0]?.attempt_index ?? null,
 			attempts,
 		};
 	});
-	return externalTrials.parse({
-		run_id: run.id,
-		project_id: run.project_id,
-		state: run.state,
-		coverage: run.coverage,
-		items,
-		next_cursor:
-			rows.length > limit
-				? encode(["plan.v1", ...scope, run.id, cells.at(-1)!.position])
-				: null,
+}
+
+const maxComparisonBytes = 256 * 1024;
+function comparisonPage(
+	scope: Scope,
+	input: GroupQuery,
+	arms: Arm[],
+	result: ExternalComparison,
+) {
+	const { positions, row } = comparisonGroups(
+		arms,
+		result.candidates.map((c) => c.comparison),
+		input,
+	);
+	const { cursor, ...filters } = input;
+	const binding = JSON.stringify([
+		scope,
+		filters,
+		arms.map((a) => a.sealed_at),
+	]);
+	const continuation = (position: string) =>
+		encode([
+			position,
+			createHash("sha256").update(binding).update(position).digest("base64url"),
+		]);
+	let start = 0;
+	if (cursor) {
+		try {
+			const [position] = JSON.parse(
+				Buffer.from(cursor, "base64url").toString(),
+			);
+			start = positions.indexOf(position) + 1;
+			if (
+				!start ||
+				start === positions.length ||
+				continuation(position) !== cursor
+			)
+				throw new EvidenceError(400);
+		} catch {
+			throw new EvidenceError(400);
+		}
+	}
+	let bytes = Buffer.byteLength(JSON.stringify(result)) + 320;
+	for (const position of positions.slice(start, start + (input.limit ?? 20))) {
+		const next = row(position);
+		bytes += Buffer.byteLength(JSON.stringify(next)) + 1;
+		if (bytes > maxComparisonBytes) {
+			if (!result.rows.length) throw new EvidenceError(413);
+			break;
+		}
+		result.rows.push(next);
+	}
+	const end = start + result.rows.length;
+	if (end < positions.length)
+		result.next_cursor = continuation(positions[end - 1]!);
+}
+
+async function selectedArms(
+	db: PoolClient,
+	scope: Scope,
+	input: CompareExternal,
+) {
+	const selectors = [input.baseline, ...input.candidates];
+	type SelectedRun = Pick<
+		Run,
+		"id" | "reported_by_actor_id" | "predecessor_id" | "sealed_by_actor_id"
+	> & {
+		manifest: unknown;
+		created_at: Date;
+		sealed_at: Date | null;
+		state: Arm["state"] | null;
+	};
+	const { rows } = await db.query<SelectedRun>(
+		`SELECT r.id,r.manifest,r.reported_by_actor_id,r.created_at,r.predecessor_id,
+ s.sealed_at,s.sealed_by_actor_id,'sealed_'||s.mode AS state
+ FROM external_evaluation_runs r LEFT JOIN external_evaluation_seals s
+ ON (s.organization_id,s.project_id,s.run_id)=(r.organization_id,r.project_id,r.id)
+ WHERE r.organization_id=$1 AND r.project_id=$2 AND r.id=ANY($3::uuid[])`,
+		[...scope, selectors.map((s) => s.run_id)],
+	);
+	const runs = new Map(
+		rows.map((row) => [
+			row.id,
+			{ ...row, manifest: externalManifest.parse(row.manifest) },
+		]),
+	);
+	const selected = selectors.map((selector) => {
+		const run = runs.get(selector.run_id);
+		const build = run?.manifest.arms.find((a) => a.arm === selector.arm)?.build;
+		if (!run || !build) throw new EvidenceError(404);
+		return { selector, build, run };
+	});
+	// Check the entire scope before disclosing upload state. Seals and their inputs are immutable.
+	return selected.map(({ selector, build, run }): Arm => {
+		if (!run.state || !run.sealed_at || !run.sealed_by_actor_id)
+			throw new EvidenceError(409);
+		return {
+			...selector,
+			build,
+			manifest: run.manifest,
+			state: run.state,
+			created_at: run.created_at.toISOString(),
+			sealed_at: run.sealed_at.toISOString(),
+			reported_by_actor_id: run.reported_by_actor_id,
+			sealed_by_actor_id: run.sealed_by_actor_id,
+			predecessor_id: run.predecessor_id,
+			cells: [],
+		};
 	});
 }
 
+async function latestCells(
+	db: PoolClient,
+	scope: Scope,
+	arm: Arm,
+	metric: string,
+) {
+	const categories = new Map(
+		arm.manifest.items.map((i) => [i.item_key, i.category]),
+	);
+	const cells = await db.query<Omit<Observation, "category">>(
+		`SELECT c.item_key,c.trial_index,a.attempt_index,a.outcome,
+ (SELECT score->'value' FROM jsonb_array_elements(a.scores) score WHERE score->>'name'=$5) AS value
+ FROM external_evaluation_cells c LEFT JOIN LATERAL (
+ SELECT attempt_index,outcome,scores FROM external_evaluation_attempts
+ WHERE organization_id=c.organization_id AND project_id=c.project_id AND run_id=c.run_id AND position=c.position
+ ORDER BY attempt_index DESC LIMIT 1) a ON true
+ WHERE c.organization_id=$1 AND c.project_id=$2 AND c.run_id=$3 AND c.arm=$4
+ ORDER BY c.item_key COLLATE "C",c.trial_index`,
+		[...scope, arm.run_id, arm.arm, metric],
+	);
+	return cells.rows.map((cell) => ({
+		...cell,
+		category: categories.get(cell.item_key)!,
+	}));
+}
+
+async function compare(db: PoolClient, scope: Scope, input: CompareExternal) {
+	const arms = await selectedArms(db, scope, input);
+	if (!arms[0]!.manifest.definitions.some((d) => d.name === input.metric))
+		throw new EvidenceError(400);
+	for (const arm of arms)
+		arm.cells = await latestCells(db, scope, arm, input.metric);
+	const result: ExternalComparison = {
+		project_id: scope[1],
+		source: "client_reported",
+		version: input.version,
+		view: input.view,
+		metric: input.metric,
+		...projectComparison(arms[0]!, arms.slice(1), input.metric),
+		rows: [],
+		next_cursor: null,
+		evidence: null,
+	};
+	if (input.view === "evidence") {
+		const { run_id, arm, item_key, trial_index, attempt_index } = input.target;
+		const selectedArm = arms.find((a) => a.run_id === run_id && a.arm === arm);
+		if (!selectedArm) throw new EvidenceError(404);
+		const { rows } = await db.query<Cell & { position: number }>(
+			`SELECT position,arm,item_key,trial_index FROM external_evaluation_cells
+ WHERE organization_id=$1 AND project_id=$2 AND run_id=$3 AND arm=$4 AND item_key=$5 AND trial_index=$6`,
+			[...scope, run_id, arm, item_key, trial_index],
+		);
+		if (!rows.length) throw new EvidenceError(404);
+		const [trial] = await hydrateTrials(
+			db,
+			scope,
+			run_id,
+			selectedArm.manifest,
+			rows,
+		);
+		if (
+			!trial ||
+			(attempt_index !== undefined &&
+				!trial.attempts.some((a) => a.attempt_index === attempt_index))
+		)
+			throw new EvidenceError(404);
+		result.evidence = { run_id, trial };
+	} else if (input.view !== "summary")
+		comparisonPage(scope, input, arms, result);
+	if (Buffer.byteLength(JSON.stringify(result)) > maxComparisonBytes)
+		throw new EvidenceError(413);
+	return externalComparison.parse(result);
+}
+
 type EvidenceResult =
+	| ExternalComparison
 	| Run
 	| z.infer<typeof externalRuns>
 	| z.infer<typeof externalTrials>
@@ -387,6 +595,7 @@ export async function externalEvidence(
 		},
 		async (db) => {
 			if (op.kind === "list") return list(db, scope, page);
+			if (op.kind === "compare") return compare(db, scope, op.input);
 			if (op.kind === "create")
 				return create(db, scope, auth.actor_id, op.key, op.input);
 			const run = await detail(db, scope, op.id);

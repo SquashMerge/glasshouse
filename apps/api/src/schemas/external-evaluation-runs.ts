@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
 
-const label = z
+export const label = z
 	.string()
 	.max(48)
 	.regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/)
@@ -14,7 +14,7 @@ const label = z
 		description:
 			"Opaque public label only; never send secrets, content or content digests.",
 	});
-const uuid = z.string().uuid().toLowerCase();
+export const uuid = z.string().uuid().toLowerCase();
 export const externalScope = z.object({ project_id: uuid }).strict();
 export const externalPage = externalScope.extend({
 	limit: z
@@ -91,6 +91,56 @@ const pins = z
 function distinct(values: readonly unknown[]) {
 	return new Set(values).size === values.length;
 }
+const metricPolicy = z
+	.object({
+		name: label,
+		version: label,
+		role: z.enum(["quality", "performance", "usage", "cost"]),
+		direction: z.enum(["higher", "lower", "unordered"]),
+		aggregation: z.enum(["rate", "median", "frequencies"]),
+	})
+	.strict()
+	.openapi("ExternalMetricPolicy");
+const comparisonDeclaration = z
+	.object({
+		version: z.literal("paired.v1"),
+		suite: label,
+		scenario: label,
+		runner_revision: label,
+		scorer_revision: label,
+		corpus_revision: label,
+		treatment: z.literal("arm_build"),
+		pairing: z.literal("item_trial"),
+		denominator: z.literal("supplied_measured_trials"),
+		metrics: z.array(metricPolicy).min(1).max(16),
+	})
+	.strict()
+	.openapi("ExternalComparisonDeclaration");
+
+function validDeclaration(
+	definitions: z.infer<typeof definition>[],
+	declaration: z.infer<typeof comparisonDeclaration>,
+) {
+	const policies = new Map(declaration.metrics.map((p) => [p.name, p]));
+	return (
+		policies.size === definitions.length &&
+		policies.size === declaration.metrics.length &&
+		definitions.every((d) => {
+			const policy = policies.get(d.name);
+			if (!policy) return false;
+			if (d.type === "categorical")
+				return (
+					policy.aggregation === "frequencies" &&
+					policy.direction === "unordered"
+				);
+			if (policy.direction === "unordered") return false;
+			return d.type === "boolean"
+				? policy.aggregation === "rate"
+				: !!d.unit && policy.aggregation === "median";
+		})
+	);
+}
+
 // Spreading closed shapes keeps OpenAPI from generating mutually exclusive
 // additionalProperties:false constraints in an allOf.
 export const externalManifest = z
@@ -101,6 +151,7 @@ export const externalManifest = z
 			.min(1)
 			.max(10000),
 		definitions: z.array(definition).min(1).max(16),
+		comparison: comparisonDeclaration.optional(),
 	})
 	.strict()
 	.refine(
@@ -108,6 +159,7 @@ export const externalManifest = z
 			distinct(m.arms.map((a) => a.arm)) &&
 			distinct(m.items.map((i) => i.item_key)) &&
 			distinct(m.definitions.map((d) => d.name)) &&
+			(!m.comparison || validDeclaration(m.definitions, m.comparison)) &&
 			m.definitions.every(
 				(d) =>
 					!("allowed_values" in d) ||
@@ -195,8 +247,8 @@ export function validScores(manifest: CreateExternal["manifest"], a: Attempt) {
 		return d.type === "boolean";
 	});
 }
-const count = z.number().int().min(0).max(10000);
-const coverage = z
+export const count = z.number().int().min(0).max(10000);
+export const coverage = z
 	.object({
 		planned: count,
 		observed: count,
@@ -245,7 +297,7 @@ const storedAttempt = z
 	})
 	.strict()
 	.openapi("ExternalAttempt");
-const trial = z
+export const trial = z
 	.object({
 		...cell.shape,
 		category: label,

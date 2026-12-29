@@ -266,6 +266,11 @@ Dataset foundation.
 admission/execution, bounded evidence, comparison, and release/CI gates are
 shipped. Schedules remain future work.
 
+Separately, the [external results API](external-evaluation-results.md#compare-sealed-arms)
+records client-reported trials and compares sealed arms with explicit coverage,
+compatibility and drill-down evidence. It does not run or verify a runner,
+grant gate authority or provide a reproducible export.
+
 **Goal:** complete the transition from one-off Experiments into reliable,
 reusable Evaluation Definitions and Runs while continuing to use the current
 configured-LLM target where appropriate.
