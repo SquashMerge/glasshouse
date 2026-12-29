@@ -115,6 +115,32 @@ test("a large signed cancellation retains a small contribution to the mean", () 
 	expect(baseline.mean).toBe(1 / 12);
 });
 
+test("p90 preserves the sign of near-cancelling weighted scores", () => {
+	const { baseline } = projection(
+		[-9_000_000_000_000_001, 1_000_000_000_000_000],
+		[0, 0],
+	);
+	expect(baseline.p90).toBe(-0.1);
+	const { baseline: positive } = projection(
+		[-8_999_999_999_999_999, 1_000_000_000_000_000],
+		[0, 0],
+	);
+	expect(positive.p90).toBe(0.1);
+});
+
+test("linear percentiles round subnormal half steps to even", () => {
+	const tiny = Number.MIN_VALUE;
+	const { baseline: a } = projection([0, tiny], [0, 0]);
+	expect([a.p25, a.median, a.p75, a.p90]).toEqual([0, 0, tiny, tiny]);
+	const { baseline: b } = projection([tiny, 2 * tiny], [0, 0]);
+	expect([b.p25, b.median, b.p75, b.p90]).toEqual([
+		tiny,
+		2 * tiny,
+		2 * tiny,
+		2 * tiny,
+	]);
+});
+
 test("a ratio outside the representable range is not a measured zero", () => {
 	const { candidate: tiny } = projection(
 		[Number.MAX_SAFE_INTEGER],

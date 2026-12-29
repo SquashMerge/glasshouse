@@ -53,19 +53,55 @@ function definitions(manifest: Manifest) {
 	);
 }
 
-function quantile(sorted: number[], fraction: number) {
+const scoreBits = new DataView(new ArrayBuffer(8));
+const leadingBit = 1n << 52n;
+
+// Express the exact admitted binary64 score as a signed multiple of 2^-1074.
+function scoreUnits(value: number) {
+	scoreBits.setFloat64(0, value);
+	const bits = scoreBits.getBigUint64(0);
+	const exponent = (bits >> 52n) & 0x7ffn;
+	const fraction = bits & (leadingBit - 1n);
+	const units =
+		exponent === 0n ? fraction : (leadingBit | fraction) << (exponent - 1n);
+	return bits >> 63n ? -units : units;
+}
+
+function roundedScore(numerator: bigint, denominator: bigint) {
+	if (numerator === 0n) return 0;
+	const negative = numerator < 0n;
+	const magnitude = negative ? -numerator : numerator;
+	let exponent = magnitude.toString(2).length - denominator.toString(2).length;
+	if (exponent > 52 && magnitude < denominator << BigInt(exponent)) exponent--;
+	// Subnormals have one-unit spacing; normal values retain 53 significant bits.
+	const shift = Math.max(0, exponent - 52);
+	const divisor = denominator << BigInt(shift);
+	let significand = magnitude / divisor;
+	const twiceRemainder = 2n * (magnitude % divisor);
+	if (
+		twiceRemainder > divisor ||
+		(twiceRemainder === divisor && (significand & 1n) === 1n)
+	)
+		significand++;
+	const value = Number(significand) * 2 ** (shift - 1074);
+	return negative && value !== 0 ? -value : value;
+}
+
+function quantile(sorted: number[], numerator: number, denominator: number) {
 	if (!sorted.length) return null;
-	const position = (sorted.length - 1) * fraction;
-	const low = Math.floor(position);
-	const a = sorted[low]!,
-		b = sorted[Math.ceil(position)]!,
-		weight = position - low;
-	if (a === b) return a;
-	// Scores are bounded by MAX_SAFE_INTEGER. Add first at the midpoint so
-	// cancellation or halving a subnormal does not erase the midpoint.
-	if (weight === 0.5) return (a + b) / 2;
-	if (a < 0 && b > 0) return (1 - weight) * a + weight * b;
-	return weight < 0.5 ? a + weight * (b - a) : b + (1 - weight) * (a - b);
+	const rank = (sorted.length - 1) * numerator;
+	const low = Math.floor(rank / denominator);
+	const weight = rank % denominator;
+	const a = sorted[low]!;
+	if (weight === 0 || a === sorted[low + 1]) return a;
+	// Interpolate with exact rational weights, then round once. Only the two
+	// adjacent scores enter the bounded calculation, never the whole sample.
+	const b = sorted[low + 1]!;
+	return roundedScore(
+		scoreUnits(a) * BigInt(denominator - weight) +
+			scoreUnits(b) * BigInt(weight),
+		BigInt(denominator),
+	);
 }
 
 function mean(values: number[]) {
@@ -152,10 +188,10 @@ function summarize(arm: Arm, metric: string, wholeArm: boolean): Summary {
 		true_count: type === "boolean" ? successes : null,
 		rate,
 		mean: mean(numbers),
-		median: quantile(numbers, 0.5),
-		p25: quantile(numbers, 0.25),
-		p75: quantile(numbers, 0.75),
-		p90: quantile(numbers, 0.9),
+		median: quantile(numbers, 1, 2),
+		p25: quantile(numbers, 1, 4),
+		p75: quantile(numbers, 3, 4),
+		p90: quantile(numbers, 9, 10),
 		frequencies:
 			type === "categorical"
 				? [...frequencies.keys()]
@@ -295,7 +331,8 @@ function compare(
 				? values.reduce((a, b) => a + b, 0) / values.length
 				: quantile(
 						values.sort((a, b) => a - b),
-						0.5,
+						1,
+						2,
 					);
 	const paired_baseline = aggregate(matchedLeft),
 		paired_candidate = aggregate(matchedRight);
