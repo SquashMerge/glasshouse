@@ -44,35 +44,37 @@ export function MetricValue({
 		);
 	return <span>No declared aggregate</span>;
 }
+const descriptions: Record<string, string> = {
+	partial: "Partial seal",
+	outcomes: "Failed or unavailable trials",
+	category: "Different categories",
+	matrix: "Different trial plans",
+	definitions: "Different definitions",
+	missing_declaration: "Missing declaration",
+	missing_metric: "Metric not defined",
+	metric_policy: "Different metric policies",
+	omitted_scores: "Omitted scores",
+	same_build: "Same build",
+	no_pairs: "No common measurements",
+	exclusions: "Different exclusions",
+	empty_arm: "Empty arm",
+	unordered: "Unordered metric",
+};
+function reasonsText(pair: Pair) {
+	return pair.reasons
+		.map(
+			(reason) =>
+				descriptions[reason] ?? `Different ${reason.replaceAll("_", " ")}`,
+		)
+		.join(" · ");
+}
 function Reasons({ pair }: { pair: Pair }) {
-	const descriptions: Record<string, string> = {
-		partial: "Partial seal",
-		outcomes: "Failed or unavailable trials",
-		category: "Different categories",
-		matrix: "Different trial plans",
-		definitions: "Different definitions",
-		missing_declaration: "Missing declaration",
-		missing_metric: "Metric not defined",
-		metric_policy: "Different metric policies",
-		omitted_scores: "Omitted scores",
-		same_build: "Same build",
-		no_pairs: "No common measurements",
-		exclusions: "Different exclusions",
-		empty_arm: "Empty arm",
-		unordered: "Unordered metric",
-	};
 	return (
 		<>
 			<span className="font-medium capitalize">{pair.compatibility}</span>
 			{pair.reasons.length > 0 && (
 				<p className="mt-1 text-xs text-muted-foreground">
-					{pair.reasons
-						.map(
-							(reason) =>
-								descriptions[reason] ??
-								`Different ${reason.replaceAll("_", " ")}`,
-						)
-						.join(" · ")}
+					{reasonsText(pair)}
 				</p>
 			)}
 		</>
@@ -120,11 +122,17 @@ function Outcome({
 			)}
 			{pair.can_show_headline && delta !== null && deltaUnit ? (
 				<p className="font-mono text-base font-semibold">
+					<span className="font-sans text-sm">Paired delta: </span>
 					{delta > 0 ? "+" : delta < 0 ? "−" : ""}
 					{format.format(Math.abs(delta))} {deltaUnit}
 				</p>
 			) : (
-				<p className="font-semibold">No headline</p>
+				<div>
+					<p className="font-semibold">No paired delta</p>
+					{pair.reasons.length > 0 && (
+						<p className="text-xs text-muted-foreground">{reasonsText(pair)}</p>
+					)}
+				</div>
 			)}
 			{pair.can_show_ratio && ratio !== null && (
 				<p>
@@ -247,9 +255,14 @@ export function Coverage({ data }: { data: Comparison }) {
 					))}
 				</tbody>
 			</table>
-			<section className="space-y-3 p-4">
+			<section
+				aria-labelledby="external-matched-changes"
+				className="space-y-3 p-4"
+			>
 				<div>
-					<h4 className="font-semibold">Matched changes</h4>
+					<h4 id="external-matched-changes" className="font-semibold">
+						Matched changes
+					</h4>
 					<p className="text-xs text-muted-foreground">
 						Candidate minus baseline. Only the highest attempt index counts. A
 						seal does not verify execution.

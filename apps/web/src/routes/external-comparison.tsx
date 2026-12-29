@@ -29,9 +29,15 @@ import {
 } from "./external-results";
 
 const options = { gcTime: 0, staleTime: Infinity, retry: false };
-type RunOption = Pick<ExternalRunSummary, "state" | "id"> & {
-	manifest: Pick<ExternalRunSummary["manifest"], "runner" | "arms">;
+type RunOption = Pick<ExternalRunSummary, "state" | "id" | "created_at"> & {
+	manifest: Pick<
+		ExternalRunSummary["manifest"],
+		"runner" | "model" | "revision" | "arms"
+	>;
 };
+function createdAt(run: RunOption) {
+	return `${new Date(run.created_at).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
 type Slot = { label: string; run?: RunOption; arm: string };
 function pickerSlot(index: number): Slot {
 	return { label: sideName(index), arm: "" };
@@ -112,6 +118,7 @@ function Workspace({ scope }: { scope: Scope }) {
 		queryFn: ({ signal }) => getBaselineMetrics(scope[3], baseline!, signal),
 	});
 	const sides = slots.map(({ run, arm }) => ({ run_id: run?.id ?? "", arm }));
+	const incomplete = sides.findIndex(({ run_id, arm }) => !run_id || !arm);
 	useEffect(() => {
 		if (
 			!selection &&
@@ -157,8 +164,11 @@ function Workspace({ scope }: { scope: Scope }) {
 								run: run && {
 									id: run.id,
 									state: run.state,
+									created_at: run.created_at,
 									manifest: {
 										runner: run.manifest.runner,
+										model: run.manifest.model,
+										revision: run.manifest.revision,
 										arms: run.manifest.arms,
 									},
 								},
@@ -244,14 +254,20 @@ function Workspace({ scope }: { scope: Scope }) {
 									disabled={r.state === "uploading"}
 									value={r.id}
 								>
-									{r.manifest.runner} · {r.state.replace("_", " ")} · {r.id}
+									{r.manifest.runner} · {r.manifest.model} ·{" "}
+									{r.manifest.revision} · {createdAt(r)} ·{" "}
+									{r.state.replace("_", " ")} · {r.id}
 								</option>
 							))}
 						</Select>
 						{run && (
-							<span className="font-mono text-xs text-muted-foreground">
-								{run.id}
-							</span>
+							<div className="space-y-1 text-xs text-muted-foreground">
+								<p>
+									{run.manifest.model} · {run.manifest.revision} ·{" "}
+									<time dateTime={run.created_at}>{createdAt(run)}</time>
+								</p>
+								<p className="font-mono">{run.id}</p>
+							</div>
 						)}
 					</div>
 					<div className="grid min-w-0 grid-cols-1 gap-2">
@@ -347,6 +363,18 @@ function Workspace({ scope }: { scope: Scope }) {
 				>
 					Compare
 				</Button>
+				<p
+					role="status"
+					className="basis-full text-xs text-muted-foreground empty:hidden"
+				>
+					{incomplete === 0
+						? "To compare: Choose a baseline run and arm."
+						: incomplete > 0
+							? `To compare: Choose a run and arm for ${sideName(incomplete)}.`
+							: !metric && metrics.isSuccess
+								? "To compare: Choose a metric."
+								: null}
+				</p>
 			</div>
 			{metrics.isFetching && (
 				<p role="status" className="p-4">

@@ -53,7 +53,11 @@ export async function seedComparison(
 		definitions: [
 			{ name: "exact", type: "boolean" },
 			{ name: "latency", type: "numeric", unit: "ms" },
-			{ name: "queue", type: "categorical", allowed_values: ["care", "post"] },
+			{
+				name: "queue",
+				type: "categorical",
+				allowed_values: ["care", "post", "Failed"],
+			},
 		],
 		comparison: {
 			version: "paired.v1",
@@ -173,7 +177,7 @@ export async function seedComparison(
 							{
 								name: "queue",
 								type: "categorical",
-								value: n % 2 ? "care" : "post",
+								value: n === 4 ? "Failed" : n % 2 ? "care" : "post",
 							},
 						].filter(
 							(s) =>

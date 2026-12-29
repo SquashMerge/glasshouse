@@ -68,7 +68,9 @@ function MemberValue({
 	const value =
 		cell.value === null
 			? "Metric omitted"
-			: `${String(cell.value)}${unit ? ` ${unit}` : ""}`;
+			: typeof cell.value === "string"
+				? `Measured · ${cell.value}`
+				: `${String(cell.value)}${unit ? ` ${unit}` : ""}`;
 	return (
 		<div className="space-y-1">
 			<p className="text-xs text-muted-foreground">{category}</p>
@@ -86,8 +88,7 @@ function MemberValue({
 				<Button
 					variant="link"
 					size="sm"
-					className="px-0"
-					aria-label={`Attempts for ${sideName(index)}, ${row.item_key}, trial ${row.trial_index}`}
+					className="relative px-0"
 					onClick={() =>
 						open({
 							view: "evidence",
@@ -102,6 +103,7 @@ function MemberValue({
 					}
 				>
 					Attempts · latest {cell.attempt_index}
+					<span className="sr-only">{` for ${sideName(index)}, ${row.item_key}, trial ${row.trial_index}`}</span>
 				</Button>
 			)}
 		</div>
@@ -169,20 +171,19 @@ export function Groups({
 									<Button
 										variant="link"
 										size="sm"
-										className="px-0"
-										aria-label={`Items in ${row.category}`}
+										className="relative px-0"
 										onClick={() =>
 											open({ view: "items", category: row.category! })
 										}
 									>
 										View items
+										<span className="sr-only">{` in ${row.category}`}</span>
 									</Button>
 								) : filter.view === "items" ? (
 									<Button
 										variant="link"
 										size="sm"
-										className="px-0"
-										aria-label={`Trials for ${row.item_key}`}
+										className="relative px-0"
 										onClick={() =>
 											open({
 												view: "trials",
@@ -192,6 +193,7 @@ export function Groups({
 										}
 									>
 										View trials
+										<span className="sr-only">{` for ${row.item_key}`}</span>
 									</Button>
 								) : (
 									<p className="text-muted-foreground">

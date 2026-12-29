@@ -62,6 +62,63 @@ async function fits(page: Page) {
 	).toBe(0);
 }
 const comparePath = `${externalPath}/compare`;
+
+test("picker identifies runs and explains the next step on mobile", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const { matched, partial } = await seedComparison(request, project.id);
+	await page.setViewportSize({ width: 320, height: 812 });
+	const { main, field, button, side } = controls(page);
+	await page.goto("/evaluations/external/compare");
+	const runs = field("Baseline run");
+	for (const id of [matched, partial]) {
+		const option = runs.locator(`option[value="${id}"]`);
+		await expect(option).toContainText(/finch · r14 · .* UTC/);
+		await expect(option).toContainText(id);
+	}
+	const next = main.getByRole("status").filter({ hasText: "To compare" });
+	await expect(next).toContainText("Choose a baseline run and arm");
+	await side("Baseline", matched, "control");
+	await expect(next).toContainText("Choose a run and arm for Candidate 1");
+	await side("Candidate 1", matched, "compact");
+	await expect(next).toContainText("Choose a metric");
+	await field("Metric").selectOption("exact");
+	await expect(next).toBeHidden();
+	await expect(button("Compare")).toBeEnabled();
+	await fits(page);
+});
+
+test("categorical scores cannot look like failed trials", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const { matched, partial } = await seedComparison(request, project.id);
+	const { main, field, button, side } = controls(page);
+	await page.goto("/evaluations/external/compare");
+	await side("Baseline", matched, "control");
+	await side("Candidate 1", partial, "pilot");
+	await field("Metric").selectOption("queue");
+	await button("Compare").press("Enter");
+	await button("View items in orders").press("Enter");
+	await button("View trials for address").press("Enter");
+	const row = main
+		.getByRole("row")
+		.filter({ has: page.getByText("Trial 4", { exact: true }) });
+	const cells = row.getByRole("cell");
+	await expect(
+		cells.nth(0).getByText("Measured · Failed", { exact: true }),
+	).toBeVisible();
+	await expect(cells.nth(1).getByText("Failed", { exact: true })).toBeVisible();
+	const attempt = button(
+		"Attempts · latest 0 for Candidate 1, address, trial 4",
+	);
+	await attempt.press("Enter");
+	await expect(main.getByText("No trace available")).toBeVisible();
+});
+
 test("ordered cross-page comparison retains counterpart cells, exact attempts and Back focus", async ({
 	page,
 	request,
@@ -133,25 +190,29 @@ test("ordered cross-page comparison retains counterpart cells, exact attempts an
 		"pilot",
 		"rerouted",
 	]);
-	await expect(main.getByText("No headline", { exact: true })).toHaveCount(2);
+	await expect(main.getByText("No paired delta", { exact: true })).toHaveCount(
+		2,
+	);
 	await expect(main.getByText(/incompatible/i).first()).toBeVisible();
 	const coverage = main.getByRole("table", { name: "Whole-arm coverage" });
 	const stable = await coverage.innerText();
 	await button("Next categories").click();
-	await expect(button("Items in warehouse")).toBeVisible();
+	await expect(button("View items in warehouse")).toBeVisible();
 	await button("Previous categories").click();
-	await button("Items in orders").click();
+	await button("View items in orders").click();
 	await button("Next items").click();
 	await expect(
-		button("Trials for replacement-with-an-extended-reference-label"),
+		button("View trials for replacement-with-an-extended-reference-label"),
 	).toBeVisible();
 	await button("Previous items").click();
 	await expect(
 		main.getByRole("row").filter({ hasText: "lookup" }),
 	).toContainText("Unplanned");
-	await button("Trials for address").click();
+	await button("View trials for address").click();
 	await button("Next trials").click();
-	await expect(button("Attempts for Baseline, address, trial 6")).toBeVisible();
+	await expect(
+		button("Attempts · latest 0 for Baseline, address, trial 6"),
+	).toBeVisible();
 	await button("Previous trials").click();
 	const trials = main.getByRole("table", { name: "Trials" });
 	await expect(trials).toContainText("dispatch");
@@ -173,9 +234,11 @@ test("ordered cross-page comparison retains counterpart cells, exact attempts an
 	])
 		await expect(trials).toContainText(text);
 	await expect(
-		button("Attempts for Candidate 3, address, trial 0"),
+		button("Attempts · latest 0 for Candidate 3, address, trial 0"),
 	).toBeVisible();
-	await button("Attempts for Baseline, address, trial 0").press("Enter");
+	await button("Attempts · latest 3 for Baseline, address, trial 0").press(
+		"Enter",
+	);
 	await button("Attempt 0 · Earlier").click();
 	await expect(main.getByText("No trace available")).toBeVisible();
 	await fits(page);
@@ -230,7 +293,7 @@ test("ordered cross-page comparison retains counterpart cells, exact attempts an
 		await page.evaluate(() => JSON.stringify(history.state)),
 	).not.toContain(trace_id);
 	await button("Trials").click();
-	await button("Attempts for Candidate 1, address, trial 0").click();
+	await button("Attempts · latest 0 for Candidate 1, address, trial 0").click();
 	await expect(main.getByText("No trace available")).toBeVisible();
 	await expect(jump).toHaveCount(0);
 	await button("Edit selection").click();
@@ -240,14 +303,14 @@ test("ordered cross-page comparison retains counterpart cells, exact attempts an
 	await expect(main).toContainText("Available-sample median ratio");
 	await expect(main).toContainText("−18 ms");
 	await expect(main.getByText(/Available-sample median ratio/)).toHaveCount(1);
-	await button("Items in orders").click();
-	await button("Trials for address").click();
+	await button("View items in orders").click();
+	await button("View trials for address").click();
 	await expect(
 		main
 			.getByRole("table", { name: "Trials" })
 			.getByText("0 ms", { exact: true }),
 	).toHaveCount(4);
-	await button("Attempts for Baseline, address, trial 1").click();
+	await button("Attempts · latest 0 for Baseline, address, trial 1").click();
 	const trace = main.getByRole("link", { name: "Open trace" });
 	await expect(trace).toHaveAttribute(
 		"href",
@@ -295,7 +358,9 @@ test("retry restores keyboard focus, supports four candidates and keeps unordere
 		"Could not load external results.",
 	);
 	await button("Retry").press("Enter");
-	await expect(main.getByText("No headline", { exact: true })).toHaveCount(4);
+	await expect(main.getByText("No paired delta", { exact: true })).toHaveCount(
+		4,
+	);
 	await expect(
 		main.getByRole("table", { name: "Whole-arm coverage" }),
 	).toContainText("care:");
@@ -322,14 +387,15 @@ test("trace-free arms show the available ratio without turning an omitted score 
 	await side("Candidate 1", matched, "offline");
 	await field("Metric").selectOption("latency");
 	await button("Compare").press("Enter");
-	await expect(main).toContainText("Available-sample median ratio");
-	await expect(main).toContainText("No headline");
-	await expect(main).toContainText("Omitted scores");
+	const changes = main.getByRole("region", { name: "Matched changes" });
+	await expect(changes).toContainText("Available-sample median ratio");
+	await expect(changes).toContainText("No paired delta");
+	await expect(changes).toContainText("Omitted scores");
 	await expect(main).not.toContainText(/improved|regressed/);
-	await button("Items in orders").click();
-	await button("Trials for address").click();
+	await button("View items in orders").click();
+	await button("View trials for address").click();
 	await expect(main.getByText("Metric omitted")).toBeVisible();
-	await button("Attempts for Candidate 1, address, trial 0").click();
+	await button("Attempts · latest 0 for Candidate 1, address, trial 0").click();
 	await expect(main.getByText("No trace available")).toBeVisible();
 	await expect(main.locator('a[href*="/observability/"]')).toHaveCount(0);
 	await expect(main.getByText("0 ms", { exact: true })).toBeVisible();
