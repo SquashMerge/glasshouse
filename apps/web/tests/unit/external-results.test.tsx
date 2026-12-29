@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ExternalResults } from "../../src/routes/external-results";
+import { AuthRevalidationContext } from "../../src/components/AuthGate";
 
 const project = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -14,7 +15,9 @@ const selection = {
 };
 
 vi.mock("@tanstack/react-router", () => ({
-	Link: () => null,
+	Link: ({ to, children }: { to: string; children: React.ReactNode }) => (
+		<a href={to}>{children}</a>
+	),
 	Navigate: ({ to }: { to: string }) => <span>{to}</span>,
 }));
 vi.mock("../../src/components/ProjectProvider", () => ({
@@ -45,6 +48,33 @@ function view(client: QueryClient, id?: string) {
 		</QueryClientProvider>
 	);
 }
+
+it("offers Compare on the list without loading details", async () => {
+	fetchMock.mockResolvedValueOnce(
+		Response.json({ items: [], next_cursor: null }),
+	);
+	render(view(new QueryClient()));
+	await screen.findByText("No external runs yet");
+	expect(screen.getByRole("link", { name: "Compare" })).toHaveAttribute(
+		"href",
+		"/evaluations/external/compare",
+	);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("cancels discovery while authority is suspended even with a retained project", async () => {
+	const client = new QueryClient();
+	fetchMock.mockReturnValueOnce(new Promise(() => {}));
+	const draw = (blocked: boolean) => (
+		<AuthRevalidationContext.Provider value={blocked}>
+			{view(client)}
+		</AuthRevalidationContext.Provider>
+	);
+	const page = render(draw(false));
+	await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+	page.rerender(draw(true));
+	expect(fetchMock.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+});
 
 it("waits for an authorized Project and cancels a pending page on identity change", async () => {
 	const client = new QueryClient();

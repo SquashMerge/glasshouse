@@ -48,7 +48,11 @@ import {
 import { PageMessage } from "./prompts";
 import { useEventSource } from "../hooks/useEventSource";
 
-function EvaluationsHeader({ external = false }: { external?: boolean }) {
+export function EvaluationsHeader({
+	external = false,
+}: {
+	external?: boolean;
+}) {
 	return (
 		<div className="flex flex-wrap items-center justify-between gap-4">
 			<PageHeader
