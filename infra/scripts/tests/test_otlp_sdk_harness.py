@@ -5,9 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
-import textwrap
 import time
 import unittest
 
@@ -185,6 +183,7 @@ if "compose" in args:
                 "external export keeps ordinary reads but refuses non-Admin and non-GET pages without auditing",
                 "external export rejects ambiguous selectors, open runs and mismatched continuations without a page",
                 "external export reconstructs both histories across retry and terminal byte boundaries without telemetry",
+                "external export preserves paired comparison inputs across raw HTTP page sizes and histories",
                 "external export audit rejects a mismatched Project and survives authorized deletion without UUID reuse",
                 "external export rechecks destructive authority after role and archive lock waits on resume",
                 "external export fails closed on incomplete sealed storage and bounded audit lock contention",
@@ -602,6 +601,12 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
             with self.subTest(failure=failure):
                 self.assert_comparison_rejected(
                     failure, "external export withholds data on audit insert and commit failures")
+
+    def test_raw_external_export_is_required_exactly_once(self):
+        for failure in ("absent", "duplicate"):
+            with self.subTest(failure=failure):
+                self.assert_comparison_rejected(
+                    failure, "external export preserves paired comparison inputs across raw HTTP page sizes and histories")
 
     def test_required_regressions_refuse_unproven_owner_or_network_before_execution(self):
         scenarios = ["required_foreign_owner"] + [

@@ -1551,7 +1551,7 @@ test("external comparison discloses only live exact scoped references and preser
 	expect(grouped.evidence).toBeNull();
 });
 
-test("external comparison pins paired policy and separates paired from available samples", async () => {
+function pairedFixture() {
 	const items = Array.from({ length: 8 }, (_, i) => ({
 		item_key: `case-${i}`,
 		category: i < 4 ? "basic" : "hard",
@@ -1580,6 +1580,11 @@ test("external comparison pins paired policy and separates paired from available
 		};
 	});
 	const plan = { manifest: { ...declared, items }, cells };
+	return { plan, attempts };
+}
+
+test("external comparison pins paired policy and separates paired from available samples", async () => {
+	const { plan, attempts } = pairedFixture();
 	const id = await sealed(plan, attempts);
 	const query = selection(id);
 	const result = await ok(await compare(query));
@@ -2404,6 +2409,124 @@ test("external export reconstructs both histories across retry and terminal byte
 	expect(await prepared(id)).toHaveLength(pages);
 	expect(await ok(await compare(selection(id)))).toEqual(before);
 }, 15000);
+
+async function pairedExport(id: string, history: string, limit: number) {
+	const pages: Buffer[] = [];
+	let cursor: string | null = null;
+	let revision: string | null = null;
+	do {
+		expect(pages.length).toBeLessThan(30);
+		const response = await download(id, {
+			history,
+			limit: String(limit),
+			byte_limit: "4096",
+			...(cursor ? { cursor } : {}),
+		});
+		expect(response.status).toBe(200);
+		const headers = response.headers;
+		expect(headers.get("content-type")).toBe("application/x-ndjson");
+		revision ??= headers.get("x-glasshouse-export-id");
+		expect(revision).toMatch(/^[0-9a-f]{64}$/);
+		expect(headers.get("x-glasshouse-export-id")).toBe(revision);
+		cursor = headers.get("x-glasshouse-next-cursor");
+		if (cursor !== null) expect(cursor).toMatch(/^[A-Za-z0-9_-]{1,320}$/);
+		const bytes = Buffer.from(await response.arrayBuffer());
+		expect(bytes.length).toBeLessThanOrEqual(4096);
+		expect(bytes.at(-1)).toBe(10);
+		const lines = bytes.toString().slice(0, -1).split("\n");
+		const terminal = JSON.parse(lines.at(-1)!).kind === "export_end";
+		expect(terminal).toBe(cursor === null);
+		const records = lines.length - Number(terminal);
+		expect(records).toBeGreaterThan(0);
+		expect(records).toBeLessThanOrEqual(limit);
+		pages.push(bytes);
+	} while (cursor !== null);
+	return { revision, bytes: Buffer.concat(pages) };
+}
+
+test("external export preserves paired comparison inputs across raw HTTP page sizes and histories", async () => {
+	const { plan, attempts } = pairedFixture();
+	for (const partial of [false, true]) {
+		const reported = partial
+			? [
+					{
+						...nextCell,
+						item_key: "case-4",
+						attempt_index: 7,
+						outcome: "failed",
+						scores: [],
+					},
+					...attempts.filter(
+						(c) => c.arm !== "variant" || c.item_key !== "case-3",
+					),
+				]
+			: attempts;
+		const id = await sealed(plan, reported, partial ? "partial" : "complete");
+		const native = await ok(
+			await compare({ ...selection(id), view: "trials" }),
+		);
+		expect(native.next_cursor).toBeNull();
+		expect(native.candidates[0].comparison).toMatchObject({
+			compatibility: "strict",
+			paired: partial ? 4 : 6,
+			can_show_headline: !partial,
+		});
+		const revisions = new Set<string>();
+		for (const history of ["all", "latest"]) {
+			const { revision, bytes } = await pairedExport(id, history, 1);
+			expect(await pairedExport(id, history, 20)).toEqual({ revision, bytes });
+			revisions.add(revision!);
+			const rows = bytes
+				.toString()
+				.slice(0, -1)
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			for (const row of rows)
+				expect(row).toMatchObject({ history, export_id: revision });
+			expect(rows[0]).toMatchObject({ kind: "export_manifest", run_id: id });
+			expect(rows.at(-1)).toMatchObject({
+				kind: "export_end",
+				record_count: rows.length,
+				trial_count: plan.cells.length,
+				missing_count: Number(partial),
+				attempt_count:
+					reported.length - Number(partial && history === "latest"),
+			});
+			const trials = rows.filter((row) => row.kind === "trial");
+			expect(trials).toHaveLength(plan.cells.length);
+			for (const [i, trial] of trials.entries()) {
+				expect(trial).toMatchObject({ ...plan.cells[i], position: i + 1 });
+				const pair = native.rows.find(
+					(row: Pick<typeof cell, "item_key" | "trial_index">) =>
+						row.item_key === trial.item_key &&
+						row.trial_index === trial.trial_index,
+				);
+				const side =
+					trial.arm === "control" ? pair.baseline : pair.candidates[0];
+				const latest = trial.attempts[0];
+				expect(trial.missing).toBe(!latest);
+				expect(trial.latest_attempt_index).toBe(latest?.attempt_index ?? null);
+				expect(side.cell).toEqual({
+					attempt_index: trial.latest_attempt_index,
+					outcome: latest?.outcome ?? null,
+					value:
+						latest?.scores.find(
+							(score: { name: string }) => score.name === "exact",
+						)?.value ?? null,
+				});
+				if (partial && trial.arm === "variant" && trial.item_key === "case-4") {
+					expect(latest.outcome).toBe("failed");
+					expect(
+						trial.attempts.map(
+							(a: { attempt_index: number }) => a.attempt_index,
+						),
+					).toEqual(history === "all" ? [7, 0] : [7]);
+				}
+			}
+		}
+		expect(revisions.size).toBe(2);
+	}
+}, 30000);
 
 test("external export audit rejects a mismatched Project and survives authorized deletion without UUID reuse", async () => {
 	const scope = randomUUID();

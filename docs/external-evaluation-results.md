@@ -127,6 +127,43 @@ All four query fields are required exactly once. `latest` selects the highest ac
 
 Each page requires fresh authority. PostgreSQL records one **prepared page** per committed request, including retries, before the API returns bytes. This is not proof of delivery. The append-only receipt retains only its ID, Organization, Project, run, Actor and time, even after Project deletion. It has no automatic expiry or public audit feed. Deletion does not retract downloads or backups.
 
+### Download raw pages
+
+`exportExternalRunPage` serves **only NDJSON** on success. The Python generator (openapi-python-client 0.29.0) warns and omits the typed 200 from `export_external_run_page.py`. With the default settings `sync` and `asyncio` return `None` for success, not the evidence. They can return a parsed error on failure. The detailed calls retain `.content` and `.headers`, but strict unexpected-status mode raises even on 200 and the exception can contain the body. Do not log it or disable strict handling globally.
+
+For the [loopback example](#report-a-synthetic-result-on-loopback), use an Admin on the same development API. From the repository root, with the [generated client](../.opencode/SETUP-NOTES.md#schema-and-seed-data-work) available and its `httpx` and `attrs` dependencies installed in a private Python 3.11+ environment:
+
+```sh
+PYTHONPATH=clients/python python3 infra/scripts/download_external_evidence.py
+```
+
+Enter the Project and sealed run UUIDs, `all` or `latest`, a **new** filename outside your checkout in a private directory, then the Basic username and password. The [downloader](../infra/scripts/download_external_evidence.py) uses the SDK's `get_httpx_client().stream()` with `iter_raw()` and no redirects. It stages up to 64 MiB locally, checks the page and record sequence, revision, counts, final LF and EOF, then links the closed file into place without overwriting anything. Use a filesystem that supports hard links. A larger run, refusal, interruption or inconsistent page is a failed download. After a crash, protect and discard any leftover temporary directory; never resume by appending to a prefix.
+
+The interactive example is fixed to `127.0.0.1:3000`; do not send Basic credentials over a remote plaintext connection. For a trusted HTTPS deployment call `download(client, project_id, run_id, history, destination)` with a configured Basic or session client for that origin, UUID objects and a `pathlib.Path`. Keep TLS verification on. This is a framing check, not a full schema validator, signature check or comparison engine. It never automatically replays requests, uploads, publishes or acts on the results.
+
+The generated TypeScript declaration describes the 200 as `string`, not a parser. In an authenticated same-origin browser session, use Fetch and read **one page** as bytes. `response.json()` is wrong even when the first page looks like a single JSON object.
+
+```ts
+async function externalPage(project: string, run: string, history: "all" | "latest",
+                            previous?: { id: string; cursor: string }) {
+  const query = new URLSearchParams({ project_id: project, history,
+    format: "external-export.v1", projection: "comparison.v1" });
+  if (previous) query.set("cursor", previous.cursor);
+  const path = `/v1/external-evaluation-runs/${encodeURIComponent(run)}/export?${query}`;
+  const response = await fetch(path, { credentials: "same-origin", redirect: "error", cache: "no-store" });
+  const id = response.headers.get("X-Glasshouse-Export-Id");
+  const cursor = response.headers.get("X-Glasshouse-Next-Cursor");
+  if (response.status !== 200 || response.headers.get("Content-Type") !== "application/x-ndjson" ||
+      !id || !/^[0-9a-f]{64}$/.test(id) || (previous && id !== previous.id) ||
+      (cursor !== null && !/^[A-Za-z0-9_-]{1,320}$/.test(cursor))) throw Error("Invalid page");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > 262144 || bytes.at(-1) !== 10) throw Error("Incomplete page");
+  return { bytes, next: cursor === null ? null : { id, cursor } };
+}
+```
+
+This snippet trusts the configured server to bound the response before buffering. Omit `previous` initially. Validate each page and write its unmodified bytes to a bounded private sink before requesting `next`. Do not accumulate the run in browser memory. `next: null` only ends fetching: enforce the same trailer, identity, count and EOF checks above before using any file. Use the downloader instead if you lack such a sink or validator.
+
 ## Compare sealed arms
 
 Use the example's `comparison.v1` request with one explicit baseline and one to four ordered candidates. Each `(run_id, arm)` must be distinct; select different arms of one run or arms across runs. Choose one baseline metric by name. Unknown baseline metric, duplicate selections, invalid view or mismatched cursor return 400. An unavailable run, arm or exact target returns 404 without partial results. Any selected run still uploading returns 409; retry after sealing. Responses are bounded to 256 KiB; an unrepresentable result returns 413.

@@ -44,6 +44,7 @@ REQUIRED_NAMES = {
         "external export keeps ordinary reads but refuses non-Admin and non-GET pages without auditing",
         "external export rejects ambiguous selectors, open runs and mismatched continuations without a page",
         "external export reconstructs both histories across retry and terminal byte boundaries without telemetry",
+        "external export preserves paired comparison inputs across raw HTTP page sizes and histories",
         "external export audit rejects a mismatched Project and survives authorized deletion without UUID reuse",
         "external export rechecks destructive authority after role and archive lock waits on resume",
         "external export fails closed on incomplete sealed storage and bounded audit lock contention",
