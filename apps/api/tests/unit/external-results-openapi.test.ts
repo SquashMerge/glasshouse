@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
+import { projectComparison, type Arm } from "../../src/lib/external-comparison";
 import { openapiApp } from "../../src/openapi.js";
+import { externalManifest } from "../../src/schemas/external-evaluation-runs";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const cell = { arm: "a", item_key: "one", trial_index: 0 };
@@ -47,8 +49,103 @@ const run = {
 	},
 };
 
+async function document() {
+	type JsonBody = {
+		content: { "application/json": { schema: { $ref: string } } };
+	};
+	return (await openapiApp.request("/openapi.json")).json() as Promise<{
+		components: { schemas: Record<string, object> };
+		paths: {
+			"/v1/external-evaluation-runs/compare": {
+				post: {
+					parameters: { name: string }[];
+					requestBody: JsonBody;
+					responses: Record<number, JsonBody>;
+				};
+			};
+		};
+	}>;
+}
+
+test("external comparison OpenAPI describes strict selectors and nullable evidence without a write key", async () => {
+	const doc = await document();
+	const op = doc.paths["/v1/external-evaluation-runs/compare"].post;
+	const validate = (schema: object) =>
+		new Ajv2020({ strict: false, validateFormats: false }).compile({
+			...schema,
+			components: doc.components,
+		});
+	const request = validate(op.requestBody.content["application/json"].schema);
+	const response = validate(
+		op.responses[200]!.content["application/json"].schema,
+	);
+	const query = {
+		baseline: { run_id: id, arm: "a" },
+		candidates: [{ run_id: id, arm: "b" }],
+		version: "comparison.v1",
+		metric: "exact",
+	};
+	const target = { run_id: id, ...cell };
+	for (const view of ["summary", "items", "trials", "categories"])
+		expect(request({ ...query, view })).toBe(true);
+	expect(request({ ...query, view: "evidence", target })).toBe(true);
+	for (const fields of [
+		{ view: "summary", limit: 1 },
+		{ view: "evidence" },
+		{ view: "items", limit: 21 },
+		{ view: "summary", candidates: [] },
+		{ view: "trials", project_id: id },
+	])
+		expect(request({ ...query, ...fields })).toBe(false);
+	const arm: Arm = {
+		...query.baseline,
+		build: "b1",
+		manifest: externalManifest.parse({
+			...manifest,
+			arms: [...manifest.arms, { arm: "b", build: "b2" }],
+		}),
+		state: "sealed_partial",
+		reported_by_actor_id: id,
+		sealed_by_actor_id: id,
+		created_at: now,
+		sealed_at: now,
+		predecessor_id: null,
+		cells: [
+			{
+				item_key: cell.item_key,
+				trial_index: 0,
+				category: "basic",
+				outcome: null,
+				attempt_index: null,
+				value: null,
+			},
+		],
+	};
+	const result = {
+		project_id: id,
+		source: "client_reported",
+		version: query.version,
+		metric: query.metric,
+		view: "summary",
+		...projectComparison(
+			arm,
+			[{ ...arm, arm: "b", build: "b2" }],
+			query.metric,
+		),
+		rows: [],
+		next_cursor: null,
+		evidence: null,
+	};
+	expect(response(result)).toBe(true);
+	expect(response({ ...result, is_pass: true })).toBe(false);
+	for (const status of [400, 401, 403, 404, 409, 413, 500])
+		expect(op.responses[status]!.content["application/json"].schema.$ref).toBe(
+			"#/components/schemas/ErrorEnvelope",
+		);
+});
+
 test("external OpenAPI strictly accepts real manifest, attempt, receipt and nullable trial shapes", async () => {
-	const doc = await (await openapiApp.request("/openapi.json")).json();
+	const doc = await document();
 	for (const [name, value] of Object.entries({
 		CreateExternalRun: { manifest, cells: [cell] },
 		AppendExternalAttempts: { attempts: [attempt] },
@@ -92,13 +189,28 @@ test("external OpenAPI strictly accepts real manifest, attempt, receipt and null
 			expect(validate({ attempts: [{ ...attempt, trace: null }] })).toBe(false);
 		}
 	}
-	const external = Object.entries(doc.paths).filter(([path]) =>
+	const external = Object.entries<unknown>(doc.paths).filter(([path]) =>
 		path.startsWith("/v1/external-evaluation-runs"),
 	);
 	const methods = external.flatMap(([, methods]) =>
 		Object.entries(methods as Record<string, { security: unknown }>),
 	);
-	expect(methods).toHaveLength(6);
+	const operation = doc.paths["/v1/external-evaluation-runs/compare"]?.post;
+	expect(operation).toBeDefined();
+	expect(operation.parameters.map((p: { name: string }) => p.name)).toEqual([
+		"project_id",
+	]);
+	expect(Object.keys(operation.responses)).toEqual([
+		"200",
+		"400",
+		"401",
+		"403",
+		"404",
+		"409",
+		"413",
+		"500",
+	]);
+	expect(methods).toHaveLength(7);
 	for (const [method, operation] of methods)
 		expect(operation.security).toEqual([
 			method === "post"

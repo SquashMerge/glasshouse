@@ -12,6 +12,13 @@ Select the Project that received the report, then open **Evaluations → Externa
 
 The `/evaluations/external/{runId}` link does not select a Project or grant access. Switching Projects from a run returns to the new Project’s list. Open a saved link only after selecting its Project. Reopen or reload to see newly reported evidence.
 
+## Compare in Glasshouse
+
+1. Choose **Compare** on the External list or a sealed run. Select the baseline run and arm explicitly. Use the runner, model, revision and creation time to identify a run; the run ID distinguishes otherwise identical entries. Run pages show six at a time; selected options stay available when you page. Uploading runs cannot participate. Select one to four distinct candidates in the order you want to read them. Different arms of the same run are allowed.
+2. Choose a metric from the baseline definitions and press **Compare**. Glasshouse reads results; it does not start a job. Check the run IDs, builds, seals and compatibility reasons. Compare supplied, eligible and planned trials before interpreting **both supplied** or **paired**. **No paired delta** explains why no paired difference is shown. It is not a tie. See the [comparison rules](#compare-sealed-arms) for the denominator, direction and uncertainty limits.
+3. Follow **View items** for a category, then **View trials** for an item. A category match on any side keeps the other sides’ actual labels and values. These pages never change whole-arm coverage. Unplanned means no such position; missing means no attempt. Metric omitted means a measured trial supplied other scores. A categorical value like **Measured · Failed** is a reported score, not a failed trial. Use the detail navigation to go back a level, or scroll the labeled table horizontally on small displays.
+4. Use **Attempts** and choose the attempt index. A live, authorized reference offers **Open trace** or **Open Observation**. For a large trace, load remaining observations to reach the requested child. Without a live reference, use the run, arm, item and trial coordinates; no trace is required. Browser Back from telemetry rechecks the selected attempt in the same active workspace. Reload, Project changes or authentication revalidation can clear the selection. **Edit selection** removes the result before another comparison.
+
 ## Report a synthetic result on loopback
 
 Use a disposable local Project and an existing authorized Basic operator identity. Save this as `example.py` and run `python3 example.py` in a private terminal with the development API on `127.0.0.1:3000`. Enter the Project UUID and username at the prompts; the password is read without echo. Do not log headers or put credentials in the script, URLs or shell arguments. The fixed example keys let the same Actor retry this example in the same Project.
@@ -29,7 +36,9 @@ auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 def request(path, body=None, key=None):
     headers = {"Authorization": auth}
     if body is not None:
-        headers.update({"Content-Type": "application/json", "Idempotency-Key": key})
+        headers["Content-Type"] = "application/json"
+        if key is not None:
+            headers["Idempotency-Key"] = key
         body = json.dumps(body)
     url = f"/v1/external-evaluation-runs{path}?project_id={project}"
     conn = http.client.HTTPConnection("127.0.0.1", 3000, timeout=15)
@@ -68,30 +77,82 @@ request(path + "/seal", {"mode": "partial"}, "demo-seal-v1")
 page = request(path + "/trials")
 print(page["state"], page["coverage"])
 print(json.dumps(page["items"][0]["attempts"][0]["scores"]))
+comparison = request("/compare", {
+    "version": "comparison.v1", "metric": "exact", "view": "summary",
+    "baseline": {"run_id": run["id"], "arm": "control"},
+    "candidates": [{"run_id": run["id"], "arm": "variant"}],
+})
+print(comparison["candidates"][0]["comparison"]["reasons"])
 ```
 
-Expect `sealed_partial`: two planned cells, one observed and eligible, one missing. `false` and `0` are measured values. The control attempt has `trace: null`; the variant has `attempts: []` and `latest_attempt_index: null`.
+Expect `sealed_partial`: two planned cells, one observed and eligible, one missing. `false` and `0` are measured values. The control attempt has `trace: null`; the variant has `attempts: []` and `latest_attempt_index: null`. Comparison reports `missing_declaration`, `partial` and `no_pairs`, not a loss for the variant.
 
 ## HTTP contract
 
-Every request requires exactly one `?project_id=<uuid>` for an active Project. Omit `x-glasshouse-project-id`; it cannot substitute for the query and must agree if present. Use configured Basic auth or a [local session](local-sessions-runbook.md). A presented session cookie takes precedence even when invalid. Writes require trusted request origin checks and, for cookies, `x-glasshouse-csrf`. OTLP bearer credentials do not work here.
+Every request requires exactly one `?project_id=<uuid>` for an active Project. Omit `x-glasshouse-project-id`; it cannot substitute for the query and must agree if present. Use configured Basic auth or a [local session](local-sessions-runbook.md). A presented session cookie takes precedence even when invalid. All POSTs require trusted request origin checks and, for cookies, `x-glasshouse-csrf`. OTLP bearer credentials do not work here.
 
-Effective Project authority is checked on each request, including retries. Admin, User and Read-only can GET (`product_read`); only Admin and User can POST (`curation_write`), even in compatibility mode. Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
+Effective Project authority is checked on each request, including retries. Admin, User and Read-only can use the GET endpoints and `POST /compare` (`product_read`); only Admin and User can create, append or seal (`curation_write`), even in compatibility mode. Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
 
 | Method and path | Success |
 |---|---|
 | `POST /v1/external-evaluation-runs` | 201: pin `manifest`, ordered `cells` and optional `predecessor_id`; state `uploading` |
 | `POST /v1/external-evaluation-runs/{id}/attempts/batch` | 201: append `attempts` atomically; includes `batch_id` and ordered `attempt_ids` |
 | `POST /v1/external-evaluation-runs/{id}/seal` | 200: `mode` must be `complete` when none are missing, `partial` otherwise |
-| `GET /v1/external-evaluation-runs` | 200: `items` newest first; summary manifests omit `items` and `definitions` |
+| `POST /v1/external-evaluation-runs/compare` | 200: read sealed arms, including descriptive mismatches; no retry key or write receipt |
+| `GET /v1/external-evaluation-runs` | 200: `items` newest first; summary manifests omit `items`, `definitions` and `comparison` |
 | `GET /v1/external-evaluation-runs/{id}` | 200: the run itself, with full manifest and current coverage |
 | `GET /v1/external-evaluation-runs/{id}/trials` | 200: `run_id`, `project_id`, `state`, `coverage`, `items` in plan order (including missing cells), `next_cursor` |
 
-POST strict JSON with `Content-Type: application/json` and a fresh `Idempotency-Key` per operation. Receipts include `run` and `replayed`. After an uncertain response retry the same target, key and typed payload (array order matters, object key order does not). Keys are scoped by Organization, Project, Actor and operation, **not** by run. Matching retries return 200 with current run state and original IDs, even after sealing. A seal is final (`sealed_complete` or `sealed_partial`); correct evidence by creating a new plan with the sealed same-Project run as `predecessor_id`.
+POST strict JSON with `Content-Type: application/json`. For writes, supply a fresh `Idempotency-Key` per operation. Receipts include `run` and `replayed`. After an uncertain response retry the same target, key and typed payload (array order matters, object key order does not). Keys are scoped by Organization, Project, Actor and operation, **not** by run. Matching retries return 200 with current run state and original IDs, even after sealing. A seal is final (`sealed_complete` or `sealed_partial`); correct evidence by creating a new plan with the sealed same-Project run as `predecessor_id`.
 
-Only list and trials take `limit` (1–20, default 20) and `cursor` (up to 320 characters). Pass `next_cursor` unchanged on the same endpoint, Organization, Project and, for trials, run until null. These opaque positions are neither signed authorization nor snapshots. Restart pagination when scope changes; coverage can change while uploading.
+Only list and trials take query parameters `limit` (1–20, default 20) and `cursor` (up to 320 characters). Pass `next_cursor` unchanged on the same endpoint, Organization, Project and, for trials, run until null. These opaque positions are neither signed authorization nor snapshots. Restart pagination when scope changes; coverage can change while uploading.
 
-Errors: 400 invalid request, plan, score or cursor; 401 unauthenticated; 403 origin/CSRF failure; 404 unavailable Project, authority or evidence; 409 changed retry, duplicate attempt, unsealed predecessor or seal/state conflict; 413 oversized body; 500 server failure. Do not infer resource existence from a denial.
+Errors: 400 invalid request, plan, score or cursor; 401 unauthenticated; 403 origin/CSRF failure; 404 unavailable Project, authority or evidence; 409 changed retry, duplicate attempt, unsealed predecessor or seal/state conflict; 413 oversized body or comparison response; 500 server failure. Do not infer resource existence from a denial.
+
+## Compare sealed arms
+
+Use the example's `comparison.v1` request with one explicit baseline and one to four ordered candidates. Each `(run_id, arm)` must be distinct; select different arms of one run or arms across runs. Choose one baseline metric by name. Unknown baseline metric, duplicate selections, invalid view or mismatched cursor return 400. An unavailable run, arm or exact target returns 404 without partial results. Any selected run still uploading returns 409; retry after sealing. Responses are bounded to 256 KiB; an unrepresentable result returns 413.
+
+Every view returns the Project, selection, build and manifest pins, reporter, sealer, times and predecessor, plus **whole-arm** summaries and a comparison per candidate. Filters narrow `rows`, not those summaries. Follow `can_show_headline`, `can_classify_changes`, `can_show_ratio` and `can_show_interval` independently. Do not infer approval, significance, a winner or causation.
+
+| `view` | Extra JSON fields and result |
+|---|---|
+| `summary` | None; `rows` is empty. |
+| `categories` | One row per category. |
+| `items` | Optional `category`; one row per item with repeat statistics. |
+| `trials` | Optional `category` and/or `item_key`; latest outcome, selected value and attempt index per side. `cell: null` means unplanned; a planned cell with null outcome has no attempt. |
+| `evidence` | Required `target` with selected `run_id`, `arm`, `item_key`, `trial_index` and optional `attempt_index` (must exist). `evidence.trial` contains that cell's full attempt history, not just the requested attempt. Only this comparison view resolves live trace references. |
+
+In `items` and `trials`, `category` selects a row if any selected arm plans that item or that exact `(item_key, trial_index)` under the requested label. The row retains every arm's own category and evidence, even when labels disagree. Item summaries count all repeats for that arm, with the denominator based on supplied measurements. In `trials`, an exact `item_key` must also match when provided. A different label never makes a planned cell unplanned or restores comparison eligibility. The `categories` view still groups each arm by its own labels.
+
+For categories, items and trials, send optional integer `limit` (1–20, default 20) and `cursor` in the body. Rows cover the union of planned positions in ASCII label order, then numeric trial order. A page may end early at the byte limit. Continue with `next_cursor` until null, keeping all other fields unchanged. Each page reauthorizes; a cursor is not a credential.
+
+### Optional comparison declaration
+
+Before creating a **new** run, runners that can assert these semantics may add `manifest.comparison` as follows for the example definitions. Use new retry keys when changing the plan. Do not infer these labels from opaque names or retrofit sealed runs.
+
+```json
+{
+  "version": "paired.v1", "suite": "routing", "scenario": "support",
+  "runner_revision": "v1", "scorer_revision": "v2", "corpus_revision": "v3",
+  "treatment": "arm_build", "pairing": "item_trial", "denominator": "supplied_measured_trials",
+  "metrics": [
+    {"name":"exact", "version":"v1", "role":"quality", "direction":"higher", "aggregation":"rate"},
+    {"name":"latency", "version":"v1", "role":"performance", "direction":"lower", "aggregation":"median"},
+    {"name":"class", "version":"v1", "role":"quality", "direction":"unordered", "aggregation":"frequencies"}
+  ]
+}
+```
+
+Declare each definition once. Roles are `quality`, `performance`, `usage` or `cost`. Boolean rates and numeric medians require `higher` or `lower`; numeric definitions also require a unit. Categories require unordered frequencies. The policy fixes the observation unit to a trial and uses only its highest-index attempt. Repeats are separate trials, retries are not.
+
+- **Incompatible**: different runner, scorer, host, model, options, corpus, revision, protocol, definitions (including unit and allowed set), selected category mapping or explicit trial plan; empty arm; or conflicting declarations. Definition and policy order do not matter. With declarations, only the selected arm/build is the treatment: builds must differ and all context and metric policies must agree.
+- **Undeclared**: known fields agree but at least one declaration is missing. Old `external.v1` plans still work. Inspect coverage, values, rates and frequencies; no implied direction, numeric summary for an undeclared side, or paired conclusion.
+- **Strict**: matching declarations and structure. This describes the contract, not completeness. `shared`, `baseline_only` and `candidate_only` count planned coordinates. `both_supplied` counts shared measurements with both scores; `paired` counts those under a strict contract. `denominator` counts supplied measured values on each side; `omitted` counts eligible cells without the metric. Missing trials, exclusions, failures and unavailable outcomes remain separate.
+
+A headline and directional changes require complete seals, a strict ordered metric, matching exclusions, no failed/unavailable outcomes or omitted scores, and at least one pair. Filtering cannot restore eligibility. Deltas are candidate minus baseline, in percentage points for rates or the metric unit for medians. Numeric summaries also include mean and linearly interpolated p25/p75/p90. The median and percentiles use exact rank weights and round the interpolated value to binary64. A positive baseline median can support a **descriptive available-sample** ratio even with omissions; it is not a paired effect. A ratio that overflows or rounds a nonzero quotient to zero is withheld as `out_of_range`. Whole-arm boolean rates may show a descriptive 95% Wilson interval (z ≈ 1.96) with the denominator, only for eligible pairs with no repeated contributing item on either side. This does not establish independent sampling.
+
+For example, with eight planned trials and two matching exclusions, 3/6 versus 4/6 gives +16.67 percentage points. Omit the fourth true candidate trial and seal partial: 3/5, two excluded, one missing, **no delta**. With numeric samples `[0,10,20,30,40,missing]` and `[0,10,20,40,50,60]`, the available medians are 20 and 30 (1.50×); the five shared scores have medians 20 and 20. The omitted score prevents reporting a paired delta.
 
 ## Bounds and interpretation
 

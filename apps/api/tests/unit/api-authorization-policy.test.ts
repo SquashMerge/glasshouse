@@ -20,7 +20,7 @@ test("classifies curation writes, executions, and governed promotions at the ser
 	const app = createApiApp({
 		authenticate: () => basicAuthMiddleware(),
 		assertTenantProjectAccess: async (_pool, _tenant, _project, operation) => {
-			operations.push(operation);
+			operations.push(operation ?? "unspecified");
 		},
 	});
 	const authorization = `Basic ${Buffer.from("policy-user:policy-secret").toString("base64")}`;
@@ -80,6 +80,20 @@ test("classifies curation writes, executions, and governed promotions at the ser
 			},
 		);
 	}
+	for (const path of [
+		"compare",
+		"compare/seal",
+		`${projectId}/attempts/batch`,
+	]) {
+		await app.request(
+			`http://localhost/v1/external-evaluation-runs/${path}?project_id=${projectId}`,
+			{
+				method: "POST",
+				headers: { authorization, "content-type": "application/json" },
+				body: "{}",
+			},
+		);
+	}
 	expect(operations).toEqual([
 		"curation_write",
 		"curation_write",
@@ -91,6 +105,9 @@ test("classifies curation writes, executions, and governed promotions at the ser
 		"execute",
 		"ingest",
 		"product_read",
+		"curation_write",
+		"product_read",
+		"curation_write",
 		"curation_write",
 	]);
 });

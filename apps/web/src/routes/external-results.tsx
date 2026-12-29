@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
 import {
@@ -8,9 +8,11 @@ import {
 	LuUpload,
 } from "react-icons/lu";
 import { useProjectSelection } from "../components/ProjectProvider";
+import { AuthRevalidationContext } from "../components/AuthGate";
 import { Badge } from "../components/ui/badge";
-import { Button } from "../components/ui/button";
+import { Button, buttonVariants } from "../components/ui/button";
 import { Card } from "../components/ui/card";
+import { PageHeader } from "../components/ui/page-header";
 import {
 	ApiError,
 	type ExternalRunSummary,
@@ -32,7 +34,52 @@ const states = {
 	sealed_complete: ["Sealed complete", LuArchive],
 } as const;
 
-function RecordingStatus({ state }: { state: ExternalRunSummary["state"] }) {
+export function EvaluationsHeader({
+	external = false,
+}: {
+	external?: boolean;
+}) {
+	return (
+		<div className="flex flex-wrap items-center justify-between gap-4">
+			<PageHeader
+				title="Evaluations"
+				description={
+					external ? undefined : "Configured LLM runs against a dataset."
+				}
+			/>
+			<nav
+				aria-label="Evaluation mode"
+				className="inline-flex rounded-lg border bg-card p-1"
+			>
+				{(["Managed", "External"] as const).map((mode) => {
+					const active = external === (mode === "External");
+					return (
+						<Link
+							key={mode}
+							to={mode === "Managed" ? "/evaluations" : "/evaluations/external"}
+							activeOptions={{ exact: true }}
+							aria-current={active ? "page" : undefined}
+							className={buttonVariants({
+								variant: "ghost",
+								className: active
+									? "bg-accent/20 text-link ring-1 ring-accent"
+									: "text-muted-foreground",
+							})}
+						>
+							{mode}
+						</Link>
+					);
+				})}
+			</nav>
+		</div>
+	);
+}
+
+export function RecordingStatus({
+	state,
+}: {
+	state: ExternalRunSummary["state"];
+}) {
 	const [label, Icon] = states[state];
 	return (
 		<Badge
@@ -49,11 +96,21 @@ function RecordingStatus({ state }: { state: ExternalRunSummary["state"] }) {
 	);
 }
 
-function LoadError({ error, retry }: { error: Error; retry: () => void }) {
+export function isEvidenceUnavailable(error: unknown) {
+	return error instanceof ApiError && [403, 404].includes(error.status);
+}
+
+export function LoadError({
+	error,
+	retry,
+}: {
+	error: Error;
+	retry: () => void;
+}) {
 	return (
 		<Card className="flex flex-wrap items-center gap-4 p-4 text-sm">
 			<p role="alert">
-				{error instanceof ApiError && error.status === 404
+				{isEvidenceUnavailable(error)
 					? unavailable
 					: "Could not load external results."}
 			</p>
@@ -96,12 +153,20 @@ function usePages(label: "runs" | "trials") {
 	};
 }
 
-export function ExternalResults({ runId }: { runId?: string }) {
+export function ExternalResults({
+	runId,
+	children,
+}: {
+	runId?: string;
+	children?: (scope: Scope) => ReactNode;
+}) {
+	const suspended = useContext(AuthRevalidationContext);
 	const session = getAuthSession();
 	const { projects, selectedProjectId, isLoading, error, retry } =
 		useProjectSelection();
 	const scopeKey =
 		session &&
+		!suspended &&
 		!isLoading &&
 		!error &&
 		projects.some((p) => p.id === selectedProjectId)
@@ -113,7 +178,8 @@ export function ExternalResults({ runId }: { runId?: string }) {
 		if (runId && scopeKey && !openedIn) setOpenedIn(scopeKey);
 	}, [runId, scopeKey, openedIn]);
 	if (error) return <LoadError error={error} retry={retry} />;
-	if (!session || isLoading) return <p role="status">Loading project…</p>;
+	if (!session || isLoading || suspended)
+		return <p role="status">Loading project…</p>;
 	if (!selectedProjectId || !scopeKey)
 		return <p role="status">Select a project to view external results.</p>;
 	if (openedIn && openedIn !== scopeKey)
@@ -124,6 +190,7 @@ export function ExternalResults({ runId }: { runId?: string }) {
 		session.actor_id,
 		selectedProjectId,
 	] as const;
+	if (children) return children(scope);
 	return runId ? (
 		<SelectedRun scope={scope} runId={runId.toLowerCase()} />
 	) : (
@@ -131,7 +198,17 @@ export function ExternalResults({ runId }: { runId?: string }) {
 	);
 }
 
-type Scope = readonly ["external-runs", string, string, string];
+export type Scope = readonly ["external-runs", string, string, string];
+function CompareLink() {
+	return (
+		<Link
+			to="/evaluations/external/compare"
+			className={buttonVariants({ variant: "outline", className: "min-h-11" })}
+		>
+			Compare
+		</Link>
+	);
+}
 const columns =
 	"grid items-center gap-3 px-4 py-3 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,1fr)_minmax(0,1fr)]";
 
@@ -145,7 +222,10 @@ function RunList({ scope }: { scope: Scope }) {
 	return (
 		<section className="space-y-4 text-sm">
 			<div className="space-y-1">
-				<h2 className="text-2xl font-semibold">External runs</h2>
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<h2 className="text-2xl font-semibold">External runs</h2>
+					<CompareLink />
+				</div>
 				<p className="text-muted-foreground">
 					Your runner creates these runs and reports evidence to Glasshouse.
 					This view is read-only.
@@ -274,6 +354,7 @@ function RunDetail({ scope, runId }: { scope: Scope; runId: string }) {
 						External run · {manifest.runner}
 					</h2>
 					<RecordingStatus state={state} />
+					{state !== "uploading" && <CompareLink />}
 				</div>
 				<p className="font-mono text-xs text-muted-foreground">{runId}</p>
 			</div>

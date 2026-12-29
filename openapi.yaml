@@ -2917,6 +2917,21 @@ components:
         - items
         - total
       type: object
+    CompareExternalRuns:
+      discriminator:
+        mapping:
+          categories: '#/components/schemas/ExternalCategoriesQuery'
+          evidence: '#/components/schemas/ExternalEvidenceQuery'
+          items: '#/components/schemas/ExternalItemsQuery'
+          summary: '#/components/schemas/ExternalSummaryQuery'
+          trials: '#/components/schemas/ExternalTrialsQuery'
+        propertyName: view
+      oneOf:
+        - $ref: '#/components/schemas/ExternalSummaryQuery'
+        - $ref: '#/components/schemas/ExternalCategoriesQuery'
+        - $ref: '#/components/schemas/ExternalItemsQuery'
+        - $ref: '#/components/schemas/ExternalTrialsQuery'
+        - $ref: '#/components/schemas/ExternalEvidenceQuery'
     CreateExternalRun:
       additionalProperties: false
       properties:
@@ -6658,6 +6673,21 @@ components:
     ExportLogsServiceResponse:
       properties: {}
       type: object
+    ExternalArmSelector:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        run_id:
+          format: uuid
+          type: string
+      required:
+        - run_id
+        - arm
+      type: object
     ExternalAttempt:
       additionalProperties: false
       properties:
@@ -6763,6 +6793,61 @@ components:
         - outcome
         - scores
       type: object
+    ExternalBaseline:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        manifest:
+          $ref: '#/components/schemas/ExternalComparisonPins'
+        predecessor_id:
+          format: uuid
+          type:
+            - string
+            - 'null'
+        reported_by_actor_id:
+          format: uuid
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type: string
+        sealed_by_actor_id:
+          format: uuid
+          type: string
+        state:
+          enum:
+            - sealed_complete
+            - sealed_partial
+          type: string
+        summary:
+          $ref: '#/components/schemas/ExternalMetricSummary'
+      required:
+        - run_id
+        - arm
+        - build
+        - manifest
+        - state
+        - reported_by_actor_id
+        - sealed_by_actor_id
+        - created_at
+        - sealed_at
+        - predecessor_id
+        - summary
+      type: object
     ExternalBatchReceipt:
       additionalProperties: false
       properties:
@@ -6786,6 +6871,103 @@ components:
         - batch_id
         - attempt_ids
       type: object
+    ExternalCandidate:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        comparison:
+          $ref: '#/components/schemas/ExternalPairComparison'
+        created_at:
+          format: date-time
+          type: string
+        manifest:
+          $ref: '#/components/schemas/ExternalComparisonPins'
+        predecessor_id:
+          format: uuid
+          type:
+            - string
+            - 'null'
+        reported_by_actor_id:
+          format: uuid
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type: string
+        sealed_by_actor_id:
+          format: uuid
+          type: string
+        state:
+          enum:
+            - sealed_complete
+            - sealed_partial
+          type: string
+        summary:
+          $ref: '#/components/schemas/ExternalMetricSummary'
+      required:
+        - run_id
+        - arm
+        - build
+        - manifest
+        - state
+        - reported_by_actor_id
+        - sealed_by_actor_id
+        - created_at
+        - sealed_at
+        - predecessor_id
+        - summary
+        - comparison
+      type: object
+    ExternalCategoriesQuery:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalArmSelector'
+        candidates:
+          items:
+            $ref: '#/components/schemas/ExternalArmSelector'
+          maxItems: 4
+          minItems: 1
+          type: array
+        cursor:
+          maxLength: 320
+          pattern: ^[A-Za-z0-9_-]+$
+          type: string
+        limit:
+          maximum: 20
+          minimum: 1
+          type: integer
+        metric:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - comparison.v1
+          type: string
+        view:
+          enum:
+            - categories
+          type: string
+      required:
+        - version
+        - baseline
+        - candidates
+        - metric
+        - view
+      type: object
     ExternalCell:
       additionalProperties: false
       properties:
@@ -6807,6 +6989,359 @@ components:
         - arm
         - item_key
         - trial_index
+      type: object
+    ExternalComparison:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalBaseline'
+        candidates:
+          items:
+            $ref: '#/components/schemas/ExternalCandidate'
+          maxItems: 4
+          minItems: 1
+          type: array
+        evidence:
+          anyOf:
+            - $ref: '#/components/schemas/ExternalComparisonEvidence'
+            - type: 'null'
+        metric:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        next_cursor:
+          maxLength: 320
+          type:
+            - string
+            - 'null'
+        project_id:
+          format: uuid
+          type: string
+        rows:
+          items:
+            $ref: '#/components/schemas/ExternalComparisonRow'
+          maxItems: 20
+          type: array
+        source:
+          enum:
+            - client_reported
+          type: string
+        version:
+          enum:
+            - comparison.v1
+          type: string
+        view:
+          enum:
+            - summary
+            - categories
+            - items
+            - trials
+            - evidence
+          type: string
+      required:
+        - project_id
+        - source
+        - version
+        - metric
+        - view
+        - rows
+        - next_cursor
+        - evidence
+        - baseline
+        - candidates
+      type: object
+    ExternalComparisonDeclaration:
+      additionalProperties: false
+      properties:
+        corpus_revision:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        denominator:
+          enum:
+            - supplied_measured_trials
+          type: string
+        metrics:
+          items:
+            $ref: '#/components/schemas/ExternalMetricPolicy'
+          maxItems: 16
+          minItems: 1
+          type: array
+        pairing:
+          enum:
+            - item_trial
+          type: string
+        runner_revision:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scenario:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scorer_revision:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        suite:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        treatment:
+          enum:
+            - arm_build
+          type: string
+        version:
+          enum:
+            - paired.v1
+          type: string
+      required:
+        - version
+        - suite
+        - scenario
+        - runner_revision
+        - scorer_revision
+        - corpus_revision
+        - treatment
+        - pairing
+        - denominator
+        - metrics
+      type: object
+    ExternalComparisonEvidence:
+      additionalProperties: false
+      properties:
+        run_id:
+          format: uuid
+          type: string
+        trial:
+          $ref: '#/components/schemas/ExternalTrial'
+      required:
+        - run_id
+        - trial
+      type: object
+    ExternalComparisonPins:
+      additionalProperties: false
+      properties:
+        comparison:
+          $ref: '#/components/schemas/ExternalComparisonDeclaration'
+        corpus:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        definitions:
+          items:
+            $ref: '#/components/schemas/ExternalMetricDefinition'
+          maxItems: 16
+          minItems: 1
+          type: array
+        host:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        model:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        options:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        protocol:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        revision:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        runner:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scorer:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - external.v1
+          type: string
+      required:
+        - version
+        - runner
+        - scorer
+        - host
+        - model
+        - options
+        - corpus
+        - revision
+        - protocol
+        - definitions
+      type: object
+    ExternalComparisonRow:
+      additionalProperties: false
+      properties:
+        baseline:
+          additionalProperties: false
+          properties:
+            category:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type:
+                - string
+                - 'null'
+            cell:
+              additionalProperties: false
+              properties:
+                attempt_index:
+                  maximum: 7
+                  minimum: 0
+                  type:
+                    - integer
+                    - 'null'
+                outcome:
+                  enum:
+                    - measured
+                    - failed
+                    - unavailable
+                    - excluded
+                    - null
+                  type:
+                    - string
+                    - 'null'
+                value:
+                  anyOf:
+                    - type: boolean
+                    - type: number
+                    - description: Opaque public label only; never send secrets, content or content digests.
+                      maxLength: 48
+                      pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                      type: string
+                    - type: 'null'
+              required:
+                - attempt_index
+                - outcome
+                - value
+              type:
+                - object
+                - 'null'
+            summary:
+              $ref: '#/components/schemas/ExternalMetricSummary'
+          required:
+            - category
+            - summary
+            - cell
+          type: object
+        candidates:
+          items:
+            additionalProperties: false
+            properties:
+              category:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type:
+                  - string
+                  - 'null'
+              cell:
+                additionalProperties: false
+                properties:
+                  attempt_index:
+                    maximum: 7
+                    minimum: 0
+                    type:
+                      - integer
+                      - 'null'
+                  outcome:
+                    enum:
+                      - measured
+                      - failed
+                      - unavailable
+                      - excluded
+                      - null
+                    type:
+                      - string
+                      - 'null'
+                  value:
+                    anyOf:
+                      - type: boolean
+                      - type: number
+                      - description: Opaque public label only; never send secrets, content or content digests.
+                        maxLength: 48
+                        pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                        type: string
+                      - type: 'null'
+                required:
+                  - attempt_index
+                  - outcome
+                  - value
+                type:
+                  - object
+                  - 'null'
+              change:
+                enum:
+                  - improved
+                  - regressed
+                  - unchanged
+                  - null
+                type:
+                  - string
+                  - 'null'
+              comparison:
+                $ref: '#/components/schemas/ExternalPairComparison'
+              summary:
+                $ref: '#/components/schemas/ExternalMetricSummary'
+            required:
+              - category
+              - summary
+              - cell
+              - comparison
+              - change
+            type: object
+          maxItems: 4
+          minItems: 1
+          type: array
+        category:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type:
+            - string
+            - 'null'
+        item_key:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type:
+            - string
+            - 'null'
+        trial_index:
+          maximum: 9999
+          minimum: 0
+          type:
+            - integer
+            - 'null'
+      required:
+        - category
+        - item_key
+        - trial_index
+        - baseline
+        - candidates
       type: object
     ExternalCoverage:
       additionalProperties: false
@@ -6848,6 +7383,114 @@ components:
         - failed
         - unavailable
       type: object
+    ExternalEvidenceQuery:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalArmSelector'
+        candidates:
+          items:
+            $ref: '#/components/schemas/ExternalArmSelector'
+          maxItems: 4
+          minItems: 1
+          type: array
+        metric:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        target:
+          $ref: '#/components/schemas/ExternalEvidenceTarget'
+        version:
+          enum:
+            - comparison.v1
+          type: string
+        view:
+          enum:
+            - evidence
+          type: string
+      required:
+        - version
+        - baseline
+        - candidates
+        - metric
+        - view
+        - target
+      type: object
+    ExternalEvidenceTarget:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        attempt_index:
+          maximum: 7
+          minimum: 0
+          type: integer
+        item_key:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        trial_index:
+          maximum: 9999
+          minimum: 0
+          type: integer
+      required:
+        - run_id
+        - arm
+        - item_key
+        - trial_index
+      type: object
+    ExternalItemsQuery:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalArmSelector'
+        candidates:
+          items:
+            $ref: '#/components/schemas/ExternalArmSelector'
+          maxItems: 4
+          minItems: 1
+          type: array
+        category:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        cursor:
+          maxLength: 320
+          pattern: ^[A-Za-z0-9_-]+$
+          type: string
+        limit:
+          maximum: 20
+          minimum: 1
+          type: integer
+        metric:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - comparison.v1
+          type: string
+        view:
+          enum:
+            - items
+          type: string
+      required:
+        - version
+        - baseline
+        - candidates
+        - metric
+        - view
+      type: object
     ExternalManifest:
       additionalProperties: false
       properties:
@@ -6872,6 +7515,8 @@ components:
           maxItems: 16
           minItems: 1
           type: array
+        comparison:
+          $ref: '#/components/schemas/ExternalComparisonDeclaration'
         corpus:
           description: Opaque public label only; never send secrets, content or content digests.
           maxLength: 48
@@ -7025,6 +7670,286 @@ components:
             - type
             - allowed_values
           type: object
+    ExternalMetricPolicy:
+      additionalProperties: false
+      properties:
+        aggregation:
+          enum:
+            - rate
+            - median
+            - frequencies
+          type: string
+        direction:
+          enum:
+            - higher
+            - lower
+            - unordered
+          type: string
+        name:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        role:
+          enum:
+            - quality
+            - performance
+            - usage
+            - cost
+          type: string
+        version:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+      required:
+        - name
+        - version
+        - role
+        - direction
+        - aggregation
+      type: object
+    ExternalMetricSummary:
+      additionalProperties: false
+      properties:
+        coverage:
+          $ref: '#/components/schemas/ExternalCoverage'
+        denominator:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        descriptive_wilson_95:
+          additionalProperties: false
+          properties:
+            lower:
+              type: number
+            upper:
+              type: number
+          required:
+            - lower
+            - upper
+          type:
+            - object
+            - 'null'
+        distinct_items:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        frequencies:
+          items:
+            additionalProperties: false
+            properties:
+              count:
+                maximum: 10000
+                minimum: 0
+                type: integer
+              value:
+                description: Opaque public label only; never send secrets, content or content digests.
+                maxLength: 48
+                pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                type: string
+            required:
+              - value
+              - count
+            type: object
+          maxItems: 32
+          type:
+            - array
+            - 'null'
+        mean:
+          type:
+            - number
+            - 'null'
+        median:
+          type:
+            - number
+            - 'null'
+        omitted:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        p25:
+          type:
+            - number
+            - 'null'
+        p75:
+          type:
+            - number
+            - 'null'
+        p90:
+          type:
+            - number
+            - 'null'
+        rate:
+          type:
+            - number
+            - 'null'
+        true_count:
+          maximum: 10000
+          minimum: 0
+          type:
+            - integer
+            - 'null'
+      required:
+        - coverage
+        - denominator
+        - omitted
+        - true_count
+        - rate
+        - mean
+        - median
+        - p25
+        - p75
+        - p90
+        - frequencies
+        - distinct_items
+        - descriptive_wilson_95
+      type: object
+    ExternalPairComparison:
+      additionalProperties: false
+      properties:
+        available_median_ratio:
+          type:
+            - number
+            - 'null'
+        baseline_only:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        both_supplied:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        can_classify_changes:
+          type: boolean
+        can_show_headline:
+          type: boolean
+        can_show_interval:
+          type: boolean
+        can_show_ratio:
+          type: boolean
+        candidate_only:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        changes:
+          additionalProperties: false
+          properties:
+            improved:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            regressed:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            unchanged:
+              maximum: 10000
+              minimum: 0
+              type: integer
+          required:
+            - improved
+            - regressed
+            - unchanged
+          type:
+            - object
+            - 'null'
+        compatibility:
+          enum:
+            - incompatible
+            - undeclared
+            - strict
+          type: string
+        delta:
+          type:
+            - number
+            - 'null'
+        delta_unit:
+          enum:
+            - percentage_points
+            - metric_unit
+            - null
+          type:
+            - string
+            - 'null'
+        paired:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        paired_baseline:
+          type:
+            - number
+            - 'null'
+        paired_candidate:
+          type:
+            - number
+            - 'null'
+        ratio_unavailable:
+          enum:
+            - not_numeric
+            - not_comparable
+            - nonpositive_baseline
+            - out_of_range
+            - null
+          type:
+            - string
+            - 'null'
+        reasons:
+          items:
+            enum:
+              - runner
+              - scorer
+              - host
+              - model
+              - options
+              - corpus
+              - revision
+              - protocol
+              - definitions
+              - category
+              - matrix
+              - empty_arm
+              - missing_declaration
+              - partial
+              - no_pairs
+              - suite
+              - scenario
+              - runner_revision
+              - scorer_revision
+              - corpus_revision
+              - same_build
+              - metric_policy
+              - outcomes
+              - exclusions
+              - omitted_scores
+              - unordered
+              - missing_metric
+            type: string
+          type: array
+        shared:
+          maximum: 10000
+          minimum: 0
+          type: integer
+      required:
+        - compatibility
+        - reasons
+        - shared
+        - baseline_only
+        - candidate_only
+        - both_supplied
+        - paired
+        - paired_baseline
+        - paired_candidate
+        - can_show_headline
+        - can_classify_changes
+        - can_show_interval
+        - can_show_ratio
+        - available_median_ratio
+        - ratio_unavailable
+        - delta
+        - delta_unit
+        - changes
+      type: object
     ExternalPins:
       additionalProperties: false
       properties:
@@ -7311,6 +8236,37 @@ components:
             - type
             - value
           type: object
+    ExternalSummaryQuery:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalArmSelector'
+        candidates:
+          items:
+            $ref: '#/components/schemas/ExternalArmSelector'
+          maxItems: 4
+          minItems: 1
+          type: array
+        metric:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - comparison.v1
+          type: string
+        view:
+          enum:
+            - summary
+          type: string
+      required:
+        - version
+        - baseline
+        - candidates
+        - metric
+        - view
+      type: object
     ExternalTraceReference:
       additionalProperties: false
       properties:
@@ -7398,6 +8354,55 @@ components:
         - coverage
         - items
         - next_cursor
+      type: object
+    ExternalTrialsQuery:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalArmSelector'
+        candidates:
+          items:
+            $ref: '#/components/schemas/ExternalArmSelector'
+          maxItems: 4
+          minItems: 1
+          type: array
+        category:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        cursor:
+          maxLength: 320
+          pattern: ^[A-Za-z0-9_-]+$
+          type: string
+        item_key:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        limit:
+          maximum: 20
+          minimum: 1
+          type: integer
+        metric:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - comparison.v1
+          type: string
+        view:
+          enum:
+            - trials
+          type: string
+      required:
+        - version
+        - baseline
+        - candidates
+        - metric
+        - view
       type: object
     Feedback:
       additionalProperties: false
@@ -16016,6 +17021,78 @@ paths:
           sessionCookie: []
         - basicAuth: []
       summary: Pin client-reported evidence, not a managed execution
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/compare:
+    post:
+      operationId: compareExternalRuns
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompareExternalRuns'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalComparison'
+          description: Sealed evidence, including descriptive mismatches
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF failure
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Selection still uploading
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request or response exceeds the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Compare sealed client-reported arms (read-only; no gate or execution)
       tags:
         - external-evaluation-runs
   /v1/external-evaluation-runs/{id}:

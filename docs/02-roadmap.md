@@ -266,6 +266,11 @@ Dataset foundation.
 admission/execution, bounded evidence, comparison, and release/CI gates are
 shipped. Schedules remain future work.
 
+Separately, the [external results API](external-evaluation-results.md#compare-sealed-arms)
+records client-reported trials and compares sealed arms with explicit coverage,
+compatibility and drill-down evidence. It does not run or verify a runner,
+grant gate authority or provide a reproducible export.
+
 **Goal:** complete the transition from one-off Experiments into reliable,
 reusable Evaluation Definitions and Runs while continuing to use the current
 configured-LLM target where appropriate.
@@ -308,10 +313,13 @@ completing their broader evaluation and comparison requirements.
 The separate [external results API](external-evaluation-results.md) records
 a pinned run plan, trial attempts and a complete or partial seal. Inspect
 coverage, reported measurements and optional trace links in **Evaluations →
-External**. Comparing external runs across versions and validating a benchmark
-integration remain future work. External reports are advisory; they do not
-replace managed Run evidence or qualify for release gates. Session-wide scores
-are out of scope.
+External**. [Compare](external-evaluation-results.md#compare-in-glasshouse)
+shows ordered sealed arms, whole-arm and paired coverage, eligibility reasons
+and category → item → trial → attempt evidence. This is partial coverage of
+#62, #63 and #67, not general lineage, evaluator verification or managed gate
+UX. Validating a benchmark integration remains future work. External reports
+are advisory; they do not replace managed Run evidence or qualify for release
+gates. Session-wide scores are out of scope.
 
 #### P3 non-goals
 

@@ -1,4 +1,12 @@
 import { authedFetch } from "./auth";
+import {
+	type Comparison,
+	type Definition,
+	type ComparisonRequest,
+	matchesSelection,
+	validDefinition,
+	validNextCursor,
+} from "./external-comparison";
 
 export type JsonObject = Record<string, unknown>;
 
@@ -722,20 +730,34 @@ export async function listExternalRuns(
 		}),
 		"listExternalRuns",
 	);
-	if (page.items.some((run) => run.project_id !== projectId))
-		throw new Error("Unexpected project");
+	if (
+		page.items.length > 6 ||
+		!validNextCursor(page.next_cursor, cursor) ||
+		page.items.some(
+			(run) =>
+				run.project_id !== projectId ||
+				run.source !== "client_reported" ||
+				!["uploading", "sealed_complete", "sealed_partial"].includes(run.state),
+		)
+	)
+		throw new Error("Unexpected project or run page");
 	return page;
 }
 
-// The detail response also includes all item and metric definitions. Use the
-// pinned summary fields here and read categories and scores from bounded trials.
 export async function getExternalRun(
 	projectId: string,
 	runId: string,
 	signal: AbortSignal,
 ) {
 	const query = new URLSearchParams({ project_id: projectId });
-	const run = await responseJson<ExternalRunSummary>(
+	const run = await responseJson<
+		ExternalRunSummary & {
+			manifest: {
+				definitions: Definition[];
+				items: { item_key: string; category: string }[];
+			};
+		}
+	>(
 		await authedFetch(`${externalRoot}/${encodeURIComponent(runId)}?${query}`, {
 			signal,
 		}),
@@ -744,6 +766,46 @@ export async function getExternalRun(
 	if (run.project_id !== projectId || run.id !== runId)
 		throw new Error("Unexpected run");
 	return run;
+}
+
+export async function getBaselineMetrics(
+	projectId: string,
+	runId: string,
+	signal: AbortSignal,
+) {
+	const run = await getExternalRun(projectId, runId, signal);
+	const { definitions } = run.manifest;
+	if (
+		run.source !== "client_reported" ||
+		!(run.state === "sealed_complete" || run.state === "sealed_partial") ||
+		!Array.isArray(definitions) ||
+		definitions.length < 1 ||
+		definitions.length > 16 ||
+		!definitions.every(validDefinition) ||
+		new Set(definitions.map((d) => d.name)).size !== definitions.length
+	)
+		throw new Error("Invalid baseline");
+	return definitions;
+}
+
+export async function compareExternalRuns(
+	projectId: string,
+	input: ComparisonRequest,
+	signal: AbortSignal,
+) {
+	const query = new URLSearchParams({ project_id: projectId });
+	const result = await responseJson<Comparison>(
+		await authedFetch(`${externalRoot}/compare?${query}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
+			signal,
+		}),
+		"compareExternalRuns",
+	);
+	if (result.view !== input.view || !matchesSelection(result, projectId, input))
+		throw new Error("Unexpected comparison");
+	return result;
 }
 
 export async function listExternalTrials(

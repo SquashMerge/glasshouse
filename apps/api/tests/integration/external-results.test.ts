@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runner } from "node-pg-migrate";
@@ -8,6 +8,10 @@ import { Pool } from "pg";
 import { bootstrapAuthorization } from "../../src/db/bootstrap-authorization";
 import { applyClickHouseMigrations } from "../../src/db/clickhouse-migrate";
 import { ch, closeClickHouseClient } from "../../src/db/clickhouse";
+import {
+	LocalCredentialStore,
+	provisionLocalBootstrap,
+} from "../../src/db/local-credentials";
 import { migrate } from "../../src/db/migrate";
 import { createOtlpCredential } from "../../src/db/otlp-credentials";
 import { pgPool, authenticationPool } from "../../src/db/postgres";
@@ -16,7 +20,8 @@ import { otlpDisposableDatastores } from "../helpers/otlp-disposable-datastores"
 const database = `otlp_extension_${randomUUID().replaceAll("-", "")}`;
 const organization = randomUUID(),
 	project = randomUUID(),
-	other = randomUUID();
+	other = randomUUID(),
+	localOrganization = randomUUID();
 const root = "/v1/external-evaluation-runs";
 const credentials = ["admin", "writer"].map((username) => ({
 	username,
@@ -34,6 +39,7 @@ const keys = [
 	"CLICKHOUSE_USER",
 	"CLICKHOUSE_PASSWORD",
 	"GLASSHOUSE_BASIC_AUTH_CREDENTIALS",
+	"GLASSHOUSE_DEFAULT_ORGANIZATION_ID",
 ];
 const original = new Map(keys.map((key) => [key, process.env[key]]));
 let admin: Pool, clickAdmin: ClickHouseClient, pool: Pool, writer: string;
@@ -92,6 +98,7 @@ beforeAll(async () => {
 		)
 	).rows[0].actor_id;
 	const { createApiApp } = await import("../../src/index");
+	process.env.GLASSHOUSE_DEFAULT_ORGANIZATION_ID = localOrganization;
 	app = createApiApp();
 }, 60000);
 
@@ -723,6 +730,9 @@ test("external seal and append serialize on the run in either order", async () =
 }, 15000);
 
 test("external reads and writes reauthorize after waiting for revocation and archive", async () => {
+	const query = selection(
+		await sealed(input, [measured, { ...measured, ...nextCell }]),
+	);
 	const key = randomUUID();
 	const {
 		run: { id },
@@ -748,10 +758,11 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 					"UPDATE projects SET status='archived',archived_at=now(),archived_by='admin' WHERE id=$1",
 					[project],
 				);
-			const waiting = [request(`/${id}`), append()];
-			await waitForLocks(2);
+			const waiting = [request(`/${id}`), append(), compare(query)];
+			await waitForLocks(waiting.length);
 			await blocker.query("COMMIT");
 			for (const pending of waiting) expect((await pending).status).toBe(404);
+			expect((await compare(query)).status).toBe(404);
 			expect((await request("", input, key)).status).toBe(404);
 			expect((await request(`/${id}/trials`)).status).toBe(404);
 			expect((await request(`/${id}/seal`, { mode: "partial" })).status).toBe(
@@ -767,6 +778,11 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 				[organization, writer],
 			);
 			expect((await request(`/${id}`)).status).toBe(200);
+			expect((await ok(await compare(query))).project_id).toBe(project);
+			expect((await request("", input)).status).toBe(404);
+			expect((await request(`/${id}/seal`, { mode: "partial" })).status).toBe(
+				404,
+			);
 			expect((await append()).status).toBe(404);
 			await pool.query(
 				"UPDATE organization_actor_roles SET role='user' WHERE organization_id=$1 AND actor_id=$2",
@@ -782,6 +798,7 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 				).status,
 			).toBe(200);
 		expect((await ok(await request(`/${id}`))).coverage).toEqual(coverage);
+		expect((await compare(query)).status).toBe(200);
 	}
 }, 15000);
 
@@ -823,6 +840,1189 @@ test("external limits accept a full plan and full batch without unbounded reads"
 		).status,
 	).toBe(400);
 }, 30000);
+
+function selection(run_id: string) {
+	return {
+		version: "comparison.v1",
+		baseline: { run_id, arm: "control" },
+		candidates: [{ run_id, arm: "variant" }],
+		metric: "exact",
+		view: "summary",
+	};
+}
+
+function compare(
+	body: unknown,
+	scope = String(project),
+	auth = writerAuth!,
+	headers = {},
+) {
+	return app.request(`${root}/compare?project_id=${scope}`, {
+		method: "POST",
+		headers: {
+			authorization: auth,
+			"content-type": "application/json",
+			...headers,
+		},
+		body: JSON.stringify(body),
+	});
+}
+
+async function sealed(
+	plan: unknown,
+	attempts: unknown[],
+	mode = "complete",
+	scope = String(project),
+) {
+	const {
+		run: { id },
+	} = await ok(await request("", plan, randomUUID(), scope), 201);
+	if (attempts.length)
+		await ok(
+			await request(`/${id}/attempts/batch`, { attempts }, randomUUID(), scope),
+			201,
+		);
+	await ok(await request(`/${id}/seal`, { mode }, randomUUID(), scope));
+	return String(id);
+}
+
+test("external comparison reads authorized sealed arms without inferring legacy semantics", async () => {
+	const id = await sealed(input, [measured, { ...measured, ...nextCell }]);
+	const result = await ok(await compare(selection(id)));
+	expect(result).toMatchObject({
+		project_id: project,
+		version: "comparison.v1",
+		metric: "exact",
+		baseline: {
+			run_id: id,
+			arm: "control",
+			build: "b1",
+			summary: { coverage: { planned: 1, eligible: 1 }, rate: 0 },
+		},
+		candidates: [
+			{
+				run_id: id,
+				arm: "variant",
+				build: "b2",
+				comparison: {
+					compatibility: "undeclared",
+					reasons: ["missing_declaration"],
+					delta: null,
+					changes: null,
+					can_show_headline: false,
+				},
+			},
+		],
+	});
+});
+
+test("external comparison distinguishes equal counts from matched planned coordinates", async () => {
+	const shifted = { ...nextCell, trial_index: 1 };
+	const id = await sealed({ manifest, cells: [cell, shifted] }, [
+		measured,
+		{ ...measured, ...shifted },
+	]);
+	const result = await ok(await compare(selection(id)));
+	expect(result.candidates[0].comparison).toMatchObject({
+		compatibility: "incompatible",
+		shared: 0,
+		baseline_only: 1,
+		candidate_only: 1,
+		paired: 0,
+		delta: null,
+	});
+	expect(result.candidates[0].comparison.reasons).toContain("matrix");
+});
+
+const declaration = {
+	version: "paired.v1",
+	suite: "routing",
+	scenario: "support",
+	runner_revision: "v1",
+	scorer_revision: "v2",
+	corpus_revision: "v3",
+	treatment: "arm_build",
+	pairing: "item_trial",
+	denominator: "supplied_measured_trials",
+	metrics: [
+		{
+			name: "exact",
+			version: "v1",
+			role: "quality",
+			direction: "higher",
+			aggregation: "rate",
+		},
+		{
+			name: "latency",
+			version: "v1",
+			role: "performance",
+			direction: "lower",
+			aggregation: "median",
+		},
+		{
+			name: "class",
+			version: "v1",
+			role: "quality",
+			direction: "unordered",
+			aggregation: "frequencies",
+		},
+	],
+};
+const declared = { ...manifest, comparison: declaration };
+
+test("external comparison requires current authority for the entire selection and a terminal seal", async () => {
+	const body = { manifest: declared, cells: input.cells };
+	const attempts = [measured, { ...measured, ...nextCell }];
+	const id = await sealed(body, attempts);
+	const foreign = await sealed(body, attempts, "complete", other);
+	const { run: pending } = await ok(await request("", body), 201);
+	const query = selection(id);
+	const { secret } = await createOtlpCredential(pool, {
+		organization_id: organization,
+		project_id: project,
+		created_by_actor_id: writer,
+		name: "comparison",
+	});
+	for (const auth of ["", `Bearer ${secret}`])
+		expect((await compare(query, project, auth)).status).toBe(401);
+	expect(
+		(
+			await compare(query, project, writerAuth, {
+				origin: "https://unrelated.invalid",
+			})
+		).status,
+	).toBe(403);
+	expect(
+		(
+			await compare(query, project, writerAuth, {
+				"x-glasshouse-project-id": other,
+			})
+		).status,
+	).toBe(400);
+	expect(
+		(await compare(query, `${project}&project_id=${project}`)).status,
+	).toBe(400);
+	expect((await compare(query, other)).status).toBe(404);
+	expect((await compare(selection(pending.id))).status).toBe(409);
+	for (const side of [
+		{ run_id: foreign, arm: "variant" },
+		{ run_id: randomUUID(), arm: "variant" },
+		{ run_id: id, arm: "other" },
+	]) {
+		const res = await compare({
+			...query,
+			candidates: [
+				...query.candidates,
+				{ run_id: pending.id, arm: "control" },
+				side,
+			],
+		});
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({
+			code: "NOT_FOUND",
+			message: "Evidence unavailable",
+		});
+	}
+	for (const change of [
+		{ candidates: [] },
+		{ candidates: [query.baseline] },
+		{ candidates: [...query.candidates, ...query.candidates] },
+		{
+			candidates: Array.from({ length: 5 }, () => ({
+				run_id: randomUUID(),
+				arm: "variant",
+			})),
+		},
+		{ metric: "unknown" },
+		{ view: "items", limit: 0 },
+		{ view: "categories", limit: 21 },
+		{ view: "anything" },
+		{ force: true },
+		{ version: "comparison.v2" },
+	])
+		expect((await compare({ ...query, ...change })).status).toBe(400);
+	await ok(await request(`/${pending.id}/seal`, { mode: "partial" }));
+	expect(
+		(await ok(await compare(selection(pending.id)))).baseline.summary.coverage
+			.missing,
+	).toBe(1);
+});
+
+test("external comparison keeps cookie CSRF and organization boundaries on read-only POST", async () => {
+	const scope = randomUUID();
+	await pool.query(
+		`WITH o AS (INSERT INTO organizations(id,name,slug,default_project_id) VALUES ($1,'Local',$1::uuid::text,$2) RETURNING id)
+ INSERT INTO projects(id,organization_id,name,slug) SELECT $2,id,'Default','default' FROM o`,
+		[localOrganization, scope],
+	);
+	const account = { username: "Local.Admin", password: randomUUID() };
+	const token = randomBytes(32).toString("base64url");
+	await provisionLocalBootstrap(pool, localOrganization, token);
+	await new LocalCredentialStore(pool, localOrganization).bootstrap({
+		...account,
+		token,
+	});
+	const login = await app.request("/v1/auth/login", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(account),
+	});
+	expect(login.status).toBe(200);
+	const cookie = login.headers.get("set-cookie")!.split(";", 1)[0]!;
+	const session = await ok(
+		await app.request("/v1/auth/session", { headers: { cookie } }),
+	);
+	const headers = {
+		cookie,
+		"x-glasshouse-csrf": session.csrf_token,
+		"content-type": "application/json",
+	};
+	const write = (path: string, body: unknown) =>
+		app.request(`${root}${path}?project_id=${scope}`, {
+			method: "POST",
+			headers: { ...headers, "idempotency-key": randomUUID() },
+			body: JSON.stringify(body),
+		});
+	const { run } = await ok(await write("", input), 201);
+	await ok(await write(`/${run.id}/seal`, { mode: "partial" }));
+	const query = selection(run.id);
+	expect((await compare(query, scope, writerAuth, { cookie })).status).toBe(
+		403,
+	);
+	expect(
+		(await ok(await compare(query, scope, writerAuth, headers))).project_id,
+	).toBe(scope);
+	expect((await compare(query, scope)).status).toBe(404);
+	const local = selection(await sealed(input, [], "partial"));
+	expect(
+		(
+			await compare({
+				...local,
+				candidates: [...local.candidates, ...query.candidates],
+			})
+		).status,
+	).toBe(404);
+	expect((await compare(local, project, writerAuth, headers)).status).toBe(404);
+	expect(
+		(await app.request("/v1/auth/logout", { method: "POST", headers })).status,
+	).toBe(200);
+	expect((await compare(query, scope, writerAuth, headers)).status).toBe(401);
+}, 15000);
+
+test("external comparison preserves declaration identity and never creates managed work", async () => {
+	const plan = { ...input, manifest: declared };
+	const key = randomUUID();
+	const { run } = await ok(await request("", plan, key), 201);
+	const id = run.id;
+	await ok(
+		await request(`/${id}/attempts/batch`, {
+			attempts: [measured, { ...measured, ...nextCell }],
+		}),
+		201,
+	);
+	const { run: final } = await ok(
+		await request(`/${id}/seal`, { mode: "complete" }),
+	);
+	const before = await ok(await request(`/${id}/trials`));
+	const q = selection(id);
+	const result = await ok(await compare(q));
+	expect(result).toMatchObject({
+		source: "client_reported",
+		baseline: {
+			manifest: { comparison: declaration },
+			sealed_by_actor_id: writer,
+			reported_by_actor_id: writer,
+			sealed_at: final.sealed_at,
+			created_at: final.created_at,
+		},
+	});
+	for (const field of ["is_pass", "gate", "significance", "winner"])
+		expect(result.candidates[0].comparison).not.toHaveProperty(field);
+	expect(await ok(await compare(q))).toEqual(result);
+	expect(await ok(await request(`/${id}/trials`))).toEqual(before);
+	expect(await ok(await request(`/${id}`))).toEqual(final);
+	expect(await ok(await request("", plan, key))).toEqual({
+		replayed: true,
+		run: final,
+	});
+	expect((await request("", input, key)).status).toBe(409);
+	expect(
+		(
+			await request(
+				"",
+				{
+					...plan,
+					manifest: {
+						...declared,
+						comparison: { ...declaration, scenario: "new" },
+					},
+				},
+				key,
+			)
+		).status,
+	).toBe(409);
+	expect(
+		(
+			await request(`/${id}/attempts/batch`, {
+				attempts: [{ ...measured, attempt_index: 2 }],
+			})
+		).status,
+	).toBe(409);
+	expect((await request(`/${id}/seal`, { mode: "partial" })).status).toBe(409);
+	for (const table of [
+		"evaluation_runs",
+		"evaluation_gate_approvals",
+		"experiments",
+	]) {
+		const managed = await pool.query(
+			`SELECT count(*)::int AS n FROM ${table} WHERE project_id=$1`,
+			[project],
+		);
+		expect(managed.rows[0].n).toBe(0);
+	}
+});
+
+test("external comparison rejects undefined policies and distinguishes numeric zero from absent semantics", async () => {
+	const [quality, performance, category] = declaration.metrics;
+	for (const change of [
+		{ version: "paired.v2" },
+		{ scenario: undefined },
+		{ scorer_revision: undefined },
+		{ treatment: "model" },
+		{ denominator: "planned" },
+		{ metrics: [quality, performance] },
+		{ metrics: [quality, quality, category] },
+		{ metrics: [{ ...quality, aggregation: "median" }, performance, category] },
+		{
+			metrics: [quality, { ...performance, direction: "unordered" }, category],
+		},
+		{ metrics: [quality, performance, { ...category, direction: "higher" }] },
+		{ metrics: [quality, performance, { ...category, formula: "custom" }] },
+	]) {
+		const invalid = { ...manifest, comparison: { ...declaration, ...change } };
+		expect((await request("", { ...input, manifest: invalid })).status).toBe(
+			400,
+		);
+	}
+	const unitless = {
+		...declared,
+		definitions: manifest.definitions.map((d) => ({ ...d, unit: undefined })),
+	};
+	expect((await request("", { ...input, manifest: unitless })).status).toBe(
+		400,
+	);
+	const attempts = [
+		measured,
+		{
+			...measured,
+			...nextCell,
+			scores: [
+				{ ...measured.scores[1], value: 5 },
+				{ ...measured.scores[2], value: "b" },
+			],
+		},
+	];
+	const q = selection(await sealed({ ...input, manifest: declared }, attempts));
+	const numeric = await ok(await compare({ ...q, metric: "latency" }));
+	expect(numeric.baseline.summary).toMatchObject({
+		median: 0,
+		mean: 0,
+		denominator: 1,
+	});
+	expect(numeric.candidates[0].comparison).toMatchObject({
+		delta: 5,
+		delta_unit: "metric_unit",
+		changes: { regressed: 1 },
+		available_median_ratio: null,
+		ratio_unavailable: "nonpositive_baseline",
+	});
+	const unordered = await ok(await compare({ ...q, metric: "class" }));
+	expect(unordered.candidates[0]).toMatchObject({
+		summary: { frequencies: [{ value: "b", count: 1 }] },
+		comparison: {
+			paired: 1,
+			reasons: ["unordered"],
+			changes: null,
+			delta: null,
+		},
+	});
+	const legacy = await ok(
+		await compare({
+			...selection(await sealed(input, attempts)),
+			metric: "latency",
+			view: "trials",
+		}),
+	);
+	expect(legacy.rows[0].baseline.cell.value).toBe(0);
+	expect(legacy.candidates[0]).toMatchObject({
+		summary: { median: null, denominator: 1 },
+		comparison: { ratio_unavailable: "not_comparable", delta: null },
+	});
+});
+
+test("external comparison evaluates mixed candidates independently against canonical pins and plans", async () => {
+	const attempts = [measured, { ...measured, ...nextCell }];
+	const q = selection(await sealed({ ...input, manifest: declared }, attempts));
+	const variant = async (
+		pins: object,
+		scores: unknown[] = measured.scores,
+	) => ({
+		arm: "variant",
+		run_id: await sealed(
+			{ manifest: { ...declared, ...pins }, cells: [nextCell] },
+			[{ ...measured, ...nextCell, scores }],
+		),
+	});
+	const reordered = await variant({
+		definitions: manifest.definitions
+			.map((d) =>
+				d.type === "categorical" ? { ...d, allowed_values: ["b", "a"] } : d,
+			)
+			.reverse(),
+		comparison: { ...declaration, metrics: declaration.metrics.toReversed() },
+	});
+	const mismatched = await variant({
+		scorer: "other",
+		protocol: "warm",
+		items: [{ item_key: cell.item_key, category: "special" }],
+		comparison: { ...declaration, scenario: "test", scorer_revision: "v4" },
+	});
+	const policies = await variant({
+		comparison: {
+			...declaration,
+			metrics: declaration.metrics.map((d) =>
+				d.name === "exact"
+					? { ...d, role: "usage", direction: "lower", version: "v2" }
+					: d,
+			),
+		},
+	});
+	const units = await variant(
+		{
+			definitions: manifest.definitions.map((d) =>
+				d.type === "numeric" ? { ...d, unit: "s" } : d,
+			),
+		},
+		[measured.scores[0]],
+	);
+	const candidates = [mismatched, reordered, policies, units];
+	const result = await ok(await compare({ ...q, candidates, view: "items" }));
+	expect(result.candidates.map((c: { run_id: string }) => c.run_id)).toEqual(
+		candidates.map((c) => c.run_id),
+	);
+	for (const row of [result, result.rows[0]]) {
+		const [different, match, policy, unit] = row.candidates;
+		expect(match.comparison).toMatchObject({
+			compatibility: "strict",
+			can_show_headline: true,
+			changes: { unchanged: 1 },
+			delta: 0,
+		});
+		for (const c of [different, policy, unit])
+			expect(c.comparison).toMatchObject({
+				compatibility: "incompatible",
+				paired: 0,
+				changes: null,
+				delta: null,
+				can_show_interval: false,
+			});
+		expect(different.comparison.reasons).toEqual(
+			expect.arrayContaining([
+				"category",
+				"protocol",
+				"scorer",
+				"scenario",
+				"scorer_revision",
+			]),
+		);
+		expect(policy.comparison.reasons).toContain("metric_policy");
+		expect(unit.comparison.reasons).toContain("definitions");
+	}
+	const missing = await variant(
+		{ comparison: undefined, definitions: manifest.definitions.slice(1) },
+		measured.scores.slice(1),
+	);
+	const empty = selection(
+		await sealed({ manifest: declared, cells: [cell] }, [measured]),
+	).candidates[0];
+	const same = await variant({ arms: [{ arm: "variant", build: "b1" }] });
+	const invalid = await ok(
+		await compare({ ...q, candidates: [missing, empty, same] }),
+	);
+	for (const [i, reason] of [
+		"missing_metric",
+		"empty_arm",
+		"same_build",
+	].entries()) {
+		expect(invalid.candidates[i].comparison.reasons).toContain(reason);
+		expect(invalid.candidates[i].comparison.delta).toBeNull();
+	}
+});
+
+test("external comparison cannot hide lost coverage, shifted exclusions or failed repeats in a group", async () => {
+	const items = [
+		{ item_key: "one", category: "core" },
+		{ item_key: "two", category: "extra" },
+		{ item_key: "three", category: "extra" },
+	];
+	const cells = items.flatMap(({ item_key }) => [
+		{ ...cell, item_key },
+		{ ...nextCell, item_key },
+	]);
+	const plan = { manifest: { ...declared, items }, cells };
+	const attempts = cells.map((c, i) => ({
+		...measured,
+		...c,
+		scores: [{ name: "exact", type: "boolean", value: i < 2 }],
+	}));
+	const changed = (i: number, outcome: string) => ({
+		...attempts[i],
+		outcome,
+		scores: [],
+	});
+	const dropped = await sealed(plan, attempts.slice(0, -1), "partial");
+	const shifted = await sealed(plan, [
+		...attempts.slice(0, 2),
+		changed(2, "excluded"),
+		attempts[3],
+		attempts[4],
+		changed(5, "excluded"),
+	]);
+	const failed = await sealed(plan, [
+		...attempts.slice(0, 4),
+		changed(4, "failed"),
+		changed(5, "unavailable"),
+	]);
+	for (const [id, reason] of [
+		[dropped, "partial"],
+		[shifted, "exclusions"],
+		[failed, "outcomes"],
+	] as const) {
+		const result = await ok(
+			await compare({ ...selection(id), view: "items", category: "core" }),
+		);
+		for (const side of [result, result.rows[0]]) {
+			expect(side.candidates[0].comparison).toMatchObject({
+				can_show_headline: false,
+				can_classify_changes: false,
+				can_show_interval: false,
+				delta: null,
+				changes: null,
+			});
+			expect(side.candidates[0].comparison.reasons).toContain(reason);
+		}
+		if (id === dropped) {
+			expect(result.candidates[0].summary.rate).toBeGreaterThan(
+				result.baseline.summary.rate,
+			);
+			expect(result.candidates[0].summary.coverage).toMatchObject({
+				missing: 1,
+				observed: 2,
+				eligible: 2,
+			});
+		}
+		if (id === shifted)
+			expect(result.candidates[0].comparison).toMatchObject({
+				paired: 1,
+				shared: 3,
+			});
+		if (id === failed)
+			expect(result.candidates[0].summary.coverage).toMatchObject({
+				observed: 3,
+				eligible: 2,
+				unavailable: 1,
+				failed: 0,
+				missing: 0,
+			});
+	}
+});
+
+test("external comparison discloses only live exact scoped references and preserves attempt provenance", async () => {
+	const trace = { trace_id: "a".repeat(32), observation_id: "1".repeat(16) };
+	const id = await sealed({ manifest: declared, cells: input.cells }, [
+		{ ...measured, trace },
+		{ ...measured, ...nextCell },
+	]);
+	const q = selection(id);
+	const evidence = {
+		...q,
+		view: "evidence",
+		target: { run_id: id, ...cell, attempt_index: 1 },
+	};
+	const parent = {
+		organization_id: organization,
+		project_id: project,
+		start_time: "2026-01-01 00:00:00",
+		trace_id: trace.trace_id,
+	};
+	const child = {
+		...parent,
+		observation_id: trace.observation_id,
+		type: "span",
+	};
+	await ch().insert({
+		table: "traces",
+		format: "JSONEachRow",
+		values: [parent],
+	});
+	await ch().insert({
+		table: "observations",
+		format: "JSONEachRow",
+		values: [
+			{ ...child, project_id: other },
+			{ ...child, trace_id: "c".repeat(32) },
+		],
+	});
+	const hidden = await ok(await compare(evidence));
+	expect(hidden.evidence.trial.attempts[0].trace).toBeNull();
+	expect(JSON.stringify(hidden)).not.toContain(trace.trace_id);
+	await ch().insert({
+		table: "observations",
+		format: "JSONEachRow",
+		values: [child],
+	});
+	const visible = await ok(await compare(evidence));
+	const trials = await ok(await request(`/${id}/trials`));
+	expect(visible.evidence.trial).toEqual(trials.items[0]);
+	expect(visible.evidence.trial.attempts[0]).toMatchObject({
+		reported_by_actor_id: writer,
+		trace,
+	});
+	const grouped = await ok(await compare({ ...q, view: "trials" }));
+	expect(JSON.stringify(grouped)).not.toContain(trace.trace_id);
+	expect(grouped.evidence).toBeNull();
+});
+
+test("external comparison pins paired policy and separates paired from available samples", async () => {
+	const items = Array.from({ length: 8 }, (_, i) => ({
+		item_key: `case-${i}`,
+		category: i < 4 ? "basic" : "hard",
+	}));
+	const cells = items.flatMap(({ item_key }) => [
+		{ ...cell, item_key },
+		{ ...nextCell, item_key },
+	]);
+	const attempts = cells.map((c) => {
+		const i = Number(c.item_key.slice(-1));
+		const variant = c.arm === "variant";
+		const value = (variant ? [0, 10, 20, 40, 50, 60] : [0, 10, 20, 30, 40])[i];
+		return {
+			...c,
+			attempt_index: 0,
+			outcome: i < 6 ? "measured" : "excluded",
+			scores:
+				i >= 6
+					? []
+					: [
+							{ name: "exact", type: "boolean", value: i < (variant ? 4 : 3) },
+							...(value === undefined
+								? []
+								: [{ name: "latency", type: "numeric", unit: "ms", value }]),
+						],
+		};
+	});
+	const plan = { manifest: { ...declared, items }, cells };
+	const id = await sealed(plan, attempts);
+	const query = selection(id);
+	const result = await ok(await compare(query));
+	expect(result.baseline.summary).toMatchObject({
+		coverage: { planned: 8, eligible: 6, excluded: 2, missing: 0 },
+		denominator: 6,
+		true_count: 3,
+		rate: 0.5,
+	});
+	expect(result.candidates[0].summary).toMatchObject({
+		denominator: 6,
+		true_count: 4,
+		rate: 4 / 6,
+	});
+	expect(result.candidates[0].comparison).toMatchObject({
+		compatibility: "strict",
+		reasons: [],
+		shared: 8,
+		paired: 6,
+		can_show_headline: true,
+		delta_unit: "percentage_points",
+		changes: { improved: 1, unchanged: 5, regressed: 0 },
+	});
+	expect(result.candidates[0].comparison.delta).toBeCloseTo(16.67, 2);
+	expect(result.candidates[0].comparison.can_show_interval).toBe(true);
+	expect(result.baseline.summary.descriptive_wilson_95.lower).toBeCloseTo(
+		0.1876,
+		4,
+	);
+	expect(result.baseline.summary.descriptive_wilson_95.upper).toBeCloseTo(
+		0.8124,
+		4,
+	);
+	const numeric = await ok(await compare({ ...query, metric: "latency" }));
+	expect(numeric.baseline.summary).toMatchObject({
+		median: 20,
+		denominator: 5,
+		omitted: 1,
+	});
+	expect(numeric.candidates[0].summary).toMatchObject({
+		mean: 30,
+		p25: 12.5,
+		p75: 47.5,
+		p90: 55,
+	});
+	expect(numeric.candidates[0].summary).toMatchObject({
+		median: 30,
+		denominator: 6,
+		omitted: 0,
+	});
+	expect(numeric.candidates[0].comparison).toMatchObject({
+		paired: 5,
+		paired_baseline: 20,
+		paired_candidate: 20,
+		available_median_ratio: 1.5,
+		delta: null,
+		changes: null,
+		can_show_headline: false,
+		reasons: ["omitted_scores"],
+	});
+	const partial = await sealed(
+		plan,
+		attempts.filter((c) => c.arm !== "variant" || c.item_key !== "case-3"),
+		"partial",
+	);
+	const incomplete = await ok(await compare(selection(partial)));
+	expect(incomplete.candidates[0].summary).toMatchObject({
+		coverage: { excluded: 2, missing: 1 },
+		true_count: 3,
+		denominator: 5,
+		rate: 3 / 5,
+	});
+	expect(incomplete.candidates[0].comparison).toMatchObject({
+		can_show_headline: false,
+		delta: null,
+		changes: null,
+	});
+	expect(incomplete.candidates[0].comparison.reasons).toContain("partial");
+	expect((await ok(await request())).items[0].manifest).not.toHaveProperty(
+		"comparison",
+	);
+});
+
+test("external comparison preserves signed medians from stored scores", async () => {
+	const items = ["case-1", "case-2"].map((item_key) => ({
+		item_key,
+		category: "basic",
+	}));
+	const cells = items.flatMap(({ item_key }) => [
+		{ ...cell, item_key },
+		{ ...nextCell, item_key },
+	]);
+	const values = [-5_000_000_000_000_000, 0.25, 5_000_000_000_000_001, 0.25];
+	const attempts = cells.map((c, index) => ({
+		...measured,
+		...c,
+		scores: [
+			{ name: "latency", type: "numeric", unit: "ms", value: values[index] },
+		],
+	}));
+	const id = await sealed(
+		{ manifest: { ...declared, items }, cells },
+		attempts,
+	);
+	const result = await ok(
+		await compare({ ...selection(id), metric: "latency" }),
+	);
+	expect(result.baseline.summary.median).toBe(0.5);
+	expect(result.candidates[0].comparison).toMatchObject({
+		compatibility: "strict",
+		paired: 2,
+		can_show_headline: true,
+		paired_baseline: 0.5,
+		paired_candidate: 0.25,
+		delta: -0.25,
+		delta_unit: "metric_unit",
+		can_show_ratio: true,
+		available_median_ratio: 0.5,
+	});
+});
+
+test("external comparison pages categories, sparse trials and exact attempts without crossing selections", async () => {
+	const items = [
+		{ item_key: "a", category: "route" },
+		{ item_key: "b", category: "route" },
+		{ item_key: "a0", category: "billing" },
+	];
+	const cells = [
+		...items.map((i) => ({ ...cell, item_key: i.item_key })),
+		{ ...cell, item_key: "a", trial_index: 10 },
+		{ ...cell, item_key: "a", trial_index: 2 },
+	]
+		.reverse()
+		.flatMap((c) => [c, { ...c, arm: "variant" }]);
+	const plan = { manifest: { ...declared, items }, cells };
+	const attempts = cells.map((c) => ({
+		...measured,
+		...c,
+		scores: [{ name: "exact", type: "boolean", value: c.arm === "variant" }],
+	}));
+	const first = {
+		...attempts[0],
+		attempt_index: 0,
+		scores: [{ name: "exact", type: "boolean", value: true }],
+	};
+	const id = await sealed(plan, [...attempts, first]);
+	const q = selection(id);
+	const categories = await ok(await compare({ ...q, view: "categories" }));
+	expect(categories.rows.map((r: { category: string }) => r.category)).toEqual([
+		"billing",
+		"route",
+	]);
+	expect(categories.rows[1].candidates[0].comparison).toMatchObject({
+		paired: 4,
+		delta: 100,
+		changes: { improved: 4 },
+	});
+	expect(categories.baseline.summary.descriptive_wilson_95).toBeNull();
+	const itemsPage = await ok(
+		await compare({ ...q, view: "items", category: "route" }),
+	);
+	expect(itemsPage.rows).toMatchObject([
+		{ item_key: "a", baseline: { summary: { coverage: { planned: 3 } } } },
+		{ item_key: "b" },
+	]);
+	const page = { ...q, view: "trials", item_key: "a", limit: 2 };
+	const p1 = await ok(await compare(page));
+	expect(p1.rows).toMatchObject([
+		{ trial_index: 0 },
+		{
+			trial_index: 2,
+			baseline: { cell: { value: false, attempt_index: 1 } },
+			candidates: [{ change: "improved" }],
+		},
+	]);
+	expect(p1.rows[0].candidates[0].comparison.can_show_interval).toBe(false);
+	expect(p1.next_cursor).toBeString();
+	expect(await ok(await compare(page))).toEqual(p1);
+	const next = { ...page, cursor: p1.next_cursor };
+	expect(await ok(await compare(next))).toMatchObject({
+		rows: [{ trial_index: 10 }],
+		next_cursor: null,
+	});
+	const otherId = await sealed(plan, attempts, "complete", other);
+	expect((await compare(next, other)).status).toBe(404);
+	expect(
+		(await compare({ ...next, ...selection(otherId), view: "trials" }, other))
+			.status,
+	).toBe(400);
+	for (const change of [
+		{ cursor: "bad" },
+		{ metric: "class" },
+		{ category: "route" },
+		{ item_key: "b" },
+		{ baseline: q.candidates[0], candidates: [q.baseline] },
+		{ limit: 21 },
+	])
+		expect((await compare({ ...next, ...change })).status).toBe(400);
+	const target = { ...q.baseline, item_key: "a", trial_index: 2 };
+	const evidence = { ...q, view: "evidence", target };
+	const history = await ok(await compare(evidence));
+	expect(history.evidence).toMatchObject({
+		run_id: id,
+		trial: {
+			latest_attempt_index: 1,
+			attempts: [
+				{ attempt_index: 1, trace: null, reported_by_actor_id: writer },
+				{ attempt_index: 0, trace: null },
+			],
+		},
+	});
+	for (const change of [
+		{ trial_index: 3 },
+		{ attempt_index: 7 },
+		{ arm: "wrong" },
+		{ run_id: randomUUID() },
+	])
+		expect(
+			(await compare({ ...evidence, target: { ...target, ...change } })).status,
+		).toBe(404);
+	const partial = await sealed(plan, attempts.slice(1), "partial");
+	const missing = await ok(
+		await compare({ ...page, ...selection(partial), view: "trials" }),
+	);
+	expect(missing.rows[0].candidates[0].comparison.delta).toBeNull();
+	expect(missing.rows[1].baseline.cell).toMatchObject({
+		outcome: null,
+		value: null,
+		attempt_index: null,
+	});
+	expect(missing.rows[1].candidates[0].change).toBeNull();
+});
+
+test("external comparison filters rows without losing differently categorized counterparts", async () => {
+	const run = async (candidate: boolean) => {
+		const category = candidate ? "special" : "basic";
+		const items = [
+			{ item_key: "a", category },
+			{ item_key: "a0", category },
+			{ item_key: "b", category: "other" },
+		];
+		const arm = candidate ? "variant" : "control";
+		const cells = [
+			...items.map(({ item_key }) => ({ arm, item_key, trial_index: 0 })),
+			...(candidate ? [2, 1] : [10, 2, 1]).map((trial_index) => ({
+				arm,
+				item_key: "a",
+				trial_index,
+			})),
+		];
+		const attempts = cells
+			.filter((c) => !candidate || c.trial_index !== 2)
+			.map((c) => ({
+				...c,
+				attempt_index: 1,
+				outcome: "measured",
+				scores: [{ name: "exact", type: "boolean", value: candidate }],
+			}));
+		return sealed(
+			{ manifest: { ...declared, items }, cells },
+			attempts,
+			candidate ? "partial" : "complete",
+		);
+	};
+	const q = {
+		...selection(await run(false)),
+		candidates: [{ run_id: await run(true), arm: "variant" }],
+	};
+	const whole = await ok(await compare(q));
+	const incompatible = {
+		compatibility: "incompatible",
+		can_show_headline: false,
+		delta: null,
+		paired: 0,
+	};
+	expect(whole.candidates[0].comparison).toMatchObject(incompatible);
+	expect(whole.candidates[0].comparison.reasons).toContain("category");
+	expect(whole.baseline.summary.denominator).toBe(6);
+	expect(whole.candidates[0].summary.denominator).toBe(4);
+	const grouped = await ok(await compare({ ...q, view: "categories" }));
+	expect(grouped.rows).toMatchObject([
+		{ category: "basic", candidates: [{ category: null }] },
+		{ category: "other" },
+		{ category: "special", baseline: { category: null } },
+	]);
+	for (const category of ["basic", "special"]) {
+		const items = { ...q, view: "items", category, limit: 1 };
+		const first = await ok(await compare(items));
+		expect(first.rows).toMatchObject([
+			{
+				item_key: "a",
+				baseline: {
+					category: "basic",
+					summary: { coverage: { planned: 4 }, denominator: 4, rate: 0 },
+				},
+				candidates: [
+					{
+						category: "special",
+						summary: {
+							coverage: { planned: 3, missing: 1 },
+							denominator: 2,
+							rate: 1,
+						},
+						comparison: {
+							...incompatible,
+							shared: 3,
+							both_supplied: 2,
+							baseline_only: 1,
+							candidate_only: 0,
+						},
+					},
+				],
+			},
+		]);
+		expect(first.next_cursor).toBeString();
+		const next = await ok(
+			await compare({ ...items, cursor: first.next_cursor }),
+		);
+		expect(next).toMatchObject({
+			rows: [{ item_key: "a0" }],
+			next_cursor: null,
+		});
+		const trials = { ...q, view: "trials", category, item_key: "a", limit: 1 };
+		const excluded = await ok(await compare({ ...trials, item_key: "b" }));
+		expect(excluded.rows).toEqual([]);
+		const indices = category === "basic" ? [0, 1, 2, 10] : [0, 1, 2];
+		let cursor: string | undefined;
+		for (const trial_index of indices) {
+			const page = await ok(await compare({ ...trials, cursor }));
+			expect(page.baseline).toEqual(whole.baseline);
+			expect(page.candidates).toEqual(whole.candidates);
+			expect(page.rows).toHaveLength(1);
+			const row = page.rows[0];
+			expect(row).toMatchObject({
+				item_key: "a",
+				trial_index,
+				baseline: {
+					category: "basic",
+					cell: { attempt_index: 1, outcome: "measured", value: false },
+				},
+			});
+			const right = row.candidates[0];
+			expect(right.comparison).toMatchObject(incompatible);
+			expect(right.change).toBeNull();
+			if (trial_index === 10) {
+				expect(right).toMatchObject({
+					category: null,
+					cell: null,
+					summary: { coverage: { planned: 0, missing: 0 }, denominator: 0 },
+					comparison: { shared: 0, baseline_only: 1 },
+				});
+			} else if (trial_index === 2) {
+				expect(right).toMatchObject({
+					category: "special",
+					cell: { attempt_index: null, outcome: null, value: null },
+					summary: { coverage: { planned: 1, missing: 1 }, denominator: 0 },
+					comparison: { shared: 1, both_supplied: 0 },
+				});
+			} else {
+				expect(right).toMatchObject({
+					category: "special",
+					cell: { attempt_index: 1, outcome: "measured", value: true },
+					summary: { denominator: 1 },
+					comparison: { shared: 1, both_supplied: 1 },
+				});
+			}
+			cursor = page.next_cursor;
+			if (trial_index === indices.at(-1)) expect(cursor).toBeNull();
+			else expect(cursor).toBeString();
+		}
+	}
+});
+
+test("external comparison continues at a whole item when wide distributions reach the byte limit", async () => {
+	const values = Array.from({ length: 32 }, (_, i) =>
+		`label-${i}`.padEnd(48, "x"),
+	);
+	const definitions = Array.from({ length: 16 }, (_, i) => ({
+		name: `metric-${i}`.padEnd(48, "x"),
+		type: "categorical",
+		allowed_values: values,
+	}));
+	const metric = definitions[0]!.name;
+	const metrics = definitions.map(({ name }) => ({
+		...declaration.metrics[2],
+		name,
+	}));
+	const items = Array.from({ length: 20 }, (_, i) => ({
+		item_key: `item-${i}`,
+		category: "routing",
+	}));
+	const cells = items.flatMap(({ item_key }) =>
+		Array.from({ length: 5 }, (_, trial_index) => ({
+			...cell,
+			item_key,
+			trial_index,
+		})),
+	);
+	const attempts = cells.map((c) => ({
+		...measured,
+		...c,
+		scores: [
+			{ name: metric, type: "categorical", value: values[c.trial_index] },
+		],
+	}));
+	const sides = [];
+	for (let i = 0; i < 5; i++) {
+		const plan = {
+			...manifest,
+			arms: [{ arm: cell.arm, build: `build-${i}` }],
+			items,
+			definitions,
+			comparison: { ...declaration, metrics },
+		};
+		const run_id = await sealed({ manifest: plan, cells }, attempts);
+		sides.push({ run_id, arm: cell.arm });
+	}
+	const query = {
+		version: "comparison.v1",
+		view: "items",
+		baseline: sides[0],
+		candidates: sides.slice(1),
+		metric,
+	};
+	const read = async (cursor?: string) => {
+		const response = await compare({ ...query, cursor });
+		expect(
+			(await response.clone().arrayBuffer()).byteLength,
+		).toBeLessThanOrEqual(256 * 1024);
+		const page = await ok(response);
+		expect(page.baseline.summary.denominator).toBe(cells.length);
+		for (const row of page.rows) {
+			expect(row.candidates).toHaveLength(4);
+			for (const side of [row.baseline, ...row.candidates])
+				expect(side.summary.frequencies).toHaveLength(5);
+		}
+		return page;
+	};
+	const first = await read();
+	expect(first.rows.length).toBeLessThan(items.length);
+	expect(first.next_cursor).toBeString();
+	const last = await read(first.next_cursor);
+	expect(last.next_cursor).toBeNull();
+	expect([...first.rows, ...last.rows].map((row) => row.item_key)).toEqual(
+		items.map((i) => i.item_key).sort(),
+	);
+}, 30000);
+
+test("external comparison bounds five trace-free CI arms without truncating denominators", async () => {
+	const cells = Array.from({ length: 10000 }, (_, trial_index) => ({
+		...cell,
+		trial_index,
+	}));
+	const sides = [];
+	for (let index = 0; index < 5; index++) {
+		const ci = {
+			...declared,
+			runner: "ci",
+			scorer: "checks",
+			comparison: { ...declaration, suite: "compiler", scenario: "smoke" },
+			arms: [{ arm: "control", build: `revision-${index}` }],
+		};
+		const id = await sealed(
+			{ manifest: ci, cells },
+			cells.slice(0, 100).map((c) => ({
+				...c,
+				attempt_index: 0,
+				outcome: "measured",
+				scores: [{ name: "exact", type: "boolean", value: false }],
+			})),
+			"partial",
+		);
+		sides.push({ run_id: id, arm: "control" });
+	}
+	const query = {
+		version: "comparison.v1",
+		view: "trials",
+		baseline: sides[0],
+		candidates: sides.slice(1),
+		metric: "exact",
+	};
+	const response = await compare(query);
+	expect((await response.clone().arrayBuffer()).byteLength).toBeLessThanOrEqual(
+		256 * 1024,
+	);
+	const page = await ok(response);
+	expect(page.rows).toHaveLength(20);
+	for (const side of [page.baseline, ...page.candidates])
+		expect(side.summary).toMatchObject({
+			coverage: { planned: 10000, eligible: 100, missing: 9900 },
+			denominator: 100,
+			rate: 0,
+		});
+	expect(page.next_cursor.length).toBeLessThanOrEqual(320);
+	const next = { ...query, cursor: page.next_cursor };
+	expect((await ok(await compare(next))).rows[0].trial_index).toBe(20);
+	expect(
+		(await compare({ ...next, candidates: query.candidates.toReversed() }))
+			.status,
+	).toBe(400);
+}, 60000);
 
 test("external Project deletion clears private evidence and preserves the other scope and lifecycle audit", async () => {
 	const key = randomUUID();
