@@ -12,6 +12,13 @@ Select the Project that received the report, then open **Evaluations → Externa
 
 The `/evaluations/external/{runId}` link does not select a Project or grant access. Switching Projects from a run returns to the new Project’s list. Open a saved link only after selecting its Project. Reopen or reload to see newly reported evidence.
 
+## Compare in Glasshouse
+
+1. Choose **Compare** on the External list or a sealed run. Select the baseline run and arm explicitly. Run pages show six at a time; selected options stay available when you page. Uploading runs cannot participate. Select one to four distinct candidates in the order you want to read them. Different arms of the same run are allowed.
+2. Choose a metric from the baseline definitions and press **Compare**. Glasshouse reads results; it does not start a job. Check the run IDs, builds, seals and compatibility reasons. Compare supplied, eligible and planned trials before interpreting **both supplied** or **paired**. **No headline** is not a tie. See the [comparison rules](#compare-sealed-arms) for the denominator, direction and uncertainty limits.
+3. Follow **View items** for a category, then **View trials** for an item. A category match on any side keeps the other sides’ actual labels and values. These pages never change whole-arm coverage. Unplanned means no such position; missing means no attempt. Metric omitted means a measured trial supplied other scores. Use the detail navigation to go back a level, or scroll the labeled table horizontally on small displays.
+4. Use **Attempts** and choose the attempt index. A live, authorized reference offers **Open trace** or **Open Observation**. For a large trace, load remaining observations to reach the requested child. Without a live reference, use the run, arm, item and trial coordinates; no trace is required. Browser Back from telemetry rechecks the selected attempt in the same active workspace. Reload, Project changes or authentication revalidation can clear the selection. **Edit selection** removes the result before another comparison.
+
 ## Report a synthetic result on loopback
 
 Use a disposable local Project and an existing authorized Basic operator identity. Save this as `example.py` and run `python3 example.py` in a private terminal with the development API on `127.0.0.1:3000`. Enter the Project UUID and username at the prompts; the password is read without echo. Do not log headers or put credentials in the script, URLs or shell arguments. The fixed example keys let the same Actor retry this example in the same Project.

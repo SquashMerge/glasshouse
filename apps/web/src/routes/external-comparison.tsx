@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Label } from "../components/ui/label";
@@ -9,9 +9,17 @@ import {
 	type ExternalRunSummary,
 	listExternalRuns,
 	getBaselineMetrics,
-	compareExternalRuns,
 } from "../lib/api";
-import type { Selection, Side, Pair } from "../lib/external-comparison";
+import type { Selection } from "../lib/external-comparison";
+import { getAuthSession, type AuthSession } from "../lib/auth";
+import { sideName } from "./external-comparison-coverage";
+import type { Level } from "./external-comparison-detail";
+import {
+	ComparisonPages,
+	firstPage,
+	type Trail,
+} from "./external-comparison-pages";
+import { Results } from "./external-comparison-results";
 import { EvaluationsHeader } from "./evaluations";
 import {
 	ExternalResults,
@@ -21,10 +29,26 @@ import {
 } from "./external-results";
 
 const options = { gcTime: 0, staleTime: Infinity, retry: false };
-type Slot = { label: string; run?: ExternalRunSummary; arm: string };
+type RunOption = Pick<ExternalRunSummary, "state" | "id"> & {
+	manifest: Pick<ExternalRunSummary["manifest"], "runner" | "arms">;
+};
+type Slot = { label: string; run?: RunOption; arm: string };
 function pickerSlot(index: number): Slot {
-	return { label: index ? `Candidate ${index}` : "Baseline", arm: "" };
+	return { label: sideName(index), arm: "" };
 }
+
+// Only picker controls and cursor positions survive a return from telemetry.
+// Never serialize to history or retain the result, attempt or trace reference.
+const returns = new WeakMap<
+	AuthSession,
+	{
+		key: string;
+		slots: Slot[];
+		pages: Trail;
+		selection: Selection;
+		levels: Level[];
+	}
+>();
 
 export function ExternalComparisonPage() {
 	return (
@@ -50,25 +74,57 @@ export function ExternalComparisonPage() {
 }
 
 function Workspace({ scope }: { scope: Scope }) {
-	const [slots, setSlots] = useState(() => [pickerSlot(0), pickerSlot(1)]);
-	const [pages, setPages] = useState<string[]>([]);
-	const [metric, setMetric] = useState("");
-	const [selection, setSelection] = useState<Selection>();
-	const cursor = pages.at(-1);
+	const session = getAuthSession()!;
+	const entry = useLocation().state.__TSR_key;
+	const key = JSON.stringify([...scope, entry]);
+	const [back] = useState(() => {
+		const saved = returns.get(session);
+		return entry && saved?.key === key ? saved : undefined;
+	});
+
+	const [slots, setSlots] = useState(
+		() => back?.slots ?? [pickerSlot(0), pickerSlot(1)],
+	);
+	const [pages, setPages] = useState(back?.pages ?? firstPage);
+	const [metric, setMetric] = useState(back?.selection.metric ?? "");
+	const [selection, setSelection] = useState<Selection | undefined>(
+		back?.selection,
+	);
+	const [levels, setLevels] = useState<Level[]>(back?.levels ?? []);
+	const focus = useRef<string | null>(null);
+	const cursor = pages.cursors.at(-1);
+	// Forward to telemetry and Back can revisit the same entry more than once.
+	useEffect(() => {
+		if (!back || selection !== back.selection || levels !== back.levels)
+			returns.delete(session);
+	}, [session, back, selection, levels]);
 	const runs = useQuery({
 		...options,
 		queryKey: [...scope, "picker", cursor],
+		enabled: !selection,
 		queryFn: ({ signal }) => listExternalRuns(scope[3], cursor, signal),
 	});
 	const baseline = slots[0]!.run?.id;
 	const metrics = useQuery({
 		...options,
 		queryKey: [...scope, "metrics", baseline],
-		enabled: !!baseline,
+		enabled: !!baseline && !selection,
 		queryFn: ({ signal }) => getBaselineMetrics(scope[3], baseline!, signal),
 	});
 	const sides = slots.map(({ run, arm }) => ({ run_id: run?.id ?? "", arm }));
+	useEffect(() => {
+		if (
+			!selection &&
+			focus.current &&
+			runs.data &&
+			(focus.current !== "metric" || metrics.data)
+		) {
+			document.getElementById(focus.current)?.focus();
+			focus.current = null;
+		}
+	}, [selection, runs.data, slots, metrics.data]);
 	const ready =
+		runs.isSuccess &&
 		slots.every(
 			(s) =>
 				s.run &&
@@ -85,12 +141,49 @@ function Workspace({ scope }: { scope: Scope }) {
 			<Results
 				scope={scope}
 				selection={selection}
-				edit={() => setSelection(undefined)}
+				levels={levels}
+				setLevels={setLevels}
+				restoreFocus={!!back && levels === back.levels}
+				remember={() => {
+					if (entry)
+						returns.set(session, {
+							key,
+							pages,
+							selection,
+							levels,
+							slots: slots.map(({ label, run, arm }) => ({
+								label,
+								arm,
+								run: run && {
+									id: run.id,
+									state: run.state,
+									manifest: {
+										runner: run.manifest.runner,
+										arms: run.manifest.arms,
+									},
+								},
+							})),
+						});
+				}}
+				edit={() => {
+					focus.current = "run-0";
+					setSelection(undefined);
+				}}
 			/>
 		);
 	if (runs.isError)
-		return <LoadError error={runs.error} retry={() => void runs.refetch()} />;
-	const available = new Map(runs.data?.items.map((run) => [run.id, run]));
+		return (
+			<LoadError
+				error={runs.error}
+				retry={() => {
+					focus.current = "run-0";
+					void runs.refetch();
+				}}
+			/>
+		);
+	const available = new Map<string, RunOption>(
+		runs.data?.items.map((run) => [run.id, run]),
+	);
 	for (const { run } of slots) if (run) available.set(run.id, run);
 	if (!available.size && !runs.data)
 		return <p role="status">Loading external runs…</p>;
@@ -112,41 +205,27 @@ function Workspace({ scope }: { scope: Scope }) {
 						must be sealed first.
 					</p>
 				</div>
-				<nav
-					aria-label="Run pages"
-					className="flex flex-wrap items-center gap-2"
-				>
-					<span role="status" className="mr-2 text-muted-foreground">
-						{runs.isPending ? "Loading runs…" : `Page ${pages.length + 1}`}
-					</span>
-					<Button
-						variant="outline"
-						disabled={!pages.length || runs.isPending}
-						onClick={() => setPages(pages.slice(0, -1))}
-					>
-						Previous runs
-					</Button>
-					<Button
-						variant="outline"
-						disabled={!next}
-						onClick={() => next && setPages([...pages, next])}
-					>
-						Next runs
-					</Button>
-				</nav>
+				<ComparisonPages
+					label="runs"
+					trail={pages}
+					next={next}
+					loading={runs.isPending}
+					change={setPages}
+				/>
 			</div>
 			{slots.map(({ label, run, arm }, index) => (
 				<div
 					key={label}
-					className="grid items-start gap-4 p-4 lg:grid-cols-[8rem_minmax(0,2fr)_minmax(0,1fr)_6rem]"
+					className="grid grid-cols-1 items-start gap-4 p-4 lg:grid-cols-[9rem_minmax(0,2fr)_minmax(0,1fr)_6rem]"
 				>
 					<div className="space-y-2">
 						<h4 className="font-semibold">{label}</h4>
 						{run && <RecordingStatus state={run.state} />}
 					</div>
-					<div className="grid min-w-0 gap-2">
+					<div className="grid min-w-0 grid-cols-1 gap-2">
 						<Label htmlFor={`run-${index}`}>{label} run</Label>
 						<Select
+							className="truncate"
 							id={`run-${index}`}
 							value={run?.id ?? ""}
 							onChange={(e) => {
@@ -175,9 +254,10 @@ function Workspace({ scope }: { scope: Scope }) {
 							</span>
 						)}
 					</div>
-					<div className="grid min-w-0 gap-2">
+					<div className="grid min-w-0 grid-cols-1 gap-2">
 						<Label htmlFor={`arm-${index}`}>{label} arm</Label>
 						<Select
+							className="truncate"
 							id={`arm-${index}`}
 							disabled={!run}
 							value={arm}
@@ -205,13 +285,14 @@ function Workspace({ scope }: { scope: Scope }) {
 							className="lg:mt-6"
 							variant="outline"
 							aria-label={`Remove ${label}`}
-							onClick={() =>
+							onClick={() => {
+								focus.current = `run-${Math.min(index, slots.length - 2)}`;
 								setSlots(
 									slots
 										.filter((s) => s.label !== label)
 										.map((s, i) => ({ ...s, label: pickerSlot(i).label })),
-								)
-							}
+								);
+							}}
 						>
 							Remove
 						</Button>
@@ -223,13 +304,17 @@ function Workspace({ scope }: { scope: Scope }) {
 					variant="outline"
 					className="min-h-10"
 					disabled={slots.length >= 5}
-					onClick={() => setSlots([...slots, pickerSlot(slots.length)])}
+					onClick={() => {
+						focus.current = `run-${slots.length}`;
+						setSlots([...slots, pickerSlot(slots.length)]);
+					}}
 				>
 					Add candidate
 				</Button>
-				<div className="grid min-w-0 grow gap-2 sm:ml-auto sm:max-w-sm">
+				<div className="grid min-w-0 grow grid-cols-1 gap-2 sm:ml-auto sm:max-w-sm">
 					<Label htmlFor="metric">Metric</Label>
 					<Select
+						className="truncate"
 						id="metric"
 						disabled={!metrics.data}
 						value={metric}
@@ -250,13 +335,14 @@ function Workspace({ scope }: { scope: Scope }) {
 					className="min-h-11"
 					disabled={!ready}
 					onClick={() => {
-						if (ready)
-							setSelection({
-								version: "comparison.v1",
-								baseline: sides[0]!,
-								candidates: sides.slice(1),
-								metric,
-							});
+						if (!ready) return;
+						setLevels([{ filter: { view: "categories" }, trail: firstPage }]);
+						setSelection({
+							version: "comparison.v1",
+							baseline: sides[0]!,
+							candidates: sides.slice(1),
+							metric,
+						});
 					}}
 				>
 					Compare
@@ -268,69 +354,14 @@ function Workspace({ scope }: { scope: Scope }) {
 				</p>
 			)}
 			{metrics.isError && (
-				<LoadError error={metrics.error} retry={() => void metrics.refetch()} />
+				<LoadError
+					error={metrics.error}
+					retry={() => {
+						focus.current = "metric";
+						void metrics.refetch();
+					}}
+				/>
 			)}
 		</Card>
-	);
-}
-
-function Results({
-	scope,
-	selection,
-	edit,
-}: {
-	scope: Scope;
-	selection: Selection;
-	edit: () => void;
-}) {
-	const request = { ...selection, view: "summary" as const };
-	const result = useQuery({
-		...options,
-		queryKey: [...scope, "compare", request],
-		queryFn: ({ signal }) => compareExternalRuns(scope[3], request, signal),
-	});
-	return (
-		<section className="space-y-4">
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				<h3 className="text-lg font-semibold">
-					Whole-arm coverage · {selection.metric}
-				</h3>
-				<Button variant="outline" onClick={edit}>
-					Edit selection
-				</Button>
-			</div>
-			{result.isError ? (
-				<LoadError error={result.error} retry={() => void result.refetch()} />
-			) : !result.data ? (
-				<p role="status">Comparing arms…</p>
-			) : (
-				<Card className="divide-y bg-card">
-					{[result.data.baseline, ...result.data.candidates].map(
-						(side: Side & { comparison?: Pair }, i) => (
-							<div key={`${side.run_id}:${side.arm}`} className="space-y-2 p-4">
-								<h4 className="font-semibold">
-									{pickerSlot(i).label} · {side.arm} · {side.build}
-								</h4>
-								<RecordingStatus state={side.state} />
-								<p className="font-mono text-xs">{side.run_id}</p>
-								<p>
-									{side.summary.denominator} supplied ·{" "}
-									{side.summary.coverage.eligible} eligible ·{" "}
-									{side.summary.coverage.planned} planned
-								</p>
-								{side.comparison && (
-									<p>
-										{side.comparison.compatibility} ·{" "}
-										{side.comparison.reasons.join(", ")} ·{" "}
-										{side.comparison.both_supplied} both supplied ·{" "}
-										{side.comparison.paired} paired
-									</p>
-								)}
-							</div>
-						),
-					)}
-				</Card>
-			)}
-		</section>
 	);
 }

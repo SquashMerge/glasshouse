@@ -2,8 +2,10 @@ import { authedFetch } from "./auth";
 import {
 	type Comparison,
 	type Definition,
-	type Selection,
+	type ComparisonRequest,
 	matchesSelection,
+	validDefinition,
+	validNextCursor,
 } from "./external-comparison";
 
 export type JsonObject = Record<string, unknown>;
@@ -728,8 +730,17 @@ export async function listExternalRuns(
 		}),
 		"listExternalRuns",
 	);
-	if (page.items.some((run) => run.project_id !== projectId))
-		throw new Error("Unexpected project");
+	if (
+		page.items.length > 6 ||
+		!validNextCursor(page.next_cursor, cursor) ||
+		page.items.some(
+			(run) =>
+				run.project_id !== projectId ||
+				run.source !== "client_reported" ||
+				!["uploading", "sealed_complete", "sealed_partial"].includes(run.state),
+		)
+	)
+		throw new Error("Unexpected project or run page");
 	return page;
 }
 
@@ -770,6 +781,7 @@ export async function getBaselineMetrics(
 		!Array.isArray(definitions) ||
 		definitions.length < 1 ||
 		definitions.length > 16 ||
+		!definitions.every(validDefinition) ||
 		new Set(definitions.map((d) => d.name)).size !== definitions.length
 	)
 		throw new Error("Invalid baseline");
@@ -778,7 +790,7 @@ export async function getBaselineMetrics(
 
 export async function compareExternalRuns(
 	projectId: string,
-	input: Selection & { view: "summary" },
+	input: ComparisonRequest,
 	signal: AbortSignal,
 ) {
 	const query = new URLSearchParams({ project_id: projectId });

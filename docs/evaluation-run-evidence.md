@@ -18,7 +18,7 @@ The [Scores API](api-scores.md) attaches an external score to an existing Trace 
 
 ## Comparison rules
 
-These rules apply to managed Runs. [External arm comparisons](external-evaluation-results.md#compare-sealed-arms) use sealed, client-reported trials and a separate optional metric declaration. They do not affect managed Run results or gates.
+These rules apply to managed Runs. [Evaluations → External → Compare](external-evaluation-results.md#compare-in-glasshouse) uses sealed, client-reported trials and a separate optional metric declaration. Inspecting a comparison, earlier attempt or live Observation does not affect managed Run results or gates.
 
 `POST /v1/evaluation-runs/compare?project_id=...` with two distinct Run IDs reports every pinned difference. Target changes are explicit and are allowed for baseline/candidate comparison. The immutable Definition Version and Dataset Version content hashes, evaluator contract, execution defaults, sample identity, and thresholds must match. Legacy or unsupported evaluator contracts are not comparable.
 

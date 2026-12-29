@@ -5,7 +5,7 @@
 > Glasshouse is designed to make agent behavior visible, inspectable, and testable.
 
 - **Evaluations → Managed** runs a pinned Evaluation against a Dataset version.
-- **Evaluations → External** shows [results reported by your own runner](docs/external-evaluation-results.md). Inspect coverage, pinned versions, retries, typed scores and available traces in the active Project. The [API example](docs/external-evaluation-results.md#report-a-synthetic-result-on-loopback) also compares sealed arms and explains missing evidence. Recording status is not a release verdict.
+- **Evaluations → External → Compare** compares a sealed baseline arm with one to four candidates in the active Project. Check coverage and compatibility before reading a delta, then inspect individual trials, attempts and available traces. These are [client-reported results](docs/external-evaluation-results.md), not a release verdict.
 
 **Local dev stack:** PostgreSQL 18.6 + ClickHouse 26.10.2.103 + [Valkey 9.1.3](https://valkey.io) (open-source Redis fork) + Hono + React dashboard, behind `make dev`.
 
@@ -50,7 +50,9 @@ User message
 
 The LLM call is maybe 30% of the actual behavior. The other 70% is routing, tools, prompts, guardrails, and business logic — all of which change independently and can regress independently.
 
-Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. To report a run with planned trials and attempts, use the separate [external results API](docs/external-evaluation-results.md). Trace links are optional there. External run comparisons remain on the [roadmap](docs/02-roadmap.md).
+Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. To report a run with planned trials and attempts, use the separate [external results API](docs/external-evaluation-results.md). Trace links are optional there.
+
+Try the [synthetic loopback example](docs/external-evaluation-results.md#report-a-synthetic-result-on-loopback) in a disposable Project. In **Evaluations → External → Compare**, select the same `atlas-v1` run for both sides, `control` as baseline, `variant` as candidate and `exact` as metric. Choose **Compare** and follow `basic` → `case-1` → trial 0. The baseline measured `false`; the candidate is missing. The partial seal does not support a headline.
 
 ## Planned P4/P5 agent-platform vision (not current behavior)
 
@@ -223,6 +225,7 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:5173/observability | Trace, observation, and log lists (auth-gated) |
 | http://localhost:5173/observability/traces/:id | Trace detail with observation tree (auth-gated) |
 | http://localhost:5173/evaluations/external | Read-only external runs and trial evidence for the selected Project |
+| http://localhost:5173/evaluations/external/compare | [Compare sealed arms](docs/external-evaluation-results.md#compare-in-glasshouse) without launching a run |
 | http://localhost:3000/v1/traces | OTLP HTTP/JSON trace ingest (POST; auth-gated) and product trace list (GET) |
 | http://localhost:3000/v1/logs | OTLP HTTP JSON/protobuf log ingest (POST; auth-gated) and typed product log list (GET) |
 | http://localhost:3000/v1/external-evaluation-runs | [External evaluation results API](docs/external-evaluation-results.md): record and inspect Project-scoped, client-reported attempts and seals (`project_id` required); no managed execution or approval |

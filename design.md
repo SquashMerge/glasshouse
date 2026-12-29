@@ -99,6 +99,8 @@ Primary buttons use amber fill, ink text, an 8 px radius, a 14/20 px label, and 
 
 Forms use persistent visible labels; placeholders are examples, not labels. Explain errors beside the affected field. Maintain visible keyboard focus, starting with a 2 px lavender ring and 3 px offset on dark surfaces. Reuse existing accessible dialogs, menus, selects, and validation components.
 
+For repeated run and arm selectors, give each control a persistent, unique visible label (for example, “Candidate 2 arm”) with an 8 px gap above its control. Align related controls in the same row on desktop; stack the label/control pairs in reading order on phones. Keep selection and seal status legible across picker pages. Place whole-arm coverage and compatibility before changes, and contain wide drill-down tables in named, keyboard-scrollable regions.
+
 ### Cards and technical data
 
 Use cards to group related information, not to wrap every sentence. Use semantic tables for comparable records, label units, and align numeric values. Render paths and IDs in monospace; if shortened, provide an accessible way to reveal or copy the full value.

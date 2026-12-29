@@ -9,6 +9,11 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthRevalidationContext } from "../../src/components/AuthGate";
 import { ExternalComparisonPage } from "../../src/routes/external-comparison";
+import {
+	ComparisonPages,
+	firstPage,
+} from "../../src/routes/external-comparison-pages";
+import { AttemptResult } from "../../src/routes/external-trial";
 
 const session = { actor_id: "first", organization_id: "org" };
 const project = "11111111-1111-4111-8111-111111111111";
@@ -136,5 +141,81 @@ it.each(["actor", "organization", "project", "suspension"])(
 		view.rerender(draw(client, boundary === "suspension"));
 		expect(init!.signal!.aborted).toBe(true);
 		expect(screen.queryByDisplayValue("base")).not.toBeInTheDocument();
+	},
+);
+
+it.each([403, 404])(
+	"does not disclose denial details for %i",
+	async (status) => {
+		fetchMock.mockResolvedValueOnce(
+			Response.json({ message: "internal detail" }, { status }),
+		);
+		render(draw(new QueryClient()));
+		await choose();
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Evidence unavailable in this project.",
+		);
+		expect(screen.queryByText(/internal detail/)).toBeNull();
+		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+	},
+);
+
+it("bounds cursor memory while preserving a path to the first page", () => {
+	const change = vi.fn();
+	const cursors = Array.from({ length: 64 }, (_, i) => `cursor${i}`);
+	const view = render(
+		<ComparisonPages
+			label="items"
+			loading={false}
+			trail={{ page: 65, cursors }}
+			next="cursor64"
+			change={change}
+		/>,
+	);
+	fireEvent.click(screen.getByRole("button", { name: "Next items" }));
+	const trail = change.mock.calls[0]![0];
+	expect(trail).toEqual({
+		page: 66,
+		cursors: [...cursors.slice(1), "cursor64"],
+	});
+	view.rerender(
+		<ComparisonPages
+			label="items"
+			loading={false}
+			trail={trail}
+			next="cursor22"
+			change={change}
+		/>,
+	);
+	expect(screen.getByRole("button", { name: "Next items" })).toBeDisabled();
+	fireEvent.click(screen.getByRole("button", { name: "First page" }));
+	expect(change).toHaveBeenLastCalledWith(firstPage);
+});
+
+it.each([0, 1234567890123456, "not-a-child", "0000000000000000"])(
+	"keeps measurements but refuses a malformed observation %s",
+	(observation) => {
+		render(
+			<AttemptResult
+				attempt={{
+					arm: "control",
+					item_key: "a",
+					trial_index: 0,
+					attempt_index: 0,
+					id: "a",
+					reported_by_actor_id: "actor",
+					batch_id: "b",
+					received_at: "",
+					outcome: "measured",
+					scores: [{ name: "match", type: "boolean", value: false }],
+					trace: {
+						trace_id: "1234567890abcdef1234567890abcdef",
+						observation_id: observation as string,
+					},
+				}}
+			/>,
+		);
+		expect(screen.getByText("false")).toBeInTheDocument();
+		expect(screen.getByText("No trace available")).toBeInTheDocument();
 	},
 );

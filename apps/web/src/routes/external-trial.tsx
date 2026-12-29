@@ -8,14 +8,25 @@ const outcomes = {
 	unavailable: "Unavailable",
 	excluded: "Excluded",
 };
-function AttemptResult({
+export function AttemptResult({
 	attempt,
 	summary = false,
+	onNavigate,
 }: {
 	attempt?: ExternalAttempt;
 	summary?: boolean;
+	onNavigate?: () => void;
 }) {
-	const trace = attempt?.trace;
+	const ref = attempt?.trace;
+	const trace =
+		ref &&
+		typeof ref.trace_id === "string" &&
+		/^(?!0{32}$)[a-f0-9]{32}$/.test(ref.trace_id) &&
+		(ref.observation_id === undefined ||
+			(typeof ref.observation_id === "string" &&
+				/^(?!0{16}$)[a-f0-9]{16}$/.test(ref.observation_id)))
+			? ref
+			: null;
 	return (
 		<>
 			<div>
@@ -63,9 +74,12 @@ function AttemptResult({
 					className="w-fit rounded-sm text-link underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
 					to="/observability/traces/$id"
 					params={{ id: trace.trace_id }}
+					onClick={onNavigate}
 					search={trace.observation_id ? { span: trace.observation_id } : {}}
 				>
-					Open trace
+					{onNavigate && trace.observation_id
+						? "Open Observation"
+						: "Open trace"}
 				</Link>
 			) : (
 				<span className="text-muted-foreground">No trace available</span>

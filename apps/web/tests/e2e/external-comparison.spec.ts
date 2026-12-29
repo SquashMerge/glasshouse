@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { controls, seedComparison } from "../fixtures/external-comparison";
 import {
 	seedExternalResults,
 	externalPath,
@@ -48,3 +49,349 @@ test("sealed detail leads to explicit comparison, never the newest arm", async (
 	).toHaveCount(1);
 	expect(requests).toEqual([externalPath]);
 });
+
+async function fits(page: Page) {
+	const main = page.getByRole("main");
+	await expect
+		.poll(() => main.evaluate((el) => el.scrollWidth - el.clientWidth))
+		.toBe(0);
+	expect(
+		await page.evaluate(
+			() => document.documentElement.scrollWidth - innerWidth,
+		),
+	).toBe(0);
+}
+const comparePath = `${externalPath}/compare`;
+test("ordered cross-page comparison retains counterpart cells, exact attempts and Back focus", async ({
+	page,
+	request,
+}) => {
+	test.setTimeout(60000);
+	const project = await loginAndSelectE2eProject(page);
+	const { matched, partial, shifted, trace_id, root, observation_id } =
+		await seedComparison(request, project.id);
+	const { main, field, button, side } = controls(page);
+	const reads: string[] = [],
+		unexpected: string[] = [];
+	const queries: {
+		view: string;
+		cursor?: string;
+		target?: { attempt_index: number };
+		candidates: { arm: string }[];
+	}[] = [];
+	page.on("request", (req) => {
+		const url = new URL(req.url());
+		if (!url.pathname.startsWith("/v1/")) return;
+		if (req.method() !== "GET" && url.pathname !== comparePath)
+			unexpected.push(url.pathname);
+		if (
+			/^\/v1\/(evaluations|datasets|experiments|evaluation-runs)(\/|$)/.test(
+				url.pathname,
+			) &&
+			new URL(page.url()).pathname.startsWith("/evaluations/external")
+		)
+			unexpected.push(url.pathname);
+		if (!url.pathname.startsWith(externalPath)) return;
+		if (url.searchParams.get("project_id") !== project.id)
+			unexpected.push("project");
+		if (url.pathname === comparePath) queries.push(req.postDataJSON());
+		else reads.push(url.pathname);
+	});
+	await page.goto("/evaluations/external");
+	await expect(
+		main.locator(`a[href="/evaluations/external/${matched}"]`),
+	).toBeVisible();
+	await main.getByRole("link", { name: "Compare", exact: true }).press("Enter");
+	await field("Baseline run").focus();
+	await page.keyboard.press("ArrowDown");
+	await expect(field("Baseline run")).toHaveValue(matched);
+	await page.keyboard.press("Tab");
+	await expect(field("Baseline arm")).toBeFocused();
+	await page.keyboard.press("ArrowDown");
+	await expect(field("Baseline arm")).toHaveValue("control");
+	await side("Candidate 1", matched, "compact");
+	await button("Add candidate").press("Enter");
+	await side("Candidate 2", partial, "pilot");
+	await field("Metric").selectOption("exact");
+	await button("Next runs").press("Enter");
+	await button("Add candidate").click();
+	await side("Candidate 3", shifted, "rerouted");
+	await expect(field("Candidate 1 arm")).toHaveValue("compact");
+	await expect(field("Metric")).toHaveValue("exact");
+	expect(queries).toHaveLength(0);
+	expect(reads).toEqual([
+		externalPath,
+		externalPath,
+		`${externalPath}/${matched}`,
+		externalPath,
+	]);
+	await button("Compare").press("Enter");
+	await expect(main.getByText(/percentage points/)).toHaveCount(1);
+	expect(queries).toHaveLength(1);
+	expect(queries[0]!.candidates.map((s) => s.arm)).toEqual([
+		"compact",
+		"pilot",
+		"rerouted",
+	]);
+	await expect(main.getByText("No headline", { exact: true })).toHaveCount(2);
+	await expect(main.getByText(/incompatible/i).first()).toBeVisible();
+	const coverage = main.getByRole("table", { name: "Whole-arm coverage" });
+	const stable = await coverage.innerText();
+	await button("Next categories").click();
+	await expect(button("Items in warehouse")).toBeVisible();
+	await button("Previous categories").click();
+	await button("Items in orders").click();
+	await button("Next items").click();
+	await expect(
+		button("Trials for replacement-with-an-extended-reference-label"),
+	).toBeVisible();
+	await button("Previous items").click();
+	await expect(
+		main.getByRole("row").filter({ hasText: "lookup" }),
+	).toContainText("Unplanned");
+	await button("Trials for address").click();
+	await button("Next trials").click();
+	await expect(button("Attempts for Baseline, address, trial 6")).toBeVisible();
+	await button("Previous trials").click();
+	const trials = main.getByRole("table", { name: "Trials" });
+	await expect(trials).toContainText("dispatch");
+	expect(await coverage.innerText()).toBe(stable);
+	for (const width of [1024, 375, 320]) {
+		await page.setViewportSize({ width, height: 812 });
+		await fits(page);
+	}
+	await expect(
+		main.getByRole("region", { name: "Comparison rows" }),
+	).toBeVisible();
+	for (const text of [
+		"false",
+		"Missing",
+		"Unavailable",
+		"Excluded",
+		"Failed",
+		"Metric omitted",
+	])
+		await expect(trials).toContainText(text);
+	await expect(
+		button("Attempts for Candidate 3, address, trial 0"),
+	).toBeVisible();
+	await button("Attempts for Baseline, address, trial 0").press("Enter");
+	await button("Attempt 0 · Earlier").click();
+	await expect(main.getByText("No trace available")).toBeVisible();
+	await fits(page);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	expect(queries.at(-1)?.target?.attempt_index).toBe(0);
+	await button("Attempt 3 · Latest").press("Enter");
+	const jump = main.getByRole("link", { name: "Open Observation" });
+	await expect(jump).toBeVisible();
+	expect(queries.at(-1)?.target?.attempt_index).toBe(3);
+	const comparisonUrl = page.url();
+	expect(new URL(comparisonUrl).search).toBe("");
+	await jump.press("Enter");
+	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
+	const inspector = page.getByTestId("observation-detail");
+	await expect(inspector).not.toHaveAttribute(
+		"data-observation-id",
+		observation_id,
+	);
+	const load = button("Load remaining observations");
+	await expect(load).toBeVisible();
+	for (let i = 0; i < 3 && (await load.isVisible()); i++) {
+		const response = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === `/v1/traces/${trace_id}`,
+		);
+		await load.click();
+		const res = await response;
+		expect(res.ok()).toBe(true);
+		expect(new URL(res.url()).searchParams.get("project_id")).toBe(project.id);
+		if (!(await res.json()).next_cursor) break;
+		await expect(load).toBeEnabled();
+	}
+	await expect(inspector).toHaveAttribute(
+		"data-observation-id",
+		observation_id,
+	);
+	await main
+		.getByRole("treeitem", { level: 1 })
+		.getByText("synthetic-dispatch", { exact: true })
+		.click();
+	await expect(inspector).toHaveAttribute("data-observation-id", root);
+	await page.goBack();
+	await expect(page).toHaveURL(comparisonUrl);
+	await expect(jump).toBeFocused();
+	const beforeReturn = queries.length;
+	await page.goForward();
+	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
+	await page.goBack();
+	await expect(jump).toBeFocused();
+	expect(queries).toHaveLength(beforeReturn + 1);
+	expect(queries.at(-1)?.target?.attempt_index).toBe(3);
+	expect(
+		await page.evaluate(() => JSON.stringify(history.state)),
+	).not.toContain(trace_id);
+	await button("Trials").click();
+	await button("Attempts for Candidate 1, address, trial 0").click();
+	await expect(main.getByText("No trace available")).toBeVisible();
+	await expect(jump).toHaveCount(0);
+	await button("Edit selection").click();
+	await expect(field("Candidate 3 arm")).toHaveValue("rerouted");
+	await field("Metric").selectOption("latency");
+	await button("Compare").click();
+	await expect(main).toContainText("Available-sample median ratio");
+	await expect(main).toContainText("−18 ms");
+	await expect(main.getByText(/Available-sample median ratio/)).toHaveCount(1);
+	await button("Items in orders").click();
+	await button("Trials for address").click();
+	await expect(
+		main
+			.getByRole("table", { name: "Trials" })
+			.getByText("0 ms", { exact: true }),
+	).toHaveCount(4);
+	await button("Attempts for Baseline, address, trial 1").click();
+	const trace = main.getByRole("link", { name: "Open trace" });
+	await expect(trace).toHaveAttribute(
+		"href",
+		`/observability/traces/${trace_id}`,
+	);
+	await trace.press("Enter");
+	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
+	await page.goBack();
+	await expect(trace).toBeFocused();
+	for (const view of ["categories", "items", "trials"])
+		expect(queries.some((q) => q.view === view && q.cursor)).toBe(true);
+	expect(unexpected).toEqual([]);
+});
+
+test("retry restores keyboard focus, supports four candidates and keeps unordered metrics descriptive", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const { matched, partial, shifted } = await seedComparison(
+		request,
+		project.id,
+	);
+	const { field, button, main, side } = controls(page);
+	await page.goto("/evaluations/external/compare");
+	await side("Baseline", matched, "control");
+	await side("Candidate 1", matched, "offline");
+	await field("Metric").selectOption("queue");
+	await button("Add candidate").press("Enter");
+	await expect(field("Candidate 2 run")).toBeFocused();
+	await side("Candidate 2", matched, "compact");
+	await button("Add candidate").click();
+	await side("Candidate 3", partial, "pilot");
+	await button("Next runs").click();
+	await button("Add candidate").click();
+	await side("Candidate 4", shifted, "rerouted");
+	await expect(button("Add candidate")).toBeDisabled();
+	await page.route(
+		(url) => url.pathname === comparePath,
+		(route) => route.abort(),
+		{ times: 1 },
+	);
+	await button("Compare").press("Enter");
+	await expect(main.getByRole("alert")).toHaveText(
+		"Could not load external results.",
+	);
+	await button("Retry").press("Enter");
+	await expect(main.getByText("No headline", { exact: true })).toHaveCount(4);
+	await expect(
+		main.getByRole("table", { name: "Whole-arm coverage" }),
+	).toContainText("care:");
+	await expect(main).not.toContainText(
+		/median ratio|percentage points|improved|regressed/,
+	);
+	await button("Edit selection").click();
+	await expect(field("Baseline run")).toBeFocused();
+	await expect(main.getByRole("table")).toHaveCount(0);
+	await button("Remove Candidate 2").press("Enter");
+	await expect(field("Candidate 2 run")).toBeFocused();
+	await expect(field("Candidate 2 arm")).toHaveValue("pilot");
+});
+
+test("trace-free arms show the available ratio without turning an omitted score into a delta", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const { matched } = await seedComparison(request, project.id);
+	const { field, button, main, side } = controls(page);
+	await page.goto("/evaluations/external/compare");
+	await side("Baseline", matched, "compact");
+	await side("Candidate 1", matched, "offline");
+	await field("Metric").selectOption("latency");
+	await button("Compare").press("Enter");
+	await expect(main).toContainText("Available-sample median ratio");
+	await expect(main).toContainText("No headline");
+	await expect(main).toContainText("Omitted scores");
+	await expect(main).not.toContainText(/improved|regressed/);
+	await button("Items in orders").click();
+	await button("Trials for address").click();
+	await expect(main.getByText("Metric omitted")).toBeVisible();
+	await button("Attempts for Candidate 1, address, trial 0").click();
+	await expect(main.getByText("No trace available")).toBeVisible();
+	await expect(main.locator('a[href*="/observability/"]')).toHaveCount(0);
+	await expect(main.getByText("0 ms", { exact: true })).toBeVisible();
+	await expect(main).toContainText(`Run ${matched} · Arm offline`);
+});
+
+for (const boundary of ["Project", "suspension"]) {
+	test(`a delayed comparison cannot cross ${boundary}`, async ({
+		page,
+		request,
+	}) => {
+		const project = await loginAndSelectE2eProject(page);
+		const { matched } = await seedComparison(request, project.id);
+		const { field, button, main, side } = controls(page);
+		await page.goto("/evaluations/external/compare");
+		await side("Baseline", matched, "control");
+		await side("Candidate 1", matched, "offline");
+		await field("Metric").selectOption("exact");
+		await page.setViewportSize({ width: 320, height: 812 });
+		await fits(page);
+		await page.setViewportSize({ width: 1440, height: 900 });
+		let ready!: () => void, release!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			ready = resolve;
+		});
+		const hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let count = 0;
+		await page.route(
+			(url) => url.pathname === comparePath,
+			async (route) => {
+				count++;
+				const response = await route.fetch();
+				expect(response.ok()).toBe(true);
+				ready();
+				await hold;
+				await route.fulfill({ response });
+			},
+		);
+		await button("Compare").click();
+		await pending;
+		try {
+			if (boundary === "Project") {
+				await selectProject(page, "E2E Other Project", "e2e-other-project");
+				await expect(main.getByText("No external runs yet")).toBeVisible();
+			} else {
+				const session = page.waitForResponse(
+					(r) => new URL(r.url()).pathname === "/v1/auth/session",
+				);
+				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+				expect((await session).ok()).toBe(true);
+				await expect(field("Baseline run")).toHaveValue("");
+			}
+		} finally {
+			release();
+		}
+		await page.unrouteAll({ behavior: "wait" });
+		expect(count).toBe(1);
+		await expect(main).not.toContainText("both supplied");
+		await expect(main).not.toContainText("percentage points");
+		await page.setViewportSize({ width: 320, height: 812 });
+		await fits(page);
+	});
+}
