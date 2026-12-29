@@ -338,6 +338,21 @@ test("exact bytes include LF; a single byte over returns the complete prefix, un
 	).toThrow("RECORD_TOO_LARGE");
 });
 
+test("rejects a malformed fetched trial after the first withheld trial", () => {
+	const fixture = legacy();
+	fixture.trials[2] = { position: 3, attempts: [] };
+	const writer = openExternalExport(request, source(fixture));
+	const cursor = trialStart(writer);
+	const first = writer.page({ cursor, limit: 1 });
+	expect(first.next_cursor).not.toBeNull();
+	expect(
+		writer.page({ cursor, limit: 2, byteLimit: first.bytes.length }),
+	).toEqual(first);
+	expect(() =>
+		writer.page({ cursor, limit: 3, byteLimit: first.bytes.length }),
+	).toThrow("INVALID_ATTEMPT");
+});
+
 test("canonical continuation rejects mixed history, project, organization, run, revision, phase, offset, trailing bytes and alternate encodings", () => {
 	const w = openExternalExport(request, source(legacy()));
 	const cursor = trialStart(w);

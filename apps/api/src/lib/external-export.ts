@@ -557,22 +557,35 @@ function prepare(expected: Expected, source: ExportSource) {
 				: [];
 		const chunks: Buffer[] = [];
 		let total = 0,
-			next = offset;
+			next = offset,
+			fitting = true;
 		for (let i = 0; i < size; i++) {
+			const ordinal = offset + i;
 			const fields =
 				phase === "trial"
-					? trialFields(m, plan.at(next), rows[i]!)
+					? trialFields(m, plan.at(ordinal), rows[i]!)
 					: phase === "item"
 						? {
-								item_key: m.items[next]!.item_key,
-								category: m.items[next]!.category,
+								item_key: m.items[ordinal]!.item_key,
+								category: m.items[ordinal]!.category,
 							}
-						: definitions[next]!;
-			const bytes = line({ kind: phase, ...common, offset: next, ...fields });
+						: definitions[ordinal]!;
+			// Validate the whole fetched trial window, but emit only a fitting prefix.
+			if (!fitting) continue;
+			const bytes = line({
+				kind: phase,
+				...common,
+				offset: ordinal,
+				...fields,
+			});
 			// The trailer travels with the final trial; there is no terminal cursor.
-			const last = phase === "trial" && next + 1 === planned;
+			const last = phase === "trial" && ordinal + 1 === planned;
 			const cost = bytes.length + (last ? end.length : 0);
-			if (total + cost > byteLimit) break;
+			if (total + cost > byteLimit) {
+				if (phase !== "trial") break;
+				fitting = false;
+				continue;
+			}
 			chunks.push(bytes);
 			if (last) chunks.push(end);
 			total += cost;
