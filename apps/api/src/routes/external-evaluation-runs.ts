@@ -26,6 +26,11 @@ import {
 	sealExternal,
 } from "../schemas/external-evaluation-runs.js";
 import { externalHistory, historyQuery } from "../schemas/external-history.js";
+import {
+	externalRevisionStatus,
+	revisionIndeterminate,
+	revisionStatusQuery,
+} from "../schemas/external-revision-status.js";
 import { trustedTenant } from "../tenancy.js";
 
 const root = "/v1/external-evaluation-runs";
@@ -75,6 +80,8 @@ function handle<Body = never>(
 			const query = new URL(c.req.url).searchParams;
 			const header = c.req.header("x-glasshouse-project-id");
 			if (
+				(op.kind === "revision-status" &&
+					c.req.header("idempotency-key") !== undefined) ||
 				(header !== undefined && header.toLowerCase() !== page.project_id) ||
 				query.size !== new Set(query.keys()).size
 			)
@@ -97,6 +104,11 @@ function handle<Body = never>(
 				!result.replayed;
 			return c.json(result, created ? 201 : 200);
 		} catch (cause) {
+			if (
+				op.kind === "revision-status" &&
+				(cause as { code?: string })?.code === "57014"
+			)
+				return c.json({ status: "indeterminate", retryable: true }, 503);
 			const status =
 				cause instanceof EvidenceError
 					? cause.status
@@ -181,6 +193,37 @@ export const externalEvaluationRoutes = [
 		}),
 		handle<z.infer<typeof historyQuery>>((c) => ({
 			kind: "history",
+			input: c.req.valid("json"),
+		})),
+	],
+	[
+		createRoute({
+			method: "post",
+			path: `${root}/revision-status`,
+			tags,
+			operationId: "readExternalRevisionStatus",
+			summary:
+				"Read the latest started exact declared arm build, not a test verdict",
+			request: {
+				query: externalScope,
+				body: { required: true, content: content(revisionStatusQuery) },
+			},
+			responses: {
+				200: response(
+					"Retained client-reported recording state at lookup time",
+					externalRevisionStatus,
+				),
+				...errors,
+				403: response("Origin or CSRF failure"),
+				413: response("Request exceeds the byte limit"),
+				503: response(
+					"Lookup cancelled; retry for a new observation",
+					revisionIndeterminate,
+				),
+			},
+		}),
+		handle<z.infer<typeof revisionStatusQuery>>((c) => ({
+			kind: "revision-status",
 			input: c.req.valid("json"),
 		})),
 	],

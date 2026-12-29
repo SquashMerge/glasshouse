@@ -93,7 +93,8 @@ function projectOperationForRequest(
 	if (
 		method === "POST" &&
 		(path === "/v1/external-evaluation-runs/compare" ||
-			path === "/v1/external-evaluation-runs/history")
+			path === "/v1/external-evaluation-runs/history" ||
+			path === "/v1/external-evaluation-runs/revision-status")
 	)
 		return "product_read";
 	if (isExternalEvidence(path))

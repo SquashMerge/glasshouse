@@ -1737,6 +1737,9 @@ BEGIN
     IF following IS NULL OR following IS DISTINCT FROM older THEN
         RAISE EXCEPTION 'External history skipped the tied seal';
     END IF;
+    IF EXISTS (SELECT FROM external_evaluation_revision_keys WHERE organization_id=org AND project_id=p) THEN
+        RAISE EXCEPTION 'Undeclared seals gained speculative revision keys';
+    END IF;
 END
 $$;
 ROLLBACK;

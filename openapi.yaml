@@ -8406,6 +8406,261 @@ components:
         - protocol
         - arms
       type: object
+    ExternalRevisionIndeterminate:
+      additionalProperties: false
+      properties:
+        retryable:
+          enum:
+            - true
+          type: boolean
+        status:
+          enum:
+            - indeterminate
+          type: string
+      required:
+        - status
+        - retryable
+      type: object
+    ExternalRevisionStatus:
+      oneOf:
+        - additionalProperties: false
+          properties:
+            project_id:
+              format: uuid
+              type: string
+            run:
+              type: 'null'
+            selector:
+              additionalProperties: false
+              properties:
+                arm:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                build:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                scenario:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                suite:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+              required:
+                - suite
+                - scenario
+                - arm
+                - build
+              type: object
+            source:
+              enum:
+                - client_reported
+              type: string
+            status:
+              enum:
+                - no_match
+              type: string
+            version:
+              enum:
+                - revision-status.v1
+              type: string
+          required:
+            - version
+            - project_id
+            - source
+            - selector
+            - status
+            - run
+          type: object
+        - additionalProperties: false
+          properties:
+            project_id:
+              format: uuid
+              type: string
+            run:
+              additionalProperties: false
+              properties:
+                arm_planned:
+                  type: boolean
+                created_at:
+                  format: date-time
+                  type: string
+                run_id:
+                  format: uuid
+                  type: string
+                sealed_at:
+                  type: 'null'
+              required:
+                - run_id
+                - created_at
+                - arm_planned
+                - sealed_at
+              type: object
+            selector:
+              additionalProperties: false
+              properties:
+                arm:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                build:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                scenario:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                suite:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+              required:
+                - suite
+                - scenario
+                - arm
+                - build
+              type: object
+            source:
+              enum:
+                - client_reported
+              type: string
+            status:
+              enum:
+                - uploading
+              type: string
+            version:
+              enum:
+                - revision-status.v1
+              type: string
+          required:
+            - version
+            - project_id
+            - source
+            - selector
+            - status
+            - run
+          type: object
+        - additionalProperties: false
+          properties:
+            project_id:
+              format: uuid
+              type: string
+            run:
+              additionalProperties: false
+              properties:
+                arm_planned:
+                  type: boolean
+                created_at:
+                  format: date-time
+                  type: string
+                run_id:
+                  format: uuid
+                  type: string
+                sealed_at:
+                  format: date-time
+                  type: string
+              required:
+                - run_id
+                - created_at
+                - arm_planned
+                - sealed_at
+              type: object
+            selector:
+              additionalProperties: false
+              properties:
+                arm:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                build:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                scenario:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+                suite:
+                  description: Opaque public label only; never send secrets, content or content digests.
+                  maxLength: 48
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+                  type: string
+              required:
+                - suite
+                - scenario
+                - arm
+                - build
+              type: object
+            source:
+              enum:
+                - client_reported
+              type: string
+            status:
+              enum:
+                - sealed_partial
+                - sealed_complete
+              type: string
+            version:
+              enum:
+                - revision-status.v1
+              type: string
+          required:
+            - version
+            - project_id
+            - source
+            - selector
+            - status
+            - run
+          type: object
+    ExternalRevisionStatusQuery:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scenario:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        suite:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - suite
+        - scenario
+        - arm
+        - build
+      type: object
     ExternalRun:
       additionalProperties: false
       properties:
@@ -17541,6 +17796,78 @@ paths:
           sessionCookie: []
         - basicAuth: []
       summary: Read advisory history for one named arm across retained seals
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/revision-status:
+    post:
+      operationId: readExternalRevisionStatus
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalRevisionStatusQuery'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRevisionStatus'
+          description: Retained client-reported recording state at lookup time
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF failure
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request exceeds the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRevisionIndeterminate'
+          description: Lookup cancelled; retry for a new observation
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Read the latest started exact declared arm build, not a test verdict
       tags:
         - external-evaluation-runs
   /v1/external-evaluation-runs/{id}:

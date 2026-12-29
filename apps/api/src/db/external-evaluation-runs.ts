@@ -34,8 +34,13 @@ import {
 	type HistoryQuery,
 	externalHistory,
 } from "../schemas/external-history.js";
+import type {
+	ExternalRevisionStatus,
+	RevisionStatusQuery,
+} from "../schemas/external-revision-status.js";
 import { ch } from "./clickhouse.js";
 import { loadHistoryCells, sealWindow } from "./external-history.js";
+import { readRevisionStatus } from "./external-revision-status.js";
 import {
 	lockActiveAuthorizedProject,
 	projectAuthorization,
@@ -46,6 +51,7 @@ export type ExternalOperation =
 	| { kind: "list" }
 	| { kind: "compare"; input: CompareExternal }
 	| { kind: "history"; input: HistoryQuery }
+	| { kind: "revision-status"; input: RevisionStatusQuery }
 	| { kind: "detail" | "trials"; id: string }
 	| { kind: "create"; key: string; input: CreateExternal }
 	| { kind: "append"; key: string; id: string; attempts: Attempt[] }
@@ -670,6 +676,7 @@ async function history(
 type EvidenceResult =
 	| ExternalComparison
 	| ExternalHistory
+	| ExternalRevisionStatus
 	| Run
 	| z.infer<typeof externalRuns>
 	| z.infer<typeof externalTrials>
@@ -707,6 +714,8 @@ export async function externalEvidence(
 			if (op.kind === "compare") return compare(db, scope, op.input);
 			if (op.kind === "history")
 				return history(db, scope, auth.actor_id, op.input);
+			if (op.kind === "revision-status")
+				return readRevisionStatus(db, scope, op.input);
 			if (op.kind === "create")
 				return create(db, scope, auth.actor_id, op.key, op.input);
 			const run = await detail(db, scope, op.id);

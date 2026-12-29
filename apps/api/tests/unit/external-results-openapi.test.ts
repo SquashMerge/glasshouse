@@ -56,7 +56,7 @@ async function document() {
 	return (await openapiApp.request("/openapi.json")).json() as Promise<{
 		components: { schemas: Record<string, object> };
 		paths: Record<
-			`/v1/external-evaluation-runs/${"compare" | "history"}`,
+			`/v1/external-evaluation-runs/${"compare" | "history" | "revision-status"}`,
 			{
 				post: {
 					operationId: string;
@@ -68,6 +68,95 @@ async function document() {
 		>;
 	}>;
 }
+
+test("external revision status OpenAPI separates absence, recording and indeterminate", async () => {
+	const doc = await document();
+	const path = doc.paths["/v1/external-evaluation-runs/revision-status"];
+	expect(Object.keys(path)).toEqual(["post"]);
+	const op = path.post;
+	expect(op.operationId).toBe("readExternalRevisionStatus");
+	expect(op.parameters).toMatchObject([
+		{ name: "project_id", in: "query", required: true },
+	]);
+	expect(op.parameters).toHaveLength(1);
+	expect(op.requestBody).toMatchObject({ required: true });
+	expect(Object.keys(op.responses)).toEqual([
+		"200",
+		"400",
+		"401",
+		"403",
+		"404",
+		"413",
+		"500",
+		"503",
+	]);
+	for (const code of [400, 401, 403, 404, 413, 500])
+		expect(op.responses[code]!.content["application/json"].schema.$ref).toBe(
+			"#/components/schemas/ErrorEnvelope",
+		);
+	const validate = (body: typeof op.requestBody) =>
+		new Ajv2020({ strict: false, validateFormats: false }).compile({
+			...body.content["application/json"].schema,
+			components: doc.components,
+		});
+	const request = validate(op.requestBody),
+		response = validate(op.responses[200]!),
+		unavailable = validate(op.responses[503]!);
+	const selector = { suite: "S", scenario: "path", arm: "a", build: "B1" };
+	const version = "revision-status.v1";
+	const query = { version, ...selector };
+	expect(request(query)).toBe(true);
+	for (const key of Object.keys(query))
+		expect(request({ ...query, [key]: undefined })).toBe(false);
+	for (const fields of [
+		{ build: "" },
+		{ arm: "x".repeat(49) },
+		{ version: "history.v1" },
+		{ cursor: "a" },
+		{ metric: "exact" },
+		{ baseline: id },
+		{ project_id: id },
+	])
+		expect(request({ ...query, ...fields })).toBe(false);
+	const common = {
+		version,
+		project_id: id,
+		selector,
+		source: "client_reported",
+	};
+	const recording = {
+		run_id: id,
+		created_at: now,
+		sealed_at: null,
+		arm_planned: false,
+	};
+	const upload = { ...common, status: "uploading", run: recording };
+	expect(response({ ...common, status: "no_match", run: null })).toBe(true);
+	expect(response(upload)).toBe(true);
+	for (const status of ["sealed_partial", "sealed_complete"]) {
+		expect(
+			response({ ...common, status, run: { ...recording, sealed_at: now } }),
+		).toBe(true);
+		expect(response({ ...upload, status })).toBe(false);
+	}
+	for (const fields of [
+		{ status: "no_match" },
+		{ status: "indeterminate" },
+		{ run: null },
+		{ selector: { ...selector, metric: "exact" } },
+		{ run: { ...recording, arm_planned: undefined } },
+		{ run: { ...recording, sealed_at: now } },
+		{ run: { ...recording, reported_by_actor_id: id } },
+		{ manifest },
+		{ attempts: [] },
+		{ is_pass: true },
+	])
+		expect(response({ ...upload, ...fields })).toBe(false);
+	const retry = { status: "indeterminate", retryable: true };
+	expect(unavailable(retry)).toBe(true);
+	expect(unavailable({ ...retry, message: "detail" })).toBe(false);
+	expect(unavailable(upload)).toBe(false);
+});
 
 test("external history OpenAPI closes the read selection and bounded nullable projections", async () => {
 	const doc = await document();
@@ -331,7 +420,26 @@ test("external OpenAPI strictly accepts real manifest, attempt, receipt and null
 		"413",
 		"500",
 	]);
-	expect(methods).toHaveLength(8);
+	const root = "/v1/external-evaluation-runs";
+	expect(
+		external
+			.flatMap(([path, methods]) =>
+				Object.keys(methods as object).map(
+					(method) => `${method} ${path.slice(root.length)}`,
+				),
+			)
+			.sort(),
+	).toEqual([
+		"get ",
+		"get /{id}",
+		"get /{id}/trials",
+		"post ",
+		"post /compare",
+		"post /history",
+		"post /revision-status",
+		"post /{id}/attempts/batch",
+		"post /{id}/seal",
+	]);
 	for (const [method, operation] of methods)
 		expect(operation.security).toEqual([
 			method === "post"

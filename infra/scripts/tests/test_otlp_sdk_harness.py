@@ -177,6 +177,16 @@ if "compose" in args:
                 "external history preserves sparse latest measurements and incompatible revision coverage",
                 "external history follows seal ties through empty windows without build or arm fallback",
                 "external history uses indexed keysets and one bounded batch for 50000 cells",
+                "external revision status enforces fresh projection constraints and guarded cleanup",
+                "external revision status upgrades populated 90067 across queued application inserts and replay",
+                "external revision status returns the exact declared upload",
+                "external revision status derives scoped immutable arm keys on insert",
+                "external revision status matches only one exact declared arm and never infers a build",
+                "external revision status follows fresh retries and seals without claiming an unplanned arm",
+                "external revision status orders by creation and UUID despite reversed seals",
+                "external revision status rejects invalid scope, bearer admission, write keys and nonselectors",
+                "external revision status rolls back a cancelled lookup once and releases the Project",
+                "external revision status seeks one key for exact hits, misses and repeated builds",
                 "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
             ],
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
@@ -588,6 +598,10 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
     def test_missing_external_history_plan_fails_with_all_other_cases_present(self):
         self.assert_comparison_rejected(
             "absent", "external history uses indexed keysets and one bounded batch for 50000 cells")
+
+    def test_missing_external_revision_upgrade_fails_with_all_other_cases_present(self):
+        self.assert_comparison_rejected(
+            "absent", "external revision status upgrades populated 90067 across queued application inserts and replay")
 
     def test_required_regressions_refuse_unproven_owner_or_network_before_execution(self):
         scenarios = ["required_foreign_owner"] + [
