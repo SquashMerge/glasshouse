@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Button } from "../components/ui/button";
 import { compareExternalRuns } from "../lib/api";
@@ -32,6 +32,9 @@ export function Results({
 }) {
 	const { filter, trail } = levels.at(-1)!;
 	const [keepCoverage, setKeepCoverage] = useState(false);
+	// A return from telemetry mounts a new visit. Re-read its evidence before
+	// rendering or focusing a link, even if the departed query has not been GC'd.
+	const visit = useId();
 	const parents = levels.slice(0, -1);
 	const request: ComparisonRequest =
 		filter.view === "evidence"
@@ -41,7 +44,7 @@ export function Results({
 		gcTime: 0,
 		retry: false,
 		staleTime: Infinity,
-		queryKey: [...scope, "compare", request],
+		queryKey: [...scope, "compare", visit, request],
 		queryFn: ({ signal }) => compareExternalRuns(scope[3], request, signal),
 		// Only whole-arm figures survive a page transition within this fixed selection.
 		placeholderData: keepCoverage ? keepPreviousData : undefined,

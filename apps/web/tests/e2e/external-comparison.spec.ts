@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { Comparison } from "../../src/lib/external-comparison";
 import { controls, seedComparison } from "../fixtures/external-comparison";
 import {
 	seedExternalResults,
@@ -288,6 +289,39 @@ test("ordered cross-page comparison retains counterpart cells, exact attempts an
 	await page.goBack();
 	await expect(jump).toBeFocused();
 	expect(queries).toHaveLength(beforeReturn + 1);
+	expect(queries.at(-1)?.target?.attempt_index).toBe(3);
+	await page.goForward();
+	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
+	let releaseRead = () => {};
+	const heldRead = new Promise<void>((resolve) => {
+		releaseRead = resolve;
+	});
+	await page.route(
+		(url) => url.pathname === comparePath,
+		async (route) => {
+			const response = await route.fetch();
+			const json: Comparison = await response.json();
+			expect(
+				json.evidence?.trial.attempts.find((a) => a.attempt_index === 3)?.trace
+					?.trace_id,
+			).toBe(trace_id);
+			// Simulate the live reference expiring before the return is rendered.
+			for (const attempt of json.evidence!.trial.attempts) attempt.trace = null;
+			await heldRead;
+			await route.fulfill({ response, json });
+		},
+		{ times: 1 },
+	);
+	try {
+		await page.goBack();
+		await expect(main.getByText("Loading attempts…")).toBeVisible();
+		await expect(jump).toHaveCount(0);
+	} finally {
+		releaseRead();
+	}
+	await expect(main.getByText("No trace available")).toBeVisible();
+	await expect(jump).toHaveCount(0);
+	expect(queries).toHaveLength(beforeReturn + 2);
 	expect(queries.at(-1)?.target?.attempt_index).toBe(3);
 	expect(
 		await page.evaluate(() => JSON.stringify(history.state)),

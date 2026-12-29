@@ -7,12 +7,15 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import type { Selection } from "../../src/lib/external-comparison";
 import { AuthRevalidationContext } from "../../src/components/AuthGate";
 import { ExternalComparisonPage } from "../../src/routes/external-comparison";
 import {
 	ComparisonPages,
 	firstPage,
 } from "../../src/routes/external-comparison-pages";
+import { Results } from "../../src/routes/external-comparison-results";
 import { AttemptResult } from "../../src/routes/external-trial";
 
 const session = { actor_id: "first", organization_id: "org" };
@@ -30,7 +33,9 @@ vi.mock("../../src/components/ProjectProvider", () => ({
 	useProjectSelection: () => scope,
 }));
 vi.mock("@tanstack/react-router", () => ({
-	Link: () => null,
+	Link: ({ children, to }: { children: ReactNode; to: string }) => (
+		<a href={to}>{children}</a>
+	),
 	useLocation: () => ({ state: {} }),
 }));
 const fetchMock = vi.fn<typeof fetch>();
@@ -180,6 +185,124 @@ it.each([403, 404])(
 		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 	},
 );
+
+it("does not present a cached attempt link during a rapid telemetry return", async () => {
+	const client = new QueryClient();
+	const baseline = { run_id: run.id, arm: "base" };
+	const target = {
+		...baseline,
+		item_key: "a",
+		trial_index: 0,
+		attempt_index: 0,
+	};
+	const comparison: Selection = {
+		version: "comparison.v1",
+		baseline,
+		candidates: [{ run_id: run.id, arm: "new" }],
+		metric: "match",
+	};
+	const side = {
+		...baseline,
+		state: run.state,
+		build: "b1",
+		manifest: detail.manifest,
+		summary: {
+			coverage: {
+				planned: 1,
+				eligible: 1,
+				omitted: 0,
+				missing: 0,
+				excluded: 0,
+				failed: 0,
+				unavailable: 0,
+			},
+			denominator: 1,
+			omitted: 0,
+			distinct_items: 1,
+			rate: 1,
+			true_count: 1,
+		},
+	};
+	const response = (trace: { trace_id: string } | null) =>
+		Response.json({
+			project_id: project,
+			source: "client_reported",
+			view: "evidence",
+			version: comparison.version,
+			metric: comparison.metric,
+			baseline: side,
+			candidates: [
+				{
+					...side,
+					arm: "new",
+					build: "b2",
+					comparison: {
+						compatibility: "strict",
+						reasons: [],
+						both_supplied: 1,
+						paired: 1,
+						shared: 1,
+						baseline_only: 0,
+						candidate_only: 0,
+						delta: null,
+					},
+				},
+			],
+			rows: [],
+			next_cursor: null,
+			evidence: {
+				run_id: run.id,
+				trial: {
+					...target,
+					category: "tasks",
+					latest_attempt_index: 0,
+					attempts: [
+						{
+							...target,
+							id: "attempt",
+							outcome: "measured",
+							scores: [{ name: "match", type: "boolean", value: true }],
+							received_at: run.created_at,
+							trace,
+						},
+					],
+				},
+			},
+		});
+	const first = response({ trace_id: "1234567890abcdef1234567890abcdef" });
+	const pending = Promise.withResolvers<Response>();
+	fetchMock
+		.mockReset()
+		.mockResolvedValueOnce(first)
+		.mockReturnValueOnce(pending.promise);
+	const view = (returning: boolean) => (
+		<QueryClientProvider client={client}>
+			<Results
+				key={String(returning)}
+				scope={["external-runs", "actor", "org", project]}
+				selection={comparison}
+				levels={[{ filter: { view: "evidence", target }, trail: firstPage }]}
+				setLevels={vi.fn()}
+				edit={vi.fn()}
+				remember={vi.fn()}
+				restoreFocus={returning}
+			/>
+		</QueryClientProvider>
+	);
+	const rendered = render(view(false));
+	await screen.findByRole("link", { name: "Open trace" });
+	// Remount synchronously, before the zero-delay garbage collector can run.
+	rendered.rerender(view(true));
+	expect(screen.queryByRole("link", { name: "Open trace" })).toBeNull();
+	expect(screen.getByRole("status")).toHaveTextContent("Loading attempts");
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	pending.resolve(response(null));
+	expect(await screen.findByText("No trace available")).toBeVisible();
+	expect(screen.queryByRole("link", { name: "Open trace" })).toBeNull();
+	expect(document.activeElement).toContainElement(
+		screen.getByText("No trace available"),
+	);
+});
 
 it("bounds cursor memory while preserving a path to the first page", () => {
 	const change = vi.fn();
