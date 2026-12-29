@@ -18,13 +18,23 @@ function label(value: unknown) {
 export function validDefinition(d: Definition) {
 	if (!label(d?.name)) return false;
 	if (d.type === "boolean") return true;
-	if (d.type === "numeric") return d.unit === undefined || label(d.unit);
+	if (d.type === "numeric" && d.unit !== undefined && !label(d.unit))
+		return false;
+	const values = d.allowed_values;
+	if (values === undefined) return d.type === "numeric";
 	return (
-		d.type === "categorical" &&
-		Array.isArray(d.allowed_values) &&
-		d.allowed_values.length > 0 &&
-		d.allowed_values.length <= 32 &&
-		d.allowed_values.every(label)
+		Array.isArray(values) &&
+		values.length > 0 &&
+		values.length <= 32 &&
+		new Set<unknown>(values).size === values.length &&
+		(d.type === "categorical"
+			? values.every(label)
+			: d.type === "numeric" &&
+				values.every(
+					(n) =>
+						Number.isFinite(n) &&
+						(!Number.isInteger(n) || Number.isSafeInteger(n)),
+				))
 	);
 }
 export function validNextCursor(next: string | null, current?: string) {

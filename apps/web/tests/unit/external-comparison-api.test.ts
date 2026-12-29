@@ -139,6 +139,10 @@ it.each([
 	[{ type: "boolean", name: "" }],
 	[{ name: "bad name", type: "boolean" }],
 	[{ name: "x", type: "numeric", unit: 3 }],
+	[{ name: "x", type: "numeric", allowed_values: [false] }],
+	[{ name: "x", type: "numeric", allowed_values: [] }],
+	[{ name: "x", type: "numeric", allowed_values: [1, 1] }],
+	[{ name: "x", type: "categorical", allowed_values: ["a", "a"] }],
 ])("rejects malformed metric %j", async (definition) => {
 	respond({
 		id: "run",

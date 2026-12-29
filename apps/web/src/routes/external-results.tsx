@@ -12,6 +12,7 @@ import { AuthRevalidationContext } from "../components/AuthGate";
 import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
 import { Card } from "../components/ui/card";
+import { PageHeader } from "../components/ui/page-header";
 import {
 	ApiError,
 	type ExternalRunSummary,
@@ -32,6 +33,47 @@ const states = {
 	sealed_partial: ["Sealed partial", LuCircleDashed],
 	sealed_complete: ["Sealed complete", LuArchive],
 } as const;
+
+export function EvaluationsHeader({
+	external = false,
+}: {
+	external?: boolean;
+}) {
+	return (
+		<div className="flex flex-wrap items-center justify-between gap-4">
+			<PageHeader
+				title="Evaluations"
+				description={
+					external ? undefined : "Configured LLM runs against a dataset."
+				}
+			/>
+			<nav
+				aria-label="Evaluation mode"
+				className="inline-flex rounded-lg border bg-card p-1"
+			>
+				{(["Managed", "External"] as const).map((mode) => {
+					const active = external === (mode === "External");
+					return (
+						<Link
+							key={mode}
+							to={mode === "Managed" ? "/evaluations" : "/evaluations/external"}
+							activeOptions={{ exact: true }}
+							aria-current={active ? "page" : undefined}
+							className={buttonVariants({
+								variant: "ghost",
+								className: active
+									? "bg-accent/20 text-link ring-1 ring-accent"
+									: "text-muted-foreground",
+							})}
+						>
+							{mode}
+						</Link>
+					);
+				})}
+			</nav>
+		</div>
+	);
+}
 
 export function RecordingStatus({
 	state,

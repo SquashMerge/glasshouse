@@ -36,8 +36,8 @@ import {
 	updateEvaluationDraft,
 } from "../lib/api";
 import { useProjectSelection } from "../components/ProjectProvider";
-import { Button, buttonVariants } from "../components/ui/button";
-import { ExternalResults } from "./external-results";
+import { Button } from "../components/ui/button";
+import { EvaluationsHeader, ExternalResults } from "./external-results";
 import { Input } from "../components/ui/input";
 import { Select } from "../components/ui/select";
 import { PageHeader } from "../components/ui/page-header";
@@ -47,47 +47,6 @@ import {
 } from "../components/LoadingSkeletons";
 import { PageMessage } from "./prompts";
 import { useEventSource } from "../hooks/useEventSource";
-
-export function EvaluationsHeader({
-	external = false,
-}: {
-	external?: boolean;
-}) {
-	return (
-		<div className="flex flex-wrap items-center justify-between gap-4">
-			<PageHeader
-				title="Evaluations"
-				description={
-					external ? undefined : "Configured LLM runs against a dataset."
-				}
-			/>
-			<nav
-				aria-label="Evaluation mode"
-				className="inline-flex rounded-lg border bg-card p-1"
-			>
-				{(["Managed", "External"] as const).map((mode) => {
-					const active = external === (mode === "External");
-					return (
-						<Link
-							key={mode}
-							to={mode === "Managed" ? "/evaluations" : "/evaluations/external"}
-							activeOptions={{ exact: true }}
-							aria-current={active ? "page" : undefined}
-							className={buttonVariants({
-								variant: "ghost",
-								className: active
-									? "bg-accent/20 text-link ring-1 ring-accent"
-									: "text-muted-foreground",
-							})}
-						>
-							{mode}
-						</Link>
-					);
-				})}
-			</nav>
-		</div>
-	);
-}
 
 export function ExternalEvaluationsPage() {
 	const { runId } = useParams({ strict: false });

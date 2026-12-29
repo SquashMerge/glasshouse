@@ -20,8 +20,8 @@ import {
 	type Trail,
 } from "./external-comparison-pages";
 import { Results } from "./external-comparison-results";
-import { EvaluationsHeader } from "./evaluations";
 import {
+	EvaluationsHeader,
 	ExternalResults,
 	LoadError,
 	RecordingStatus,
