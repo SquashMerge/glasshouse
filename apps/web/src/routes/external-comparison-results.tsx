@@ -11,7 +11,11 @@ import {
 	type Level,
 	titles,
 } from "./external-comparison-detail";
-import { LoadError, type Scope } from "./external-results";
+import {
+	isEvidenceUnavailable,
+	LoadError,
+	type Scope,
+} from "./external-results";
 
 export function Results({
 	scope,
@@ -24,7 +28,7 @@ export function Results({
 }: {
 	scope: Scope;
 	selection: Selection;
-	edit: () => void;
+	edit: (refreshPicker: boolean) => void;
 	levels: Level[];
 	setLevels: (levels: Level[]) => void;
 	remember: () => void;
@@ -50,6 +54,11 @@ export function Results({
 		placeholderData: keepCoverage ? keepPreviousData : undefined,
 	});
 	const data = result.isPlaceholderData ? undefined : result.data;
+	const unavailable = isEvidenceUnavailable(result.error);
+	const refreshPicker = useRef(false);
+	useEffect(() => {
+		if (unavailable) refreshPicker.current = true;
+	}, [unavailable]);
 	const next = data?.next_cursor;
 	const title = useRef<HTMLHeadingElement>(null);
 	const detail = useRef<HTMLDivElement>(null);
@@ -80,7 +89,10 @@ export function Results({
 				>
 					Whole-arm coverage · {selection.metric}
 				</h3>
-				<Button variant="outline" onClick={edit}>
+				<Button
+					variant="outline"
+					onClick={() => edit(unavailable || refreshPicker.current)}
+				>
 					Edit selection
 				</Button>
 			</div>

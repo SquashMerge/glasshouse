@@ -96,6 +96,10 @@ export function RecordingStatus({
 	);
 }
 
+export function isEvidenceUnavailable(error: unknown) {
+	return error instanceof ApiError && [403, 404].includes(error.status);
+}
+
 export function LoadError({
 	error,
 	retry,
@@ -106,7 +110,7 @@ export function LoadError({
 	return (
 		<Card className="flex flex-wrap items-center gap-4 p-4 text-sm">
 			<p role="alert">
-				{error instanceof ApiError && [403, 404].includes(error.status)
+				{isEvidenceUnavailable(error)
 					? unavailable
 					: "Could not load external results."}
 			</p>

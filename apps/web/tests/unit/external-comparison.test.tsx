@@ -186,6 +186,57 @@ it.each([403, 404])(
 	},
 );
 
+it.each([403, 404])(
+	"loads a fresh picker after editing a comparison denied with %i",
+	async (status) => {
+		let release: (response: Response) => void = () => {};
+		const freshList = new Promise<Response>((resolve) => {
+			release = resolve;
+		});
+		fetchMock
+			.mockResolvedValueOnce(Response.json({}, { status }))
+			.mockReturnValueOnce(freshList);
+		render(draw(new QueryClient()));
+		await choose();
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Evidence unavailable in this project.",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Edit selection" }));
+		try {
+			expect(screen.queryByLabelText("Baseline run")).not.toBeInTheDocument();
+			expect(screen.queryByText(/finch/)).not.toBeInTheDocument();
+			expect(screen.getByRole("status")).toHaveTextContent(
+				"Loading external runs",
+			);
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+			expect(fetchMock.mock.calls[3]![0]).toBe(
+				`/v1/external-evaluation-runs?project_id=${project}&limit=6`,
+			);
+		} finally {
+			release(
+				Response.json({
+					items: [
+						{
+							...run,
+							id: "only-current-run",
+							manifest: { ...run.manifest, model: "current" },
+						},
+					],
+					next_cursor: null,
+				}),
+			);
+		}
+		const baseline = await screen.findByLabelText("Baseline run");
+		expect(baseline).toHaveValue("");
+		expect(baseline.querySelector(`option[value="${run.id}"]`)).toBeNull();
+		expect(
+			baseline.querySelector('option[value="only-current-run"]'),
+		).toHaveTextContent("current");
+		expect(submit()).toBeDisabled();
+		expect(fetchMock).toHaveBeenCalledTimes(4);
+	},
+);
+
 it("does not present a cached attempt link during a rapid telemetry return", async () => {
 	const client = new QueryClient();
 	const baseline = { run_id: run.id, arm: "base" };

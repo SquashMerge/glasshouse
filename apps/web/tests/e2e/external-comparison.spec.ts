@@ -409,6 +409,62 @@ test("retry restores keyboard focus, supports four candidates and keeps unordere
 	await expect(field("Candidate 2 arm")).toHaveValue("pilot");
 });
 
+test("editing an unavailable comparison waits for a fresh scoped run list", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const { matched } = await seedComparison(request, project.id);
+	const { field, button, main, side } = controls(page);
+	await page.goto("/evaluations/external/compare");
+	await side("Baseline", matched, "control");
+	await side("Candidate 1", matched, "offline");
+	await field("Metric").selectOption("exact");
+	await page.route(
+		(url) => url.pathname === comparePath,
+		(route) => route.fulfill({ status: 403, json: {} }),
+		{ times: 1 },
+	);
+	await button("Compare").press("Enter");
+	await expect(main.getByRole("alert")).toHaveText(
+		"Evidence unavailable in this project.",
+	);
+
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const list = (url: URL) =>
+		url.pathname === externalPath &&
+		url.searchParams.get("project_id") === project.id;
+	await page.route(
+		list,
+		async (route) => {
+			await held;
+			await route.continue();
+		},
+		{ times: 1 },
+	);
+	try {
+		const [fresh] = await Promise.all([
+			page.waitForRequest(
+				(req) => req.method() === "GET" && list(new URL(req.url())),
+			),
+			button("Edit selection").press("Enter"),
+			expect(main.getByText("Loading external runs…")).toBeVisible(),
+		]);
+		await expect(field("Baseline run")).toHaveCount(0);
+		expect(new URL(fresh.url()).searchParams.has("cursor")).toBe(false);
+	} finally {
+		release();
+	}
+	await expect(field("Baseline run")).toBeFocused();
+	await expect(field("Baseline run")).toHaveValue("");
+	await expect(field("Candidate 1 run")).toHaveValue("");
+	await expect(button("Compare")).toBeDisabled();
+	await side("Baseline", matched, "control");
+});
+
 test("trace-free arms show the available ratio without turning an omitted score into a delta", async ({
 	page,
 	request,

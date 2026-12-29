@@ -108,6 +108,7 @@ function Workspace({ scope }: { scope: Scope }) {
 		back?.selection,
 	);
 	const [levels, setLevels] = useState<Level[]>(back?.levels ?? []);
+	const [pickerVersion, setPickerVersion] = useState(0);
 	const focus = useRef<string | null>(null);
 	const cursor = pages.cursors.at(-1);
 	// Forward to telemetry and Back can revisit the same entry more than once.
@@ -117,14 +118,14 @@ function Workspace({ scope }: { scope: Scope }) {
 	}, [session, back, selection, levels]);
 	const runs = useQuery({
 		...options,
-		queryKey: [...scope, "picker", cursor],
+		queryKey: [...scope, "picker", pickerVersion, cursor],
 		enabled: !selection,
 		queryFn: ({ signal }) => listExternalRuns(scope[3], cursor, signal),
 	});
 	const baseline = slots[0]!.run?.id;
 	const metrics = useQuery({
 		...options,
-		queryKey: [...scope, "metrics", baseline],
+		queryKey: [...scope, "metrics", pickerVersion, baseline],
 		enabled: !!baseline && !selection,
 		queryFn: ({ signal }) => getBaselineMetrics(scope[3], baseline!, signal),
 	});
@@ -186,7 +187,15 @@ function Workspace({ scope }: { scope: Scope }) {
 							})),
 						});
 				}}
-				edit={() => {
+				edit={(refreshPicker) => {
+					if (refreshPicker) {
+						// Previously authorized options are not a fresh picker after denial.
+						returns.delete(session);
+						setSlots([pickerSlot(0), pickerSlot(1)]);
+						setMetric("");
+						setPages(firstPage);
+						setPickerVersion((version) => version + 1);
+					}
 					focus.current = "run-0";
 					setSelection(undefined);
 				}}
