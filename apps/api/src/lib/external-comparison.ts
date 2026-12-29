@@ -203,14 +203,18 @@ function summarize(arm: Arm, metric: string, wholeArm: boolean): Summary {
 			rate !== null && intervalEligible ? wilson(rate, denominator) : null,
 	};
 }
+export function summarizeArm(arm: Arm, metric: string) {
+	return summarize(arm, metric, true);
+}
 function side({ cells, manifest, ...pins }: Arm, summary: Summary) {
 	const { items, arms, ...selected } = manifest;
 	return { ...pins, manifest: selected, summary };
 }
-function compatibility(
+export function armCompatibility(
 	base: Arm,
 	candidate: Arm,
 	metric: string,
+	treatment: "different_build" | "any_build",
 ): Pick<Pair, "compatibility" | "reasons"> {
 	const reasons: ComparisonReason[] = [];
 	for (const pin of [
@@ -241,7 +245,8 @@ function compatibility(
 		] as const) {
 			if (a[pin] !== b[pin]) reasons.push(pin);
 		}
-		if (base.build === candidate.build) reasons.push("same_build");
+		if (treatment === "different_build" && base.build === candidate.build)
+			reasons.push("same_build");
 		const policies = (m: typeof a) =>
 			JSON.stringify(
 				m.metrics
@@ -281,7 +286,7 @@ function compare(
 	metric: string,
 	left: Summary,
 	right: Summary,
-	context = compatibility(base, candidate, metric),
+	context = armCompatibility(base, candidate, metric, "different_build"),
 ): Pair {
 	const reasons = [...context.reasons];
 	const policy = base.manifest.comparison?.metrics.find(
@@ -398,11 +403,11 @@ export function projectComparison(
 	candidates: Arm[],
 	metric: string,
 ) {
-	const left = summarize(base, metric, true);
+	const left = summarizeArm(base, metric);
 	return {
 		baseline: side(base, left),
 		candidates: candidates.map((arm) => {
-			const right = summarize(arm, metric, true);
+			const right = summarizeArm(arm, metric);
 			return {
 				...side(arm, right),
 				comparison: compare(base, arm, metric, left, right),
