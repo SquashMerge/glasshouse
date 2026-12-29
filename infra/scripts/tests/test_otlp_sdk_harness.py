@@ -167,6 +167,7 @@ if "compose" in args:
                 "external comparison cannot hide lost coverage, shifted exclusions or failed repeats in a group",
                 "external comparison discloses only live exact scoped references and preserves attempt provenance",
                 "external comparison pins paired policy and separates paired from available samples",
+                "external comparison preserves signed medians from stored scores",
                 "external comparison pages categories, sparse trials and exact attempts without crossing selections",
                 "external comparison filters rows without losing differently categorized counterparts",
                 "external comparison continues at a whole item when wide distributions reach the byte limit",
