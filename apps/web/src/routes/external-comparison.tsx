@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Button } from "../components/ui/button";
@@ -94,6 +94,10 @@ function Workspace({ scope }: { scope: Scope }) {
 	const session = getAuthSession()!;
 	const entry = useLocation().state.__TSR_key;
 	const key = JSON.stringify([...scope, entry]);
+	const visit = useId();
+	const forgetReturn = useCallback(() => {
+		if (returns.get(session)?.key === key) returns.delete(session);
+	}, [session, key]);
 	const [back] = useState(() => {
 		const saved = returns.get(session);
 		return entry && saved?.key === key ? saved : undefined;
@@ -118,14 +122,14 @@ function Workspace({ scope }: { scope: Scope }) {
 	}, [session, back, selection, levels]);
 	const runs = useQuery({
 		...options,
-		queryKey: [...scope, "picker", pickerVersion, cursor],
+		queryKey: [...scope, "picker", visit, pickerVersion, cursor],
 		enabled: !selection,
 		queryFn: ({ signal }) => listExternalRuns(scope[3], cursor, signal),
 	});
 	const baseline = slots[0]!.run?.id;
 	const metrics = useQuery({
 		...options,
-		queryKey: [...scope, "metrics", pickerVersion, baseline],
+		queryKey: [...scope, "metrics", visit, pickerVersion, baseline],
 		enabled: !!baseline && !selection,
 		queryFn: ({ signal }) => getBaselineMetrics(scope[3], baseline!, signal),
 	});
@@ -162,6 +166,7 @@ function Workspace({ scope }: { scope: Scope }) {
 				selection={selection}
 				levels={levels}
 				setLevels={setLevels}
+				onUnavailable={forgetReturn}
 				restoreFocus={!!back && levels === back.levels}
 				remember={() => {
 					if (entry)
@@ -190,7 +195,7 @@ function Workspace({ scope }: { scope: Scope }) {
 				edit={(refreshPicker) => {
 					if (refreshPicker) {
 						// Previously authorized options are not a fresh picker after denial.
-						returns.delete(session);
+						forgetReturn();
 						setSlots([pickerSlot(0), pickerSlot(1)]);
 						setMetric("");
 						setPages(firstPage);

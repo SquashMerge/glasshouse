@@ -1605,6 +1605,44 @@ test("external comparison pins paired policy and separates paired from available
 	);
 });
 
+test("external comparison preserves signed medians from stored scores", async () => {
+	const items = ["case-1", "case-2"].map((item_key) => ({
+		item_key,
+		category: "basic",
+	}));
+	const cells = items.flatMap(({ item_key }) => [
+		{ ...cell, item_key },
+		{ ...nextCell, item_key },
+	]);
+	const values = [-5_000_000_000_000_000, 0.25, 5_000_000_000_000_001, 0.25];
+	const attempts = cells.map((c, index) => ({
+		...measured,
+		...c,
+		scores: [
+			{ name: "latency", type: "numeric", unit: "ms", value: values[index] },
+		],
+	}));
+	const id = await sealed(
+		{ manifest: { ...declared, items }, cells },
+		attempts,
+	);
+	const result = await ok(
+		await compare({ ...selection(id), metric: "latency" }),
+	);
+	expect(result.baseline.summary.median).toBe(0.5);
+	expect(result.candidates[0].comparison).toMatchObject({
+		compatibility: "strict",
+		paired: 2,
+		can_show_headline: true,
+		paired_baseline: 0.5,
+		paired_candidate: 0.25,
+		delta: -0.25,
+		delta_unit: "metric_unit",
+		can_show_ratio: true,
+		available_median_ratio: 0.5,
+	});
+});
+
 test("external comparison pages categories, sparse trials and exact attempts without crossing selections", async () => {
 	const items = [
 		{ item_key: "a", category: "route" },

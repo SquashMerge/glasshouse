@@ -24,6 +24,7 @@ export function Results({
 	levels,
 	setLevels,
 	remember,
+	onUnavailable,
 	restoreFocus,
 }: {
 	scope: Scope;
@@ -32,6 +33,7 @@ export function Results({
 	levels: Level[];
 	setLevels: (levels: Level[]) => void;
 	remember: () => void;
+	onUnavailable: () => void;
 	restoreFocus: boolean;
 }) {
 	const { filter, trail } = levels.at(-1)!;
@@ -57,8 +59,10 @@ export function Results({
 	const unavailable = isEvidenceUnavailable(result.error);
 	const refreshPicker = useRef(false);
 	useEffect(() => {
-		if (unavailable) refreshPicker.current = true;
-	}, [unavailable]);
+		if (!unavailable) return;
+		refreshPicker.current = true;
+		onUnavailable();
+	}, [unavailable, onUnavailable]);
 	const next = data?.next_cursor;
 	const title = useRef<HTMLHeadingElement>(null);
 	const detail = useRef<HTMLDivElement>(null);

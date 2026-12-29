@@ -57,10 +57,32 @@ function quantile(sorted: number[], fraction: number) {
 	if (!sorted.length) return null;
 	const position = (sorted.length - 1) * fraction;
 	const low = Math.floor(position);
-	return (
-		sorted[low]! +
-		(sorted[Math.ceil(position)]! - sorted[low]!) * (position - low)
-	);
+	const a = sorted[low]!,
+		b = sorted[Math.ceil(position)]!,
+		weight = position - low;
+	if (a === b) return a;
+	// Scores are bounded by MAX_SAFE_INTEGER. Add first at the midpoint so
+	// cancellation or halving a subnormal does not erase the midpoint.
+	if (weight === 0.5) return (a + b) / 2;
+	if (a < 0 && b > 0) return (1 - weight) * a + weight * b;
+	return weight < 0.5 ? a + weight * (b - a) : b + (1 - weight) * (a - b);
+}
+
+function mean(values: number[]) {
+	if (!values.length) return null;
+	// Neumaier summation preserves small contributions when large signed
+	// scores cancel, including the case where the next value dominates.
+	let sum = 0,
+		correction = 0;
+	for (const value of values) {
+		const next = sum + value;
+		correction +=
+			Math.abs(sum) >= Math.abs(value)
+				? sum - next + value
+				: value - next + sum;
+		sum = next;
+	}
+	return (sum + correction) / values.length;
 }
 
 function wilson(rate: number, n: number) {
@@ -129,9 +151,7 @@ function summarize(arm: Arm, metric: string, wholeArm: boolean): Summary {
 		omitted,
 		true_count: type === "boolean" ? successes : null,
 		rate,
-		mean: numbers.length
-			? numbers.reduce((a, b) => a + b, 0) / numbers.length
-			: null,
+		mean: mean(numbers),
 		median: quantile(numbers, 0.5),
 		p25: quantile(numbers, 0.25),
 		p75: quantile(numbers, 0.75),
@@ -290,6 +310,7 @@ function compare(
 		!unique.length && paired_baseline !== null && paired_candidate !== null;
 	// An available-sample ratio is never a paired effect, even with equal sample sizes.
 	let ratio_unavailable: Pair["ratio_unavailable"] = null;
+	let medianRatio: number | null = null;
 	if (
 		base.manifest.definitions.find((d) => d.name === metric)?.type !== "numeric"
 	)
@@ -301,8 +322,12 @@ function compare(
 	)
 		ratio_unavailable = "not_comparable";
 	else if (left.median <= 0) ratio_unavailable = "nonpositive_baseline";
-	else if (!Number.isFinite(right.median / left.median))
-		ratio_unavailable = "out_of_range";
+	else {
+		const ratio = right.median / left.median;
+		if (!Number.isFinite(ratio) || (ratio === 0 && right.median !== 0))
+			ratio_unavailable = "out_of_range";
+		else medianRatio = ratio;
+	}
 	return {
 		compatibility: context.compatibility,
 		reasons: unique,
@@ -319,9 +344,7 @@ function compare(
 			headline && !!left.descriptive_wilson_95 && !!right.descriptive_wilson_95,
 		can_show_ratio: !ratio_unavailable,
 		ratio_unavailable,
-		available_median_ratio: ratio_unavailable
-			? null
-			: right.median! / left.median!,
+		available_median_ratio: medianRatio,
 		delta: headline
 			? (paired_candidate - paired_baseline) * (binary ? 100 : 1)
 			: null,

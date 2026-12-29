@@ -465,6 +465,47 @@ test("editing an unavailable comparison waits for a fresh scoped run list", asyn
 	await side("Baseline", matched, "control");
 });
 
+test("a denied telemetry return does not restore its old selection on another Back", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const { matched, trace_id } = await seedComparison(request, project.id);
+	const { field, button, main, side } = controls(page);
+	await page.goto("/evaluations/external/compare");
+	await side("Baseline", matched, "control");
+	await side("Candidate 1", matched, "offline");
+	await field("Metric").selectOption("exact");
+	await button("Compare").press("Enter");
+	await button("View items in orders").click();
+	await button("View trials for address").click();
+	await button("Attempts · latest 3 for Baseline, address, trial 0").click();
+	await main.getByRole("link", { name: "Open Observation" }).press("Enter");
+	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
+	await page.route(
+		(url) => url.pathname === comparePath,
+		(route) => route.fulfill({ status: 404, json: {} }),
+		{ times: 1 },
+	);
+	await page.goBack();
+	await expect(main.getByRole("alert")).toHaveText(
+		"Evidence unavailable in this project.",
+	);
+	await expect(button("Retry")).toBeEnabled();
+	await page.goForward();
+	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
+	const restoredComparisons: string[] = [];
+	page.on("request", (req) => {
+		if (new URL(req.url()).pathname === comparePath)
+			restoredComparisons.push(req.method());
+	});
+	await page.goBack();
+	await expect(field("Baseline run")).toHaveValue("");
+	await expect(button("Compare")).toBeDisabled();
+	await expect(button("Edit selection")).toHaveCount(0);
+	expect(restoredComparisons).toEqual([]);
+});
+
 test("trace-free arms show the available ratio without turning an omitted score into a delta", async ({
 	page,
 	request,

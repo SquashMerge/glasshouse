@@ -336,6 +336,7 @@ it("does not present a cached attempt link during a rapid telemetry return", asy
 				setLevels={vi.fn()}
 				edit={vi.fn()}
 				remember={vi.fn()}
+				onUnavailable={vi.fn()}
 				restoreFocus={returning}
 			/>
 		</QueryClientProvider>
