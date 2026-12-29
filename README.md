@@ -391,11 +391,11 @@ Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic suppo
 
 ### Inspect reported tokens (preview)
 
-In **Observability → Traces**, select a Project and open a Trace. **Token usage** checks the whole retained Trace, even if only the first page is visible. Select a step and open **Usage and retained text** to see that Observation’s reports, sources and post-redaction UTF-8 byte counts where measured. A short excerpt doesn’t tell you whether ingestion clipped the text.
+In **Observability → Traces**, select a Project and open a Trace. **Token usage** checks the whole retained Trace, even if only the first page is visible. Select a step and open **Usage and retained text** to see that Observation’s reported tokens and their sources. Where measured, the UTF-8 byte counts show input and output text after redaction, before and after retention clipping. A short excerpt alone doesn’t tell you whether ingestion clipped the text.
 
 For a comparison across Traces, open **Session usage** on the Traces tab. Enter an exact telemetry session ID and two inclusive UTC bounds, at most seven days apart, then choose **Read usage**. This covers matching retained Observation starts, not necessarily the whole conversation.
 
-These [on-demand reads](docs/03-otel-ingest.md#after-sending--where-do-traces-go) work across runners. A reported zero is a measurement; missing reports and unavailable reads are not. Check coverage before comparing results. No totals or charges are inferred. **#94 remains partial and open** pending vetted cost evidence.
+These [on-demand reads](docs/03-otel-ingest.md#after-sending--where-do-traces-go) summarize operational token reports within the selected Project. A reported zero is a measurement; missing reports and unavailable reads are not. Check coverage before comparing results. The preview does not infer missing totals, calculate costs or provide billing data. **Refs #94 (partial)** — producer validation and cost evidence remain open.
 
 ### Client code generation
 
