@@ -156,6 +156,21 @@ A headline and directional changes require complete seals, a strict ordered metr
 
 For example, with eight planned trials and two matching exclusions, 3/6 versus 4/6 gives +16.67 percentage points. Omit the fourth true candidate trial and seal partial: 3/5, two excluded, one missing, **no delta**. With numeric samples `[0,10,20,30,40,missing]` and `[0,10,20,40,50,60]`, the available medians are 20 and 30 (1.50×); the five shared scores have medians 20 and 20. The omitted score prevents reporting a paired delta.
 
+## History in Glasshouse
+
+Any runner can report a plan, append attempts and seal the run through the API above. Keep the suite, scenario, scoring policy, context pins and trial plan stable. Use an immutable public **arm build** label for the treatment. No telemetry, managed Run or particular CI system is required.
+
+In the selected Project, open **Evaluations → External → History**. The two reads answer different questions:
+
+- **What was reported over time?** Choose a sealed baseline run, an arm with planned trials and a metric. The run must declare `paired.v1`. Enter the exact candidate arm, even if it isn't suggested on the current picker page. Optionally narrow to one exact build. **View history** starts at the newest seals, not the newest baseline. **Load older** appends one window, including when no points matched the last one. Restart with **View history** to see newly sealed reports.
+- **Has this build been recorded?** Enter suite, scenario, arm and build under **Revision status** or copy the visible selection with **Use history labels**. **Check revision** does not need a baseline. Check the latest creation, not just the last seal: a newer uploading retry takes precedence. An arm can have no planned trials even in a complete run. **No match** means no retained exact declaration; an indeterminate read needs a retry. None of these states is a verdict.
+
+Read the pinned policy and supplied/planned counts before the plot. Each mark is a compatible median or true rate at seal time. Marks may overlap; the newest-first list keeps each run separate, including same-build repeats, partial seals, categorical coverage and incompatibility reasons. There is no interpolation between reports. Open a run for trial evidence. **Compare** requests a fresh paired comparison only for compatible different builds with complete seals, an ordered metric and every planned trial supplying that metric on both sides. The shortcut intentionally omits cases such as matching exclusions; use the regular Compare picker to investigate. Only Compare determines paired eligibility.
+
+Back can restore the originating window and focus after fresh reads in the same session and Project. It does not replay all appended pages. The selection is not a bookmark; reload, revalidation, a change of Project or denial can require choosing again.
+
+Before interpreting a change, calibrate each evaluator against a fixed set of outputs independently reviewed by people. Inspect disagreements by category and record the rubric, scorer version and scoring policy. Keep tuning examples separate from a reserved holdout. Freeze the candidate and evaluator before using that holdout; if its results influence tuning, set aside a new one. Repeated trials of the same item do not create independent examples. This workflow does not verify execution, change Trellis authority or make a release decision.
+
 ## Read advisory history
 
 Send strict JSON to `POST /v1/external-evaluation-runs/history?project_id=<uuid>`:

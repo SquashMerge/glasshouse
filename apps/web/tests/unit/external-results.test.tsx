@@ -49,7 +49,7 @@ function view(client: QueryClient, id?: string) {
 	);
 }
 
-it("offers Compare on the list without loading details", async () => {
+it("offers Compare and History on the list without loading details", async () => {
 	fetchMock.mockResolvedValueOnce(
 		Response.json({ items: [], next_cursor: null }),
 	);
@@ -58,6 +58,10 @@ it("offers Compare on the list without loading details", async () => {
 	expect(screen.getByRole("link", { name: "Compare" })).toHaveAttribute(
 		"href",
 		"/evaluations/external/compare",
+	);
+	expect(screen.getByRole("link", { name: "History" })).toHaveAttribute(
+		"href",
+		"/evaluations/external/history",
 	);
 	expect(fetchMock).toHaveBeenCalledTimes(1);
 });

@@ -5,21 +5,24 @@ import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Label } from "../components/ui/label";
 import { Select } from "../components/ui/select";
-import {
-	type ExternalRunSummary,
-	listExternalRuns,
-	getBaselineMetrics,
-} from "../lib/api";
+import { listExternalRuns, getBaselineMetrics } from "../lib/api";
 import type { Selection } from "../lib/external-comparison";
 import { getAuthSession, type AuthSession } from "../lib/auth";
 import { sideName } from "./external-comparison-coverage";
 import type { Level } from "./external-comparison-detail";
 import {
 	ComparisonPages,
+	RunOptions,
+	createdAt,
+	type RunOption,
 	firstPage,
 	type Trail,
 } from "./external-comparison-pages";
 import { Results } from "./external-comparison-results";
+import {
+	useHistoryNavigation,
+	sessionKey,
+} from "./external-history-navigation";
 import {
 	EvaluationsHeader,
 	ExternalResults,
@@ -29,18 +32,6 @@ import {
 } from "./external-results";
 
 const options = { gcTime: 0, staleTime: Infinity, retry: false };
-type RunOption = Pick<ExternalRunSummary, "state" | "id" | "created_at"> & {
-	manifest: Pick<
-		ExternalRunSummary["manifest"],
-		"runner" | "model" | "revision" | "arms"
-	>;
-};
-function createdAt(run: RunOption) {
-	const date = new Date(run.created_at);
-	return Number.isNaN(date.getTime())
-		? null
-		: `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
-}
 function RunCreatedAt({ run }: { run: RunOption }) {
 	const date = createdAt(run);
 	return date ? (
@@ -84,7 +75,12 @@ export function ExternalComparisonPage() {
 				</p>
 			</div>
 			<ExternalResults>
-				{(scope) => <Workspace key={JSON.stringify(scope)} scope={scope} />}
+				{(scope) => (
+					<Workspace
+						key={JSON.stringify([...scope, sessionKey()])}
+						scope={scope}
+					/>
+				)}
 			</ExternalResults>
 		</div>
 	);
@@ -92,12 +88,21 @@ export function ExternalComparisonPage() {
 
 function Workspace({ scope }: { scope: Scope }) {
 	const session = getAuthSession()!;
-	const entry = useLocation().state.__TSR_key;
+	const { __TSR_key: entry, historyVisit } = useLocation().state;
+	const { saved, forget } = useHistoryNavigation(scope);
+	const [handoff] = useState(() =>
+		historyVisit &&
+		saved?.kind === "history" &&
+		saved.compare?.visit === historyVisit
+			? saved.compare.selection
+			: undefined,
+	);
 	const key = JSON.stringify([...scope, entry]);
 	const visit = useId();
 	const forgetReturn = useCallback(() => {
 		if (returns.get(session)?.key === key) returns.delete(session);
-	}, [session, key]);
+		if (historyVisit) forget();
+	}, [session, key, historyVisit, forget]);
 	const [back] = useState(() => {
 		const saved = returns.get(session);
 		return entry && saved?.key === key ? saved : undefined;
@@ -109,9 +114,12 @@ function Workspace({ scope }: { scope: Scope }) {
 	const [pages, setPages] = useState(back?.pages ?? firstPage);
 	const [metric, setMetric] = useState(back?.selection.metric ?? "");
 	const [selection, setSelection] = useState<Selection | undefined>(
-		back?.selection,
+		back?.selection ?? handoff,
 	);
-	const [levels, setLevels] = useState<Level[]>(back?.levels ?? []);
+	const [levels, setLevels] = useState<Level[]>(
+		back?.levels ??
+			(handoff ? [{ filter: { view: "categories" }, trail: firstPage }] : []),
+	);
 	const [pickerVersion, setPickerVersion] = useState(0);
 	const focus = useRef<string | null>(null);
 	const cursor = pages.cursors.at(-1);
@@ -193,9 +201,9 @@ function Workspace({ scope }: { scope: Scope }) {
 						});
 				}}
 				edit={(refreshPicker) => {
+					if (historyVisit || refreshPicker) forgetReturn();
 					if (refreshPicker) {
 						// Previously authorized options are not a fresh picker after denial.
-						forgetReturn();
 						setSlots([pickerSlot(0), pickerSlot(1)]);
 						setMetric("");
 						setPages(firstPage);
@@ -272,19 +280,7 @@ function Workspace({ scope }: { scope: Scope }) {
 								});
 							}}
 						>
-							<option value="">Select a run</option>
-							{[...available.values()].map((r) => (
-								<option
-									key={r.id}
-									disabled={r.state === "uploading"}
-									value={r.id}
-								>
-									{r.manifest.runner} · {r.manifest.model} ·{" "}
-									{r.manifest.revision} ·{" "}
-									{createdAt(r) ?? "Creation time unavailable"} ·{" "}
-									{r.state.replace("_", " ")} · {r.id}
-								</option>
-							))}
+							<RunOptions available={available} />
 						</Select>
 						{run && (
 							<div className="space-y-1 text-xs text-muted-foreground">

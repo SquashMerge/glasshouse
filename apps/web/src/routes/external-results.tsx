@@ -23,6 +23,7 @@ import {
 import { getAuthSession } from "../lib/auth";
 import { cn } from "../lib/utils";
 import { TrialEvidence } from "./external-trial";
+import { useHistoryNavigation } from "./external-history-navigation";
 
 const unavailable = "Evidence unavailable in this project.";
 const linkStyle =
@@ -114,7 +115,7 @@ export function LoadError({
 					? unavailable
 					: "Could not load external results."}
 			</p>
-			<Button variant="outline" onClick={retry}>
+			<Button type="button" variant="outline" onClick={retry}>
 				Retry
 			</Button>
 		</Card>
@@ -224,7 +225,18 @@ function RunList({ scope }: { scope: Scope }) {
 			<div className="space-y-1">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<h2 className="text-2xl font-semibold">External runs</h2>
-					<CompareLink />
+					<div className="flex flex-wrap gap-2">
+						<CompareLink />
+						<Link
+							to="/evaluations/external/history"
+							className={buttonVariants({
+								variant: "outline",
+								className: "min-h-11",
+							})}
+						>
+							History
+						</Link>
+					</div>
 				</div>
 				<p className="text-muted-foreground">
 					Your runner creates these runs and reports evidence to Glasshouse.
@@ -334,6 +346,14 @@ function RunDetail({ scope, runId }: { scope: Scope; runId: string }) {
 		queryFn: ({ signal }) =>
 			listExternalTrials(scope[3], runId, pages.cursor, signal),
 	});
+	const { forget } = useHistoryNavigation(scope);
+	useEffect(() => {
+		if (
+			isEvidenceUnavailable(detail.error) ||
+			isEvidenceUnavailable(trials.error)
+		)
+			forget();
+	}, [detail.error, trials.error, forget]);
 	if (detail.isError)
 		return (
 			<LoadError error={detail.error} retry={() => void detail.refetch()} />

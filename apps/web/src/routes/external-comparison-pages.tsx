@@ -1,4 +1,39 @@
 import { Button } from "../components/ui/button";
+import type { ExternalRunSummary } from "../lib/api";
+
+export type RunOption = Pick<
+	ExternalRunSummary,
+	"state" | "id" | "created_at"
+> & {
+	manifest: Pick<
+		ExternalRunSummary["manifest"],
+		"runner" | "model" | "revision" | "arms"
+	>;
+};
+export function createdAt(run: RunOption) {
+	const date = new Date(run.created_at);
+	return Number.isNaN(date.getTime())
+		? null
+		: `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+export function RunOptions({
+	available,
+}: {
+	available: ReadonlyMap<string, RunOption>;
+}) {
+	return (
+		<>
+			<option value="">Select a run</option>
+			{[...available.values()].map((r) => (
+				<option key={r.id} disabled={r.state === "uploading"} value={r.id}>
+					{r.manifest.runner} · {r.manifest.model} · {r.manifest.revision} ·{" "}
+					{createdAt(r) ?? "Creation time unavailable"} ·{" "}
+					{r.state.replace("_", " ")} · {r.id}
+				</option>
+			))}
+		</>
+	);
+}
 
 export type Trail = { page: number; cursors: string[] };
 export const firstPage: Trail = { page: 1, cursors: [] };
@@ -30,6 +65,7 @@ export function ComparisonPages({
 			</span>
 			{cropped && (
 				<Button
+					type="button"
 					variant="outline"
 					disabled={loading}
 					onClick={() => change(firstPage)}
@@ -38,6 +74,7 @@ export function ComparisonPages({
 				</Button>
 			)}
 			<Button
+				type="button"
 				variant="outline"
 				disabled={loading || page === 1 || (cropped && cursors.length === 1)}
 				onClick={() =>
@@ -47,6 +84,7 @@ export function ComparisonPages({
 				Previous {label}
 			</Button>
 			<Button
+				type="button"
 				variant="outline"
 				disabled={loading || !next || cursors.includes(next)}
 				onClick={() =>
