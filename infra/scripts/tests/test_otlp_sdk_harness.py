@@ -177,6 +177,19 @@ if "compose" in args:
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
                          "ClickHouse upgrade/replay preserves legacy rows without invented nanos; fresh schema matches",
                          "logical trace: child, identical retry, then root",
+                         "session attribution rejects ambiguous aliases and redacted fallback",
+                         "session attribution survives clipping and preserves historical unknown",
+                         "session attribution replays interrupted 0018 over populated 0017 without backfill",
+                         "session attribution retries keep the first physical write across writers and approved policy changes",
+                         *[f"session attribution preserves official {transport} SDK sources, occurrences and drops"
+                           for transport in ("http", "grpc")],
+                         "session usage rechecks full-history winners across physical copies",
+                         "session usage withholds cross-window and cross-session nested calls",
+                         "session usage preserves nonlinkable ancestry without leaking siblings",
+                         "session usage distinguishes zero, no measurement and budget exhaustion",
+                         "session usage reauthorizes after revocation and archive",
+                         "session usage follows scoped retention, restore and Project deletion",
+                         "session usage bounds candidate and full-history reads",
                          "bounded discovery: only matching canonical spans in one resource context",
                          "equal starts, conflicts and retries stay distinct across traces, Projects and organizations",
                          "live discovery rechecks canonical winners, typed labels and redaction",
@@ -218,9 +231,13 @@ if "compose" in args:
                                  "permanent deletion clears only the deleted Project, with no feedback or audit content"],
         }
         names = extra_cases.get(suite_name, names)
+        if suite_name == "fidelity" and scenario.startswith("required_absent_session_"):
+            session_cases = [name for name in names if name.startswith(("session attribution ", "session usage "))]
+            names.remove(session_cases[int(scenario.rsplit("_", 1)[1])])
         for transport in ("http", "grpc"):
             if scenario == f"required_absent_{suite_name}_sdk_{transport}":
-                names = [name for name in names if not ("official" in name and transport in name)]
+                names = [name for name in names if name.startswith("session attribution ")
+                         or not ("official" in name and transport in name)]
         if scenario == f"required_absent_{suite_name}":
             names = []
         suite = ET.Element("testsuite")
@@ -552,6 +569,22 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
         self.assertIn("--require-hashes --no-deps -r infra/otlp-sdk-requirements.txt", dockerfile)
         self.assertIn("/opt/otlp-sdk/bin/pip check", dockerfile)
         self.assertIn("infra/otlp-sdk-requirements.txt", (ROOT / "infra/scripts/stage-build-context.sh").read_text())
+
+    def test_each_session_attribution_case_is_required_even_when_other_cases_pass(self):
+        for index in range(6):
+            with self.subTest(index=index):
+                code, _, stderr, state = self.run_harness(f"required_absent_session_{index}")
+                self.assertNotEqual(code, 0)
+                self.assertIn("required case absent or duplicated: session", stderr)
+                self.assertEqual(state["resources"], [])
+
+    def test_each_session_usage_case_is_required_even_when_other_cases_pass(self):
+        for index in range(6, 13):
+            with self.subTest(index=index):
+                code, _, stderr, state = self.run_harness(f"required_absent_session_{index}")
+                self.assertNotEqual(code, 0)
+                self.assertIn("required case absent or duplicated: session", stderr)
+                self.assertEqual(state["resources"], [])
 
     def test_each_official_exporter_is_required_even_when_other_cases_pass(self):
         for suite in ("fidelity", "logs", "metrics"):

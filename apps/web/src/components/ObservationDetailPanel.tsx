@@ -19,6 +19,7 @@ import {
 	type ObservationMetadataInput,
 } from "../lib/api";
 import { PromptProvenanceCard } from "./PromptProvenanceCard";
+import { ObservationEvidence } from "./ObservationEvidence";
 
 import { JsonTree, MAX_JSON_TREE_NODES } from "./JsonTree";
 
@@ -26,6 +27,7 @@ const MAX_JSON_TREE_LIST_ENTRIES = 100;
 
 export interface ObservationDetailPanelProps {
 	observation: CanonicalObservation | null;
+	projectId?: string | null;
 	scores?: React.ReactNode;
 	onJumpToScores?: () => void;
 	headingRef?: React.Ref<HTMLHeadingElement>;
@@ -182,6 +184,7 @@ function MetadataList({
 
 export function ObservationDetailPanel({
 	observation,
+	projectId,
 	scores,
 	onJumpToScores,
 	headingRef,
@@ -279,10 +282,16 @@ export function ObservationDetailPanel({
 			? "OTLP detail truncated: some context, events, links or values were omitted or shortened. Source dropped counts are separate."
 			: null,
 		observation.input_retained_truncated === true
-			? "Input retained at 8 KiB"
+			? "Input retained at 8 KiB limit or less (may include legacy read clipping)"
 			: null,
 		observation.output_retained_truncated === true
-			? "Output retained at 8 KiB"
+			? "Output retained at 8 KiB limit or less (may include legacy read clipping)"
+			: null,
+		observation.input_excerpt_truncated === true
+			? "Input is a read excerpt"
+			: null,
+		observation.output_excerpt_truncated === true
+			? "Output is a read excerpt"
 			: null,
 		normalizeObservationMetadata(
 			observation.metadata as ObservationMetadataInput,
@@ -439,6 +448,16 @@ export function ObservationDetailPanel({
 				</div>
 			)}
 
+			{projectId &&
+				observation.project_id === projectId &&
+				observation.trace_id === traceId && (
+					<ObservationEvidence
+						key={`evidence:${observation.observation_id}`}
+						projectId={projectId}
+						traceId={traceId}
+						observationId={observation.observation_id}
+					/>
+				)}
 			<Tabs value={tab} onValueChange={setTab} className="p-4">
 				<TabsList className="h-auto flex-wrap justify-start max-sm:[&>button]:px-2 max-sm:[&>button]:py-2 max-sm:[&>button]:text-xs">
 					<TabsTrigger value="overview">Overview</TabsTrigger>

@@ -14,6 +14,15 @@ import {
 } from "../schemas/otlp.js";
 import { normalizeSpan, resourceProjectId } from "../db/gen-ai-attrs.js";
 import { discoveryTokens } from "../db/trace-discovery.js";
+import { sessionAttribution, sessionClaim } from "../db/session-attribution.js";
+import {
+	boundObservationText,
+	textEvidenceKeys,
+} from "../db/observation-retained-text.js";
+import {
+	observationUsage,
+	usageEvidenceKeys,
+} from "../db/observation-usage.js";
 import { promptProvenanceFromAttributes } from "../db/observation-metadata.js";
 import {
 	policyRedactionOptions,
@@ -25,6 +34,7 @@ import {
 	insertObservations,
 	insertTraces,
 	defaultClient,
+	type ObservationWrite,
 	type TenantScopedObservation,
 	type TenantScopedTrace,
 } from "../db/traces-writer.js";
@@ -39,7 +49,6 @@ import { logger } from "../lib/logger.js";
 import { isTransientStorageFailure } from "../lib/transient-storage-error.js";
 import {
 	boundObservationMetadata,
-	boundText,
 	utf8ByteLength,
 } from "../db/trace-payload-bounds.js";
 import {
@@ -529,7 +538,7 @@ export function createOtlpIngestHandler(
 		);
 		let remainingDetailBytes = MAX_OTLP_REQUEST_DETAIL_BYTES - spanCount * 64;
 		const traces = new Map<string, AggregatedTrace>();
-		const observations: TenantScopedObservation[] = [];
+		const observations: ObservationWrite[] = [];
 
 		try {
 			if (
@@ -560,8 +569,13 @@ export function createOtlpIngestHandler(
 							redaction.redactKeys,
 							redaction.redactInput,
 						);
+						const resourceSession = sessionClaim(
+							rs.resource,
+							resourceAttributes,
+						);
 						for (const ss of rs.scope_spans) {
 							for (const sourceSpan of ss.spans) {
+								const removedKeys = new Set<string>();
 								const span = {
 									...sourceSpan,
 									name: redactTraceText(sourceSpan.name, redaction),
@@ -570,8 +584,10 @@ export function createOtlpIngestHandler(
 										redaction.redactKeys,
 										redaction.redactInput,
 										true,
+										removedKeys,
 									),
 								};
+								const usage = observationUsage(span, removedKeys);
 								const normalized = normalizeSpan(
 									span,
 									resourceAttributes,
@@ -585,6 +601,15 @@ export function createOtlpIngestHandler(
 									...normalized.observation,
 									organization_id: tenant.organizationId,
 								};
+								const discovery = redaction.redactInput
+									? []
+									: discoveryTokens(trace, span.attributes, resourceAttributes);
+								const attribution = sessionAttribution(
+									sessionClaim(sourceSpan, span.attributes),
+									resourceSession,
+									discovery,
+									redaction.redactInput,
+								);
 								observation.metadata.prompt_provenance =
 									promptProvenanceFromAttributes(
 										(sourceSpan.attributes ?? []).filter(
@@ -665,8 +690,12 @@ export function createOtlpIngestHandler(
 									trace.output_text,
 									redaction,
 								);
-								const input = boundText(trace.input_text);
-								const output = boundText(trace.output_text);
+								const { input, output } = boundObservationText(
+									trace,
+									span.attributes,
+									removedKeys,
+									redaction.redactInput,
+								);
 								trace.input_text = input.value;
 								trace.output_text = output.value;
 								trace.input_retained_truncated = input.truncated;
@@ -678,15 +707,22 @@ export function createOtlpIngestHandler(
 								observation.metadata = boundObservationMetadata(
 									redactMetadata(observation.metadata, redaction),
 								);
-								observation.discovery = redaction.redactInput
-									? []
-									: discoveryTokens(trace, span.attributes, resourceAttributes);
+								observation.discovery = discovery;
 								const rank = spanRank(trace, observation);
 								traces.set(
 									trace.trace_id,
 									aggregateTrace(existingTrace, trace, rank),
 								);
-								observations.push({ ...observation, span_rank: rank });
+								observations.push({
+									...observation,
+									span_rank: rank,
+									usage,
+									sessionAttribution: attribution,
+									retainedText: {
+										input: input.evidence,
+										output: output.evidence,
+									},
+								});
 							}
 						}
 					}
@@ -722,7 +758,14 @@ export function createOtlpIngestHandler(
 		try {
 			for (const { trace } of traces.values())
 				resolvedDependencies.publishSync("trace.created", { trace });
-			for (const { span_rank: _, discovery: _tokens, ...o } of observations)
+			for (const {
+				span_rank: _,
+				discovery: _tokens,
+				usage: _usage,
+				retainedText: _retainedText,
+				sessionAttribution: _sessionAttribution,
+				...o
+			} of observations)
 				resolvedDependencies.publishSync("observation.created", {
 					observation: o,
 				});
@@ -760,6 +803,7 @@ function redactAttributes<T extends { key: string }>(
 	keys: string[],
 	allText = false,
 	spanStructure = false,
+	removedKeys?: Set<string>,
 ): T[] {
 	const redacted = new Set(keys);
 	const budget = {
@@ -768,6 +812,13 @@ function redactAttributes<T extends { key: string }>(
 	};
 	return attributes.flatMap((attribute) => {
 		const value = redactAttribute(attribute, redacted, budget, 0, allText);
+		if (
+			value === null &&
+			removedKeys &&
+			(usageEvidenceKeys.has(attribute.key) ||
+				textEvidenceKeys.has(attribute.key))
+		)
+			removedKeys.add(attribute.key);
 		return value === null ? [] : [value as T];
 	});
 }

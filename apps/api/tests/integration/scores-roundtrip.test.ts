@@ -16,6 +16,7 @@ import { createOtlpCredential } from "../../src/db/otlp-credentials.js";
 import { authenticationPool, pgPool } from "../../src/db/postgres.js";
 import { durableActorId } from "../../src/middleware/auth.js";
 import { Score, ScoreList } from "../../src/schemas/scores.js";
+import { TraceUsage } from "../../src/schemas/traces.js";
 import { otlpDisposableDatastores } from "../helpers/otlp-disposable-datastores.js";
 
 const database = `otlp_extension_${randomUUID().replaceAll("-", "")}`;
@@ -454,7 +455,17 @@ test("targeted trace detail returns only the exact retained observation within i
 		await detail(other.toUpperCase(), parent),
 	];
 	expect(variants.map((result) => result.status)).toEqual([200, 200]);
-	for (const result of variants) expect(await result.json()).toEqual(body);
+	// Read times can differ; selector casing still must not change any evidence.
+	function comparableDetail(detail: typeof body) {
+		expect(TraceUsage.parse(detail.trace_usage)).toEqual(detail.trace_usage);
+		return {
+			...detail,
+			trace_usage: { ...detail.trace_usage, read_started_at: "<read time>" },
+		};
+	}
+	const expected = comparableDetail(body);
+	for (const result of variants)
+		expect(comparableDetail(await result.json())).toEqual(expected);
 });
 
 test("Project and Actor isolate idempotency; a valid OTLP bearer has no score capability", async () => {

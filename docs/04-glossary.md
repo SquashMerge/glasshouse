@@ -30,8 +30,23 @@ Recognized top-level OpenInference kind enum values survive `all_text` for class
 
 > **Don't say "span" when you mean "observation".** "Span" is reserved for the UI label (the "Spans" tab) and for `observation.type === "span"` specifically.
 
+### Reported token evidence
+On [REST trace detail](03-otel-ingest.md#observation-evidence-in-rest-detail), `usage` is the canonical Observation's versioned report, not a billable invocation or aggregate. Storage `usage_version` 0 means unknown (object omitted); version 1 records nullable `usage_{input,output,cache_read_input,cache_write_input,reasoning,total}_tokens`. Each `_state` is the literal reporting key (`status: reported` with `source` and `count`) or `absent` after redaction, `invalid`, `duplicate`, `conflict` or legacy `unknown`. Zero is a report; total is never inferred. `usage_invocation` supplies `invocation`: `confirmed`, `excluded` or `unproven` under the single-span policy. Only an unambiguous OpenInference LLM on a CLIENT span without tool-name or GenAI operation markers can be confirmed. This does not identify an exporter or distinguish independent nested calls.
+
+### Trace usage
+`trace_usage` is [whole-Trace token evidence](03-otel-ingest.md#whole-trace-token-evidence) on the REST detail envelope only. It uses one canonical Observation per identity across the retained Trace, independent of page or selection. `eligible` means confirmed; `ambiguous` calls are withheld, including both ends of nested confirmations. Each `reported_sum` is an exact decimal string for that field's contributing reports, or `null` when none contribute. `available` describes the scan, not complete instrumentation; `unavailable` carries no partial results. `read_started_at` is API time, not an ingest watermark. This is neither a billing ledger nor the organization usage dashboard.
+
+### Retained text evidence
+On [REST trace detail](03-otel-ingest.md#observation-evidence-in-rest-detail), `retained_text` reports the same canonical Observation's post-redaction measurements. Storage `observations.retained_text_version` 0 means legacy or omitted evidence (object omitted). Version 1 records each eligible `input` and `output` independently: `pre_clip_bytes` and `retained_bytes` count UTF-8 bytes before and after Glasshouse retention, and `clipped` reports whether that clip removed text. An unknown measurement is `null` (all three storage columns null). Zero and false are measurements, not defaults. These facts do not describe upstream completeness, list excerpts, metadata truncation, pagination or SSE omission.
+
 ### Exact discovery
 An authorized, time-bounded live search of canonical Observations and the Traces containing them, not logs or metrics. `observations.discovery` stores allowlisted post-redaction labels from one span and its own resource. Explicit `resource.*` and `attr.*` filters never fall back; normalized session, environment and version prefer span values. An empty array has no discovery coverage. [Contract and historical limits](03-otel-ingest.md#logical-traces-and-exact-discovery).
+
+### Observation session attribution
+An internal [ingest policy decision](03-otel-ingest.md#observation-session-attribution) on one physical Observation, distinct from a discovery match or login session. `observations.session_attribution_version` 0 pairs with `session_attribution_state` `unknown` for historical or omitted evidence. Version 1 records `span_dot`, `span_underscore`, `resource_dot` or `resource_underscore` for a single permitted `session.id` (dot) or `session_id` (underscore) claim agreeing with discovery. Otherwise it records `unattributed`, even when discovery found a label. No identifier is copied into these fields.
+
+### Session usage
+`GET /v1/session-usage` is a [live Project-scoped token summary](03-otel-ingest.md#session-usage) for a single exact telemetry session label and inclusive Observation start window. `retained_session_window` includes only matching attested canonical Observations; full Trace ancestry still determines independence. `available` requires a contributor, including a measured zero. `no_measurement` is a completed scan without a contributor. `unavailable` describes a bounded read failure without coverage. Not a login session, organization rollup, snapshot or bill.
 
 ### Exact Observation lookup
 On REST trace detail, `observation_ids` returns the canonical rows for up to seven OTLP span IDs in that Project and Trace, omitting missing IDs. The singular `observation_id` used by [External scores](api-scores.md) returns one canonical row or `404`. Choose one selector, without a cursor. Neither filters the logical Trace summary. See [trace detail](03-otel-ingest.md#viewing-trace-metadata).
@@ -61,6 +76,9 @@ Metric read cursors bind the authorized Organization, canonical Project UUID and
 
 ## Observability UI
 
+- **Token usage** (preview) — an explicit [whole-Trace read](03-otel-ingest.md#whole-trace-token-evidence), not a sum of loaded rows. **Report coverage** breaks down contributions and withheld reports. **No report** means a field has no contributors, not a measured zero.
+- **Usage and retained text** (preview) — an exact Observation lookup in the inspector. Reported token sources and post-redaction UTF-8 retention measurements are independent of the current text excerpt and of whole-Trace eligibility.
+- **Session usage** (preview) — the Traces tab form for the [retained Session window](#session-usage). The active Project, exact telemetry label and inclusive UTC bounds identify a separate read, not a shared list filter or an estimate of upstream usage.
 - `/observability` — the second sidebar destination, directly after Dashboard, with Traces, Spans, and Logs tabs. The "Spans" tab is really the observations table (all four types mixed); the label is a legacy holdover.
 - `observabilityTabFocus` — browser history state recording the selected tab's focus intent so keyboard selection survives a protected-page remount during URL navigation. It carries no credentials or telemetry.
 - **Observability filters** — URL-backed Trace, Span, and Log filters. Debounced changes retain the current textbox and caret while rows reload; browser Back/Forward restores the saved filter values. The Logs **Body** search label maps to `logs.q` in the UI URL and `filter[q]` in the API.

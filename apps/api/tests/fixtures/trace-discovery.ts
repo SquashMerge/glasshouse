@@ -148,6 +148,8 @@ try {
 			"organization-usage-clickhouse",
 			"legacy-trace-payload-upgrade",
 			"trace-payload-bounds-real",
+			"session-usage",
+			"session-usage-route",
 		]) {
 			await run(
 				["bun", "--no-env-file", "test", `tests/integration/${test}.test.ts`],

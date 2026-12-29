@@ -83,6 +83,87 @@ function validOtlp(
 }
 
 describe("OTLP ingest publishes events", () => {
+	it("keeps populated session attribution off the raw event bus", async () => {
+		const published: unknown[] = [];
+		subscribe("observation.created", (event) => published.push(event));
+		subscribe("trace.created", (event) => published.push(event));
+		const response = await handleOtlpIngest(
+			new Request("http://x/v1/traces", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(
+					validOtlp([
+						{
+							trace_id: HEX32_A,
+							span_id: HEX16_A,
+							name: "session",
+							start_time_unix_nano: String(NOW_NS),
+							attributes: [{ key: "session.id", value: { stringValue: "A" } }],
+						},
+					]),
+				),
+			}),
+		);
+		expect(response.status).toBe(200);
+		expect(insertObservations).toHaveBeenCalledWith(
+			{},
+			[expect.objectContaining({ sessionAttribution: "span_dot" })],
+			expect.any(String),
+		);
+		expect(insertTraces).toHaveBeenCalledWith(
+			{},
+			[expect.not.objectContaining({ sessionAttribution: expect.anything() })],
+			expect.any(String),
+		);
+		expect(published).toHaveLength(2);
+		expect(JSON.stringify(published)).toContain(HEX16_A);
+		expect(JSON.stringify(published)).not.toMatch(
+			/sessionAttribution|session_attribution|span_dot|discovery/,
+		);
+	});
+
+	it("keeps pre-usage ranks and compatibility CSV without publishing storage facts", async () => {
+		const published: unknown[] = [];
+		subscribe("observation.created", (event) => published.push(event));
+		subscribe("trace.created", (event) => published.push(event));
+		const response = await handleOtlpIngest(
+			new Request("http://x/v1/traces", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(
+					validOtlp([
+						{
+							trace_id: HEX32_A,
+							span_id: HEX16_A,
+							name: "compatibility",
+							start_time_unix_nano: String(NOW_NS),
+							attributes: [
+								{ key: "gen_ai.usage.input_tokens", value: { intValue: "17" } },
+								{ key: "llm.token_count.prompt", value: { intValue: 18 } },
+								{ key: "llm.token_count.completion", value: { intValue: 0 } },
+							],
+						},
+					]),
+				),
+			}),
+		);
+		expect(response.status).toBe(200);
+		const trace = insertTraces.mock.calls[0]?.[1]?.[0];
+		const observation = insertObservations.mock.calls[0]?.[1]?.[0];
+		const rank = `0${String(NOW_NS).padStart(20, "0")}${HEX16_A}1844674407370955161576ceb3fc333e63aae1d27d4dd628e5bd356de92644e9273a3c3ba5e99cf58964`;
+		expect(trace.span_rank).toBe(rank);
+		expect(observation.span_rank).toBe(rank);
+		expect(trace.scores_summary).toBe("input_tokens:17,output_tokens:0");
+		expect(observation.usage.facts.input_tokens.state).toBe("conflict");
+		expect(observation.retainedText).toEqual({ input: null, output: null });
+		expect(trace).not.toHaveProperty("retainedText");
+		expect(published).toHaveLength(2);
+		expect(JSON.stringify(published)).not.toMatch(/"usage(?:_\w+)?":/);
+		expect(JSON.stringify(published)).not.toMatch(
+			/"(?:retainedText|retained_text_version|\w+_(?:pre_clip_bytes|retained_bytes|retention_clipped))":/,
+		);
+	});
+
 	it("maps transient project-lock and redaction failures to 503 before any writes", async () => {
 		for (const failure of ["lock", "redaction"] as const) {
 			insertTraces.mockClear();
@@ -230,6 +311,7 @@ describe("OTLP ingest publishes events", () => {
 		const observation = insertObservations.mock.calls.at(-1)?.[1]?.[0];
 		expect(trace.input_text).toBe("[REDACTED]");
 		expect(observation.input_text).toBe("[REDACTED]");
+		expect(observation.retainedText).toEqual({ input: null, output: null });
 		expect(JSON.stringify(observation.metadata)).not.toContain(secret);
 		expect(
 			new TextEncoder().encode(trace.output_text).byteLength,
@@ -494,7 +576,11 @@ describe("OTLP ingest publishes events", () => {
 							span_id: HEX16_A,
 							name: "single-span",
 							start_time_unix_nano: String(NOW_NS),
-							attributes: [],
+							attributes: [
+								{ key: "input.value", value: { stringValue: "ignored" } },
+								{ key: "gen_ai.prompt.0.content", value: { stringValue: "" } },
+								{ key: "output.value", value: { stringValue: "界" } },
+							],
 						},
 					]),
 				),
@@ -511,6 +597,13 @@ describe("OTLP ingest publishes events", () => {
 		);
 		expect(insertTraces).toHaveBeenCalledTimes(1);
 		expect(insertObservations).toHaveBeenCalledTimes(1);
+		expect(insertObservations.mock.calls[0]?.[1]?.[0]?.retainedText).toEqual({
+			input: { originalBytes: 0, retainedBytes: 0, clipped: false },
+			output: { originalBytes: 3, retainedBytes: 3, clipped: false },
+		});
+		expect(JSON.stringify([traces, observations])).not.toMatch(
+			/"(?:retainedText|originalBytes|retainedBytes|clipped|retained_text_version|\w+_(?:pre_clip_bytes|retained_bytes|retention_clipped))":/,
+		);
 	});
 
 	it("persists the authenticated organization with the resource project", async () => {

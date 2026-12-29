@@ -26,6 +26,7 @@ import {
 } from "@testing-library/react";
 import { TraceDetailPage } from "../../src/routes/observability/traces/$id";
 import { ObservationDetailPanel } from "../../src/components/ObservationDetailPanel";
+import { noReports, origin, reports } from "../fixtures/usage";
 import {
 	ApiError,
 	getScorePresence,
@@ -285,6 +286,285 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+describe("Whole Trace usage", () => {
+	const trace = { project_id: PROJECT_ID, trace_id: VALID_ID } as TraceRow;
+	const detail = { trace, observations: [], trace_usage: reports };
+	const toggle = () => screen.getByRole("button", { name: "Token usage" });
+	function start() {
+		selectedProjectId = PROJECT_ID;
+		const page = renderAt(VALID_ID);
+		act(() =>
+			handleByTraceId.get(VALID_ID)!.callbacks!.onSnapshot({
+				trace: { ...trace, scores_summary: "98765,12345" },
+				observations: [
+					makeObservation(),
+					makeObservation({ observation_id: "child", name: "step" }),
+				],
+				snapshot_truncated: true,
+				next_cursor: "later",
+			}),
+		);
+		return page;
+	}
+
+	it("reads one independent summary on demand over a partial tree, preserving precision and selection", async () => {
+		start();
+		const step = screen.getByRole("treeitem", { name: /step/ });
+		fireEvent.click(within(step).getByTestId("waterfall-bar"));
+		fireEvent.click(screen.getByRole("button", { name: "Tree" }));
+		expect(toggle()).toHaveAttribute("aria-expanded", "false");
+		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
+		const pending = Promise.withResolvers<typeof detail>();
+		mockedGetTraceDetail.mockReturnValueOnce(pending.promise);
+		fireEvent.click(toggle());
+		expect(screen.getByText(/Loading token usage/)).toBeVisible();
+		expect(mockedGetTraceDetail).toHaveBeenCalledExactlyOnceWith(
+			VALID_ID,
+			{ project_id: PROJECT_ID },
+			expect.any(AbortSignal),
+		);
+		await act(async () => pending.resolve(detail));
+		const region = screen.getByRole("region", { name: "Whole retained Trace" });
+		for (const label of [
+			"Input",
+			"Output",
+			"Cache read",
+			"Cache write",
+			"Reasoning",
+			"Reported total",
+		]) {
+			expect(within(region).getByText(label)).toBeVisible();
+		}
+		expect(region).toHaveTextContent("18014398509481981");
+		expect(region).toHaveTextContent(/Output\s*0/);
+		expect(region).toHaveTextContent(/Reported total\s*No report/);
+		expect(region).toHaveTextContent(/2 of 7 observations contributed/i);
+		expect(region).toHaveTextContent(/1 withheld/i);
+		expect(region).toHaveTextContent(/partial/i);
+		expect(region).toHaveTextContent(/not billing/i);
+		expect(region).not.toHaveTextContent("98765");
+		fireEvent.click(screen.getByTestId("refresh-trace"));
+		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(1);
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			...detail,
+			trace_usage: noReports,
+		});
+		fireEvent.click(
+			within(region).getByRole("button", { name: "Refresh usage" }),
+		);
+		expect(await within(region).findByText(/No measurement/)).toBeVisible();
+		expect(region).not.toHaveTextContent("18014398509481981");
+		expect(step).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("button", { name: "Tree" })).toHaveAttribute(
+			"aria-pressed",
+			"true",
+		);
+		expect(screen.getByText("Load remaining observations")).toBeVisible();
+	});
+
+	it("distinguishes read budget, failure and retry without treating any as an empty scan", async () => {
+		start();
+		mockedGetTraceDetail
+			.mockResolvedValueOnce({
+				...detail,
+				trace_usage: {
+					...origin,
+					status: "unavailable",
+					reason: "budget_exceeded",
+				},
+			})
+			.mockRejectedValueOnce(new Error("private"))
+			.mockResolvedValueOnce(detail);
+		fireEvent.click(toggle());
+		expect(await screen.findByText(/unavailable.*budget/i)).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "Retry usage" }));
+		expect(await screen.findByText(/Could not load token usage/)).toBeVisible();
+		expect(screen.queryByText(/No measurement|private/)).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Retry usage" }));
+		expect(await screen.findByText("18014398509481981")).toBeVisible();
+	});
+
+	it.each(["Project", "Trace", "suspension"])(
+		"drops a late read across %s changes",
+		async (change) => {
+			const page = start();
+			const pending = Promise.withResolvers<typeof detail>();
+			mockedGetTraceDetail.mockReturnValueOnce(pending.promise);
+			fireEvent.click(toggle());
+			if (change === "Project") selectedProjectId = OTHER_PROJECT_ID;
+			if (change === "Trace") setRoute("f".repeat(32));
+			if (change === "suspension") projectLoading = true;
+			page.rerender(<TraceDetailPage />);
+			expect(mockedGetTraceDetail.mock.calls[0]?.[2]?.aborted).toBe(true);
+			await act(async () => pending.resolve(detail));
+			projectLoading = false;
+			page.rerender(<TraceDetailPage />);
+			expect(screen.queryByText("18014398509481981")).toBeNull();
+		},
+	);
+
+	it("rejects a response for another Project rather than borrowing evidence", async () => {
+		start();
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			...detail,
+			trace: { ...trace, project_id: OTHER_PROJECT_ID },
+		});
+		fireEvent.click(toggle());
+		expect(await screen.findByText(/Could not load token usage/)).toBeVisible();
+		expect(screen.queryByText("18014398509481981")).toBeNull();
+	});
+});
+
+describe("Selected Observation evidence", () => {
+	const scope = { project_id: PROJECT_ID, trace_id: VALID_ID };
+	const first = "a".repeat(16);
+	const second = "b".repeat(16);
+	const usage = {
+		schema_version: 1,
+		invocation: "unproven",
+		input_tokens: {
+			status: "reported",
+			count: 0,
+			source: "gen_ai.usage.input_tokens",
+		},
+		output_tokens: { status: "invalid" },
+		cache_read_input_tokens: { status: "duplicate" },
+		cache_write_input_tokens: { status: "conflict" },
+		reasoning_tokens: { status: "absent" },
+		total_tokens: {
+			status: "reported",
+			count: 9007199254740991,
+			source: "llm.token_count.total",
+		},
+	} as const;
+	const row = { ...scope, observation_id: second } as ObservationRow;
+	const page = {
+		trace: scope as TraceRow,
+		trace_usage: reports,
+		observations: [
+			{
+				...row,
+				usage,
+				retained_text: {
+					schema_version: 1 as const,
+					input: { pre_clip_bytes: 8195, retained_bytes: 8191, clipped: true },
+					output: { pre_clip_bytes: 256, retained_bytes: 256, clipped: false },
+				},
+			},
+		],
+	};
+	const button = () =>
+		screen.getByRole("button", { name: "Usage and retained text" });
+	function start() {
+		selectedProjectId = PROJECT_ID;
+		renderAt(VALID_ID);
+		act(() =>
+			handleByTraceId.get(VALID_ID)!.callbacks!.onSnapshot({
+				observations: [
+					{ ...scope, ...makeObservation({ observation_id: first }) },
+					{
+						...scope,
+						...makeObservation({
+							observation_id: second,
+							parent_observation_id: first,
+							name: "child",
+							input_text: "tiny",
+							output_text: "excerpt",
+						}),
+						output_excerpt_truncated: true,
+					},
+				],
+			}),
+		);
+		const bar = screen.getByRole("button", {
+			name: /Select child waterfall bar/,
+		});
+		act(() => bar.focus());
+		fireEvent.click(bar);
+		expect(bar).toHaveFocus();
+		expect(mockedGetTraceDetail).not.toHaveBeenCalled();
+		fireEvent.click(button());
+	}
+
+	it("reads the selected span only and separates ingestion from excerpt and independent field reports", async () => {
+		mockedGetTraceDetail.mockResolvedValueOnce(page);
+		start();
+		expect(mockedGetTraceDetail).toHaveBeenCalledExactlyOnceWith(
+			VALID_ID,
+			{ project_id: PROJECT_ID, observation_id: second },
+			expect.any(AbortSignal),
+		);
+		const panel = screen.getByTestId("observation-detail");
+		expect(
+			await within(panel).findByText("gen_ai.usage.input_tokens"),
+		).toBeVisible();
+		for (const text of [
+			"Input0",
+			"invalid",
+			"duplicate",
+			"conflict",
+			"absent",
+			"9007199254740991",
+			"llm.token_count.total",
+			"unproven",
+			"not billing",
+			"8195",
+			"8191",
+			"256",
+			"UTF-8",
+			"Clipped at ingestion",
+			"Not clipped at ingestion",
+			"Output is a read excerpt",
+		]) {
+			expect(panel).toHaveTextContent(text);
+		}
+		expect(panel).not.toHaveTextContent("18014398509481981");
+		fireEvent.click(screen.getByTestId("open-trace-json"));
+		expect(screen.getByTestId("trace-raw-json")).not.toHaveTextContent("8195");
+		expect(
+			screen.getByRole("button", {
+				name: "External scores for this observation",
+			}),
+		).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("shows legacy unknowns without inventing usage or lengths from the snippets or flags", async () => {
+		mockedGetTraceDetail.mockResolvedValueOnce({
+			...page,
+			observations: [{ ...row, input_retained_truncated: true }],
+		});
+		start();
+		expect(await screen.findByText(/Token reports unknown/)).toBeVisible();
+		expect(
+			screen.getAllByText(/Ingestion clipping and byte counts unknown/),
+		).toHaveLength(2);
+		expect(
+			screen.queryByText(/Clipped at ingestion|4 bytes|7 bytes|No measurement/),
+		).toBeNull();
+	});
+
+	it("rejects the wrong span, retries, and never shows a late point read on the next selection", async () => {
+		const pending = Promise.withResolvers<typeof page>();
+		mockedGetTraceDetail
+			.mockResolvedValueOnce({
+				...page,
+				observations: [{ ...row, observation_id: first }],
+			})
+			.mockReturnValueOnce(pending.promise);
+		start();
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Retry evidence" }),
+		);
+		expect(screen.getByText(/Loading observation evidence/)).toBeVisible();
+		fireEvent.click(screen.getByRole("treeitem", { name: /root/ }));
+		expect(mockedGetTraceDetail.mock.calls[1]?.[2]?.aborted).toBe(true);
+		await act(async () => pending.resolve(page));
+		expect(screen.queryByText("llm.token_count.total")).toBeNull();
+		expect(button()).toHaveAttribute("aria-expanded", "false");
+		expect(mockedGetTraceDetail).toHaveBeenCalledTimes(2);
+	});
+});
 
 function openScores() {
 	const trigger = screen.getByRole("button", { name: "All external scores" });

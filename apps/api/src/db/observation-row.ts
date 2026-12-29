@@ -1,4 +1,6 @@
-import type { TenantScopedObservation } from "./traces-writer.js";
+import type { ObservationWrite } from "./traces-writer.js";
+import { retainedTextColumns } from "./observation-retained-text.js";
+import { usageColumns } from "./observation-usage.js";
 import { serializeObservationMetadata } from "./observation-metadata.js";
 import { boundObservationMetadata, boundText } from "./trace-payload-bounds.js";
 import { boundOtlpDetail } from "./otlp-detail.js";
@@ -9,7 +11,7 @@ export interface ObservationInsertRow {
 }
 
 export function observationToInsertRow(
-	observation: TenantScopedObservation,
+	observation: ObservationWrite,
 ): ObservationInsertRow {
 	const input = boundText(observation.input_text);
 	const output = boundText(observation.output_text);
@@ -18,6 +20,11 @@ export function observationToInsertRow(
 		trace_id: observation.trace_id,
 		span_rank: observation.span_rank ?? "",
 		discovery: observation.discovery ?? [],
+		...usageColumns(observation.usage),
+		...retainedTextColumns(observation.retainedText),
+		session_attribution_version:
+			observation.sessionAttribution === undefined ? 0 : 1,
+		session_attribution_state: observation.sessionAttribution ?? "unknown",
 		organization_id: observation.organization_id,
 		project_id: observation.project_id,
 		parent_observation_id: observation.parent_observation_id,
