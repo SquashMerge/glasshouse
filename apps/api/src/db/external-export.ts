@@ -1,4 +1,7 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
+import type { TrustedTenantContext } from "../middleware/auth.js";
+import { withActiveAuthorizedProjectLock } from "../tenancy.js";
+import { EvidenceError } from "./external-evaluation-runs.js";
 import {
 	type ExpectedExport,
 	type ExportEnd,
@@ -211,4 +214,52 @@ export function readExternalExportPage(
 			readTrials: (offset, limit) => loadTrials(db, header, offset, limit),
 		};
 	});
+}
+
+export async function prepareExternalExportPage(
+	pool: Pool,
+	tenant: TrustedTenantContext,
+	selection: Omit<ExpectedExport, "organization_id">,
+	options: ExportOptions,
+) {
+	if (tenant.ingestCredential) throw new EvidenceError(404);
+	const scope = { ...selection, organization_id: tenant.organizationId };
+	return withActiveAuthorizedProjectLock(
+		pool,
+		{ ...tenant, projectId: scope.project_id },
+		async (db) => {
+			await db.query("SET LOCAL statement_timeout = '5s'");
+			const run = await db.query<{ sealed: boolean }>(
+				`SELECT s.run_id IS NOT NULL AS sealed FROM external_evaluation_runs r
+ LEFT JOIN external_evaluation_seals s
+ ON (s.organization_id,s.project_id,s.run_id)=(r.organization_id,r.project_id,r.id)
+ WHERE r.organization_id=$1 AND r.project_id=$2 AND r.id=$3`,
+				key(scope),
+			);
+			if (!run.rows[0]) throw new EvidenceError(404);
+			if (!run.rows[0].sealed) throw new EvidenceError(409);
+			const page = await readExternalExportPage(db, scope, options).catch(
+				(cause) => {
+					if (cause.message === "RECORD_TOO_LARGE")
+						throw new EvidenceError(413);
+					if (
+						["PHASE_ORDER", "WRONG_REVISION", "INVALID_LIMIT"].includes(
+							cause.message,
+						)
+					)
+						throw new EvidenceError(400);
+					throw cause;
+				},
+			);
+			const receipt = await db.query(
+				`INSERT INTO external_export_page_audit_events (organization_id,project_id,run_id,actor_id)
+ VALUES ($1,$2,$3,$4)`,
+				[...key(scope), tenant.actorId],
+			);
+			if (receipt.rowCount !== 1) throw new Error("Missing page audit");
+			return page;
+		},
+		"destructive",
+		2000,
+	);
 }

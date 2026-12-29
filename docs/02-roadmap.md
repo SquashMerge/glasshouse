@@ -268,8 +268,9 @@ shipped. Schedules remain future work.
 
 Separately, the [external results API](external-evaluation-results.md#compare-sealed-arms)
 records client-reported trials and compares sealed arms with explicit coverage,
-compatibility and drill-down evidence. It does not run or verify a runner,
-grant gate authority or provide a reproducible export.
+compatibility and drill-down evidence. Admins can retrieve [bounded JSONL pages](external-evaluation-results.md#export-a-sealed-run)
+of one sealed report. This does not run or verify a runner, grant gate authority
+or establish independent client parity with the comparison results.
 
 **Goal:** complete the transition from one-off Experiments into reliable,
 reusable Evaluation Definitions and Runs while continuing to use the current

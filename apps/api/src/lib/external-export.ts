@@ -562,11 +562,15 @@ function prepare(
 	function render(
 		{ phase, offset, size, byteLimit }: ReturnType<typeof select>,
 		rows: readonly Immutable<ExportTrial>[],
-	): { bytes: Buffer; next_cursor: string | null } {
+	): { export_id: string; bytes: Buffer; next_cursor: string | null } {
 		if (phase === null) {
 			const bytes = line(manifest);
 			check(bytes.length <= byteLimit, "RECORD_TOO_LARGE");
-			return { bytes, next_cursor: encode(export_id, "metric_definition", 0) };
+			return {
+				export_id,
+				bytes,
+				next_cursor: encode(export_id, "metric_definition", 0),
+			};
 		}
 		if (phase === "trial")
 			check(Array.isArray(rows) && rows.length === size, "COUNT_MISMATCH");
@@ -617,7 +621,7 @@ function prepare(
 			next < lengths[phase]
 				? encode(export_id, phase, next)
 				: nextPhase && encode(export_id, nextPhase, 0);
-		return { bytes: Buffer.concat(chunks, total), next_cursor };
+		return { export_id, bytes: Buffer.concat(chunks, total), next_cursor };
 	}
 	return { key, select, render };
 }

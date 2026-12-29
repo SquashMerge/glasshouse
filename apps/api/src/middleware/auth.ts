@@ -232,8 +232,13 @@ export const PUBLIC_API_ROUTES = new Set([
 ]);
 export const AUTH_SESSION_TOKEN_CONTEXT_KEY = "authSessionToken";
 
+export function isExternalExportPath(path: string): boolean {
+	return /^\/v1\/external-evaluation-runs\/[^/]+\/export$/.test(path);
+}
+
 export function ownsAuthenticationFence(method: string, path: string): boolean {
 	return (
+		(method === "GET" && isExternalExportPath(path)) ||
 		(method === "POST" &&
 			[
 				"/v1/auth/logout",
@@ -403,7 +408,7 @@ export function authenticationMiddleware(
 		c.set(TRUSTED_TENANT_CONTEXT_KEY, principal);
 		if (token !== undefined) c.set(AUTH_SESSION_TOKEN_CONTEXT_KEY, token);
 		c.header("Cache-Control", "no-store");
-		// Auth-control routes revalidate under their own mutation transaction.
+		// Auth controls and each export page fence the principal in their transaction.
 		// SSE releases the initial fence; every delivered frame acquires its own.
 		if (
 			ownsAuthenticationFence(c.req.method, c.req.path) ||

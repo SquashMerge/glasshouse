@@ -91,7 +91,7 @@ Expect `sealed_partial`: two planned cells, one observed and eligible, one missi
 
 Every request requires exactly one `?project_id=<uuid>` for an active Project. Omit `x-glasshouse-project-id`; it cannot substitute for the query and must agree if present. Use configured Basic auth or a [local session](local-sessions-runbook.md). A presented session cookie takes precedence even when invalid. All POSTs require trusted request origin checks and, for cookies, `x-glasshouse-csrf`. OTLP bearer credentials do not work here.
 
-Effective Project authority is checked on each request, including retries. Admin, User and Read-only can use the GET endpoints and `POST /compare` (`product_read`); only Admin and User can create, append or seal (`curation_write`), even in compatibility mode. Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
+Effective Project authority is checked on each request, including retries. Admin, User and Read-only can list, inspect trials and runs, and `POST /compare` (`product_read`). Only Admin and User can create, append or seal (`curation_write`), even in compatibility mode. Only Admin can export (`destructive`). Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
 
 | Method and path | Success |
 |---|---|
@@ -102,12 +102,30 @@ Effective Project authority is checked on each request, including retries. Admin
 | `GET /v1/external-evaluation-runs` | 200: `items` newest first; summary manifests omit `items`, `definitions` and `comparison` |
 | `GET /v1/external-evaluation-runs/{id}` | 200: the run itself, with full manifest and current coverage |
 | `GET /v1/external-evaluation-runs/{id}/trials` | 200: `run_id`, `project_id`, `state`, `coverage`, `items` in plan order (including missing cells), `next_cursor` |
+| `GET /v1/external-evaluation-runs/{id}/export` | 200: one [Admin-only JSONL page](#export-a-sealed-run) of a single sealed run |
 
 POST strict JSON with `Content-Type: application/json`. For writes, supply a fresh `Idempotency-Key` per operation. Receipts include `run` and `replayed`. After an uncertain response retry the same target, key and typed payload (array order matters, object key order does not). Keys are scoped by Organization, Project, Actor and operation, **not** by run. Matching retries return 200 with current run state and original IDs, even after sealing. A seal is final (`sealed_complete` or `sealed_partial`); correct evidence by creating a new plan with the sealed same-Project run as `predecessor_id`.
 
-Only list and trials take query parameters `limit` (1–20, default 20) and `cursor` (up to 320 characters). Pass `next_cursor` unchanged on the same endpoint, Organization, Project and, for trials, run until null. These opaque positions are neither signed authorization nor snapshots. Restart pagination when scope changes; coverage can change while uploading.
+For list and trials, use query parameters `limit` (1–20, default 20) and `cursor` (up to 320 characters). Pass `next_cursor` unchanged on the same endpoint, Organization, Project and, for trials, run until null. These opaque positions are neither signed authorization nor snapshots. Restart pagination when scope changes; coverage can change while uploading.
 
 Errors: 400 invalid request, plan, score or cursor; 401 unauthenticated; 403 origin/CSRF failure; 404 unavailable Project, authority or evidence; 409 changed retry, duplicate attempt, unsealed predecessor or seal/state conflict; 413 oversized body or comparison response; 500 server failure. Do not infer resource existence from a denial.
+
+## Export a sealed run
+
+Send a same-origin GET with the exact run UUID. For the first page, omit `cursor`:
+
+```text
+GET /v1/external-evaluation-runs/{id}/export?project_id={project_id}&format=external-export.v1&projection=comparison.v1&history=latest
+```
+
+All four query fields are required exactly once. `latest` selects the highest accepted attempt index per planned cell, even if it failed. `all` includes every accepted attempt, highest first. Both preserve missing cells, `false`, zero and optional comparison declarations. Neither reads live telemetry or exports trace links, Actor IDs, batch IDs or retry keys. Treat the remaining IDs, labels and measurements as sensitive client claims, not verified results.
+
+- Optional `limit` is 1–20 data records (default 20); `byte_limit` is 1–262144 UTF-8 bytes (default 262144), including line feeds and any trailer. Use decimal integers without leading zeros. A page can stop early. The last trial and `export_end` must fit together.
+- A 200 response is raw `application/x-ndjson`, `Cache-Control: no-store`, with the fixed attachment name `external-evidence.jsonl`. The first page contains only `export_manifest`. Pin `X-Glasshouse-Export-Id` from that response. Check each response and record against it. Pass `X-Glasshouse-Next-Cursor` unchanged as `cursor` (at most 320 characters) with the same Project, run, format, projection and history. The header is absent on the last page. The cursor is a position, not a credential.
+- Write whole pages in order to a private, size-limited temporary destination. Retry the same position and limits for identical bytes; replace a retried page rather than appending twice. Do not treat a short page, a missing header alone or a disconnected response as completion. Check the [record sequence](design/external-export-projection.md), offsets, trailer counts and clean EOF before accepting the file. Discard an inconsistent prefix. A complete file may describe a `sealed_partial` run. The ID binds a revision, not the payload, origin or truth of the report.
+- Unknown or repeated fields and invalid continuations are rejected. An unavailable run, Project or permission returns 404; an authorized open run returns 409. If the next whole unit cannot fit, 413 leaves the cursor unchanged on the client; retry with a larger budget. A failed page returns no evidence, export ID or continuation. Do not use `HEAD` to probe for a file.
+
+Each page requires fresh authority. PostgreSQL records one **prepared page** per committed request, including retries, before the API returns bytes. This is not proof of delivery. The append-only receipt retains only its ID, Organization, Project, run, Actor and time, even after Project deletion. It has no automatic expiry or public audit feed. Deletion does not retract downloads or backups.
 
 ## Compare sealed arms
 
