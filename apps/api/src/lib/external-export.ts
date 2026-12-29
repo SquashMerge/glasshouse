@@ -70,8 +70,16 @@ export type ExportSource = {
 	readTrials: Read<"trial", ExportTrial>;
 };
 
-type Options = { cursor: string | null; limit: number; byteLimit?: number };
-type Expected = Binding & { export_id?: string };
+export type ExportOptions = {
+	cursor: string | null;
+	limit: number;
+	byteLimit?: number;
+};
+export type ExpectedExport = Binding & { export_id?: string };
+type PageSource = Pick<ExportSource, "header" | "end"> & {
+	plan: readonly ExportPlan[];
+	readTrials(offset: number, limit: number): Promise<readonly ExportTrial[]>;
+};
 type Immutable<T> = { readonly [K in keyof T]: Immutable<T[K]> };
 type Phase = "metric_definition" | "item" | "trial";
 type Lengths = Record<Phase, number>;
@@ -94,14 +102,18 @@ function check(valid: unknown, code: Failure): asserts valid {
 }
 
 // Neither decoder details nor a source exception (including its cause) cross this boundary.
+function reject(error: unknown): never {
+	const code = error instanceof Rejection ? error.code : "INCOMPLETE_EXPORT";
+	const failure = new Error(code);
+	failure.stack = code;
+	throw failure;
+}
+
 function guarded<T>(run: () => T): T {
 	try {
 		return run();
 	} catch (error) {
-		const code = error instanceof Rejection ? error.code : "INCOMPLETE_EXPORT";
-		const failure = new Error(code);
-		failure.stack = code;
-		throw failure;
+		reject(error);
 	}
 }
 
@@ -239,8 +251,10 @@ function indexPlan(
 	m: Manifest,
 	key: Revision,
 	planned: number,
-	load: ExportSource["readPlan"],
+	load: ExportSource["readPlan"] | PageSource["plan"],
 ) {
+	if (typeof load !== "function")
+		check(load.length === planned, "COUNT_MISMATCH");
 	const arms = new Map(m.arms.map((a, i) => [a.arm, i]));
 	const items = new Map(m.items.map((item, i) => [item.item_key, i]));
 	const seen = new Set<string>();
@@ -254,7 +268,10 @@ function indexPlan(
 		attempts = 0;
 	for (let offset = 0; offset < planned; offset += maxRows) {
 		const limit = Math.min(maxRows, planned - offset);
-		const rows = read({ ...key, phase: "plan", offset, limit }, load);
+		const rows =
+			typeof load === "function"
+				? read({ ...key, phase: "plan", offset, limit }, load)
+				: load.slice(offset, offset + limit);
 		for (let i = 0; i < limit; i++) {
 			const p = rows[i]!;
 			const n = offset + i;
@@ -428,25 +445,23 @@ function line(record: object) {
 	return Buffer.from(`${JSON.stringify(record)}\n`, "utf8");
 }
 
-function prepare(expected: Expected, source: ExportSource) {
-	const h = source.header;
-	const e = source.end;
-	const { readPlan, readTrials } = source;
-	check(
-		typeof readPlan === "function" && typeof readTrials === "function",
-		"INCOMPLETE_EXPORT",
-	);
+function bindingFor(expected: ExpectedExport) {
 	const history = expected.history;
 	const organization_id = canonical(expected.organization_id);
 	const project_id = canonical(expected.project_id);
 	const run_id = canonical(expected.run_id);
-	const binding = { organization_id, project_id, run_id, history };
-	check(
-		(history === "latest" || history === "all") &&
-			h.format === format &&
-			h.projection === projection,
-		"WRONG_REVISION",
-	);
+	check(history === "latest" || history === "all", "WRONG_REVISION");
+	return { organization_id, project_id, run_id, history };
+}
+
+function prepare(
+	binding: Binding,
+	pin: string | undefined,
+	{ header: h, end: e }: Pick<ExportSource, "header" | "end">,
+	readPlan: ExportSource["readPlan"] | PageSource["plan"],
+) {
+	const { organization_id, project_id, run_id, history } = binding;
+	check(h.format === format && h.projection === projection, "WRONG_REVISION");
 	sameScope(binding, h);
 	sameScope(binding, e);
 	const predecessor_id =
@@ -486,10 +501,7 @@ function prepare(expected: Expected, source: ExportSource) {
 		projection,
 		history,
 	]);
-	check(
-		expected.export_id === undefined || expected.export_id === export_id,
-		"WRONG_REVISION",
-	);
+	check(pin === undefined || pin === export_id, "WRONG_REVISION");
 	const key = { ...binding, export_id };
 	const { observed_count, missing_count, attempt_count, record_count } = e;
 	const plan = indexPlan(m, key, planned, readPlan);
@@ -536,25 +548,28 @@ function prepare(expected: Expected, source: ExportSource) {
 		trial: planned,
 	};
 
-	function page({ cursor, limit, byteLimit = maxBytes }: Options): {
-		bytes: Buffer;
-		next_cursor: string | null;
-	} {
+	function select({ cursor, limit, byteLimit = maxBytes }: ExportOptions) {
 		check(
 			within(limit, 1, maxRows) && within(byteLimit, 1, maxBytes),
 			"INVALID_LIMIT",
 		);
-		if (cursor === null) {
+		if (cursor === null) return { phase: null, offset: 0, size: 0, byteLimit };
+		const { phase, offset } = decode(cursor, export_id, lengths);
+		const size = Math.min(limit, lengths[phase] - offset);
+		return { phase, offset, size, byteLimit };
+	}
+
+	function render(
+		{ phase, offset, size, byteLimit }: ReturnType<typeof select>,
+		rows: readonly Immutable<ExportTrial>[],
+	): { bytes: Buffer; next_cursor: string | null } {
+		if (phase === null) {
 			const bytes = line(manifest);
 			check(bytes.length <= byteLimit, "RECORD_TOO_LARGE");
 			return { bytes, next_cursor: encode(export_id, "metric_definition", 0) };
 		}
-		const { phase, offset } = decode(cursor, export_id, lengths);
-		const size = Math.min(limit, lengths[phase] - offset);
-		const rows =
-			phase === "trial"
-				? read({ ...key, phase, offset, limit: size }, readTrials)
-				: [];
+		if (phase === "trial")
+			check(Array.isArray(rows) && rows.length === size, "COUNT_MISMATCH");
 		const chunks: Buffer[] = [];
 		let total = 0,
 			next = offset,
@@ -604,12 +619,61 @@ function prepare(expected: Expected, source: ExportSource) {
 				: nextPhase && encode(export_id, nextPhase, 0);
 		return { bytes: Buffer.concat(chunks, total), next_cursor };
 	}
-	return {
-		export_id,
-		page: (options: Options) => guarded(() => page(options)),
-	};
+	return { key, select, render };
 }
 
-export function openExternalExport(expected: Expected, source: ExportSource) {
-	return guarded(() => prepare(expected, source));
+export function openExternalExport(
+	expected: ExpectedExport,
+	source: ExportSource,
+) {
+	return guarded(() => {
+		const { readPlan, readTrials } = source;
+		check(
+			typeof readPlan === "function" && typeof readTrials === "function",
+			"INCOMPLETE_EXPORT",
+		);
+		const { key, select, render } = prepare(
+			bindingFor(expected),
+			expected.export_id,
+			source,
+			readPlan,
+		);
+		return {
+			export_id: key.export_id,
+			page: (options: ExportOptions) =>
+				guarded(() => {
+					const page = select(options);
+					const { phase, offset, size } = page;
+					const rows =
+						phase === "trial"
+							? read({ ...key, phase, offset, limit: size }, readTrials)
+							: [];
+					return render(page, rows);
+				}),
+		};
+	});
+}
+
+// A transaction supplies one bounded plan and owns the trial query. Never
+// return a writer or a deferred read to the caller of this single-page bridge.
+export async function projectExternalExportPage(
+	expected: ExpectedExport,
+	options: ExportOptions,
+	load: (binding: Readonly<Binding>) => Promise<PageSource>,
+) {
+	try {
+		const binding = Object.freeze(bindingFor(expected));
+		const pin = expected.export_id;
+		const { cursor, limit, byteLimit } = options;
+		const source = await load(binding);
+		const { select, render } = prepare(binding, pin, source, source.plan);
+		const page = select({ cursor, limit, byteLimit });
+		const rows =
+			page.phase === "trial"
+				? await source.readTrials(page.offset, page.size)
+				: [];
+		return render(page, rows);
+	} catch (error) {
+		reject(error);
+	}
 }

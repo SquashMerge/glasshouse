@@ -8,6 +8,7 @@ import {
 	type ExportSource,
 	type ExportTrial,
 	openExternalExport,
+	projectExternalExportPage,
 } from "../../src/lib/external-export.js";
 
 const scope = {
@@ -712,6 +713,37 @@ for (const partial of [false, true]) {
 		});
 	}
 }
+
+test("single-page async reads preserve pure legacy and paired bytes and continuations", async () => {
+	for (const history of ["latest", "all"] as const) {
+		for (const f of [
+			legacy(history),
+			paired(false, history),
+			paired(true, history),
+		]) {
+			const expected = { ...scope, run_id: f.header.run_id, history };
+			const writer = openExternalExport(expected, source(f));
+			let cursor: string | null = null;
+			do {
+				const options = { cursor, limit: 5 };
+				const page = writer.page(options);
+				const actual = await projectExternalExportPage(
+					expected,
+					options,
+					async () => ({
+						header: f.header,
+						end: f.end,
+						plan: f.plan,
+						readTrials: async (offset, limit) =>
+							f.trials.slice(offset, offset + limit),
+					}),
+				);
+				expect(actual).toEqual(page);
+				cursor = page.next_cursor;
+			} while (cursor !== null);
+		}
+	}
+});
 
 function refuses(action: () => unknown, code: string) {
 	let failure: unknown;
