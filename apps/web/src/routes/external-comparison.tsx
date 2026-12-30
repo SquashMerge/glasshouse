@@ -53,9 +53,8 @@ const returns = new WeakMap<
 		key: string;
 		slots: Slot[];
 		pages: Trail;
-		selection: Selection;
 		levels: Level[];
-	}
+	} & ({ historyVisit: string } | { selection: Selection })
 >();
 
 export function ExternalComparisonPage() {
@@ -90,22 +89,26 @@ function Workspace({ scope }: { scope: Scope }) {
 	const session = getAuthSession()!;
 	const { __TSR_key: entry, historyVisit } = useLocation().state;
 	const { saved, forget } = useHistoryNavigation(scope);
-	const [handoff] = useState(() =>
+	const [handoff, setHandoff] = useState(() =>
 		historyVisit &&
 		saved?.kind === "history" &&
 		saved.compare?.visit === historyVisit
-			? saved.compare.selection
+			? saved.compare
 			: undefined,
 	);
 	const key = JSON.stringify([...scope, entry]);
 	const visit = useId();
 	const forgetReturn = useCallback(() => {
 		if (returns.get(session)?.key === key) returns.delete(session);
-		if (historyVisit) forget();
-	}, [session, key, historyVisit, forget]);
+		if (handoff) forget();
+	}, [session, key, handoff, forget]);
 	const [back] = useState(() => {
-		const saved = returns.get(session);
-		return entry && saved?.key === key ? saved : undefined;
+		const prior = returns.get(session);
+		if (!entry || prior?.key !== key) return;
+		if ("selection" in prior) return prior;
+		// History owns the selection, even after a detour through telemetry.
+		if (handoff && prior.historyVisit === handoff.visit)
+			return { ...prior, selection: handoff.selection };
 	});
 
 	const [slots, setSlots] = useState(
@@ -114,7 +117,7 @@ function Workspace({ scope }: { scope: Scope }) {
 	const [pages, setPages] = useState(back?.pages ?? firstPage);
 	const [metric, setMetric] = useState(back?.selection.metric ?? "");
 	const [selection, setSelection] = useState<Selection | undefined>(
-		back?.selection ?? handoff,
+		back?.selection ?? handoff?.selection,
 	);
 	const [levels, setLevels] = useState<Level[]>(
 		back?.levels ??
@@ -181,7 +184,7 @@ function Workspace({ scope }: { scope: Scope }) {
 						returns.set(session, {
 							key,
 							pages,
-							selection,
+							...(handoff ? { historyVisit: handoff.visit } : { selection }),
 							levels,
 							slots: slots.map(({ label, run, arm }) => ({
 								label,
@@ -201,7 +204,8 @@ function Workspace({ scope }: { scope: Scope }) {
 						});
 				}}
 				edit={(refreshPicker) => {
-					if (historyVisit || refreshPicker) forgetReturn();
+					if (handoff || refreshPicker) forgetReturn();
+					setHandoff(undefined);
 					if (refreshPicker) {
 						// Previously authorized options are not a fresh picker after denial.
 						setSlots([pickerSlot(0), pickerSlot(1)]);

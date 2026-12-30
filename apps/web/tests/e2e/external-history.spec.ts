@@ -1,10 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
-import { controls } from "../fixtures/external-comparison";
+import { expect, test, type Page, type Request } from "@playwright/test";
+import { controls, seedComparison } from "../fixtures/external-comparison";
 import { seedHistory } from "../fixtures/external-history";
 import { externalPath } from "../fixtures/external-results";
 import { loginAndSelectE2eProject, selectProject } from "./project-fixture";
 
 const historyPath = `${externalPath}/history`;
+const comparePath = `${externalPath}/compare`;
 const revisionPath = `${externalPath}/revision-status`;
 type Fixture = Awaited<ReturnType<typeof seedHistory>>;
 async function fits(page: Page) {
@@ -448,6 +449,129 @@ for (const boundary of ["selection", "Project", "revalidation"]) {
 	});
 }
 
+type Pair = Awaited<ReturnType<typeof seedComparison>>;
+async function traceRoundTrip(
+	page: Page,
+	{ matched, trace_id }: Pair,
+	candidate: string,
+	metric: string,
+) {
+	const { main, button } = controls(page);
+	await button("View items in orders").click();
+	await button("View trials for address").click();
+	await button("Attempts · latest 0 for Baseline, address, trial 1").click();
+	const jump = main.getByRole("link", { name: "Open trace" });
+	await jump.press("Enter");
+	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
+	const [response] = await Promise.all([
+		page.waitForResponse((r) => new URL(r.url()).pathname === comparePath),
+		page.goBack(),
+	]);
+	await expect(jump).toBeFocused();
+	await expect(button("Attempt 0 · Latest")).toHaveAttribute(
+		"aria-pressed",
+		"true",
+	);
+	expect(response.status()).toBe(200);
+	expect(response.request().postDataJSON()).toEqual({
+		version: "comparison.v1",
+		baseline: { run_id: matched, arm: "control" },
+		candidates: [{ run_id: matched, arm: candidate }],
+		metric,
+		view: "evidence",
+		target: {
+			run_id: matched,
+			arm: "control",
+			item_key: "address",
+			trial_index: 1,
+			attempt_index: 0,
+		},
+	});
+}
+
+async function historyAttempt(page: Page, pair: Pair) {
+	const { main, field, button, side } = controls(page);
+	await openHistory(page, pair.matched);
+	await side("Baseline", pair.matched, "control");
+	await field("Metric").selectOption("latency");
+	await field("Candidate arm").fill("compact");
+	await button("View history").press("Enter");
+	const point = main.getByRole("link", {
+		name: `Compare compact-v3 run ${pair.matched}`,
+	});
+	await point.press("Enter");
+	await traceRoundTrip(page, pair, "compact", "latency");
+	return point;
+}
+
+async function forwardToPicker(page: Page) {
+	const { main, field, button } = controls(page);
+	const comparisons: unknown[] = [];
+	function record(req: Request) {
+		if (new URL(req.url()).pathname === comparePath)
+			comparisons.push(req.postDataJSON());
+	}
+	page.on("request", record);
+	await page.goForward();
+	await expect(page).toHaveURL(/\/evaluations\/external\/compare$/);
+	const coverage = main.getByRole("table", { name: "Whole-arm coverage" });
+	await expect(field("Candidate 1 run").or(coverage)).toBeVisible();
+	expect(
+		comparisons,
+		"Forward must not dispatch the obsolete comparison",
+	).toEqual([]);
+	await expect(field("Baseline run")).toHaveValue("");
+	await expect(field("Candidate 1 run")).toHaveValue("");
+	await expect(field("Metric")).toHaveValue("");
+	await expect(button("Compare")).toBeDisabled();
+	page.off("request", record);
+	expect(comparisons).toEqual([]);
+}
+
+test("editing History after a trace return prevents Forward from restoring the old attempt", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const pair = await seedComparison(request, project.id);
+	const point = await historyAttempt(page, pair);
+	await page.goBack();
+	await expect(point).toBeFocused();
+	const { field, button, side } = controls(page);
+	await field("Metric").selectOption("exact");
+	await expect(point).toHaveCount(0);
+	await forwardToPicker(page);
+
+	await side("Baseline", pair.matched, "control");
+	await side("Candidate 1", pair.matched, "offline");
+	await field("Metric").selectOption("exact");
+	await button("Compare").click();
+	await traceRoundTrip(page, pair, "offline", "exact");
+});
+
+async function deniedReturn(page: Page, otherId: string, baseline: string) {
+	const { main, field } = controls(page);
+	await page.route(
+		(url) => url.pathname === historyPath,
+		async (route) => {
+			const url = new URL(route.request().url());
+			url.searchParams.set("project_id", otherId);
+			const response = await route.fetch({ url: url.href });
+			expect(response.status()).toBe(404);
+			await route.fulfill({ response });
+		},
+		{ times: 1 },
+	);
+	await page.goBack();
+	await expect(main.getByRole("alert")).toContainText("Evidence unavailable");
+	await expect(field("Baseline run")).toHaveCount(0);
+	await expect(main).not.toContainText(baseline);
+	await forwardToPicker(page);
+	await page.goBack();
+	await expect(field("Baseline run")).toHaveValue("");
+	await expect(main.getByRole("list", { name: "Sealed runs" })).toHaveCount(0);
+}
+
 test("a denied return discards controls and the forward comparison", async ({
 	page,
 	request,
@@ -462,30 +586,31 @@ test("a denied return discards controls and the forward comparison", async ({
 	const data = await seedHistory(request, project.id);
 	await openHistory(page, data.baseline);
 	await choose(page, data);
-	const { main, field, button } = controls(page);
+	const { main, button } = controls(page);
 	await button("View history").press("Enter");
 	await main.getByRole("link", { name: /^Compare build/ }).press("Enter");
 	await expect(
 		main.getByRole("table", { name: "Whole-arm coverage" }),
 	).toBeVisible();
-	await page.route(
-		(url) => url.pathname === historyPath,
-		async (route) => {
-			const url = new URL(route.request().url());
-			url.searchParams.set("project_id", other.id);
-			const response = await route.fetch({ url: url.href });
-			expect(response.status()).toBe(404);
-			await route.fulfill({ response });
-		},
-		{ times: 1 },
+	await deniedReturn(page, other.id, data.baseline);
+});
+
+test("Forward restores a trace return only while the History point is still available", async ({
+	page,
+	request,
+}) => {
+	const project = await loginAndSelectE2eProject(page);
+	const other = await selectProject(
+		page,
+		"E2E Other Project",
+		"e2e-other-project",
 	);
+	await selectProject(page, project.name, project.slug);
+	const pair = await seedComparison(request, project.id);
+	const point = await historyAttempt(page, pair);
 	await page.goBack();
-	await expect(main.getByRole("alert")).toContainText("Evidence unavailable");
-	await expect(field("Baseline run")).toHaveCount(0);
-	await expect(main).not.toContainText(data.baseline);
+	await expect(point).toBeFocused();
 	await page.goForward();
-	await expect(field("Baseline run")).toHaveValue("");
-	await page.goBack();
-	await expect(field("Baseline run")).toHaveValue("");
-	await expect(main.getByRole("list", { name: "Sealed runs" })).toHaveCount(0);
+	await expect(page.getByRole("link", { name: "Open trace" })).toBeFocused();
+	await deniedReturn(page, other.id, pair.matched);
 });
