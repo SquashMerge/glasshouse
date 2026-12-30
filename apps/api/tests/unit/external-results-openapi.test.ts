@@ -55,23 +55,280 @@ async function document() {
 	};
 	return (await openapiApp.request("/openapi.json")).json() as Promise<{
 		components: { schemas: Record<string, object> };
-		paths: {
+		paths: Record<
+			`/v1/external-evaluation-runs/${"compare" | "history" | "revision-status"}`,
+			{
+				post: {
+					operationId: string;
+					parameters: { name: string }[];
+					requestBody: JsonBody;
+					responses: Record<number, JsonBody>;
+				};
+			}
+		> & {
 			"/v1/external-evaluation-runs/{id}/export": {
 				get: {
 					parameters: { name: string; required: boolean }[];
 					responses: Record<number, { headers: object; content: object }>;
 				};
 			};
-			"/v1/external-evaluation-runs/compare": {
-				post: {
-					parameters: { name: string }[];
-					requestBody: JsonBody;
-					responses: Record<number, JsonBody>;
-				};
-			};
 		};
 	}>;
 }
+
+test("external revision status exposes named response models for client generation", async () => {
+	const doc = await document();
+	const { schemas } = doc.components;
+	const { responses } =
+		doc.paths["/v1/external-evaluation-runs/revision-status"].post;
+	const ref = (name: string) => {
+		expect(schemas[name], name).toBeDefined();
+		return { $ref: `#/components/schemas/${name}` };
+	};
+	expect(responses[200]!.content["application/json"].schema).toEqual(
+		ref("ExternalRevisionStatus"),
+	);
+	expect(responses[503]!.content["application/json"].schema).toEqual(
+		ref("ExternalRevisionIndeterminate"),
+	);
+	const variants = [
+		["ExternalRevisionNoMatch", ["no_match"], null],
+		[
+			"ExternalRevisionUploading",
+			["uploading"],
+			"ExternalRevisionUploadingRun",
+		],
+		[
+			"ExternalRevisionSealed",
+			["sealed_partial", "sealed_complete"],
+			"ExternalRevisionSealedRun",
+		],
+	] as const;
+	expect(schemas.ExternalRevisionStatus).toMatchObject({
+		oneOf: variants.map(([name]) => ref(name)),
+	});
+	for (const [name, statuses, run] of variants) {
+		expect(schemas[name]).toMatchObject({
+			properties: {
+				status: { enum: statuses },
+				selector: ref("ExternalRevisionSelector"),
+				run: run ? ref(run) : { type: "null" },
+			},
+		});
+	}
+});
+
+test("external revision status OpenAPI separates absence, recording and indeterminate", async () => {
+	const doc = await document();
+	const path = doc.paths["/v1/external-evaluation-runs/revision-status"];
+	expect(Object.keys(path)).toEqual(["post"]);
+	const op = path.post;
+	expect(op.operationId).toBe("readExternalRevisionStatus");
+	expect(op.parameters).toMatchObject([
+		{ name: "project_id", in: "query", required: true },
+	]);
+	expect(op.parameters).toHaveLength(1);
+	expect(op.requestBody).toMatchObject({ required: true });
+	expect(Object.keys(op.responses)).toEqual([
+		"200",
+		"400",
+		"401",
+		"403",
+		"404",
+		"413",
+		"500",
+		"503",
+	]);
+	for (const code of [400, 401, 403, 404, 413, 500])
+		expect(op.responses[code]!.content["application/json"].schema.$ref).toBe(
+			"#/components/schemas/ErrorEnvelope",
+		);
+	const validate = (body: typeof op.requestBody) =>
+		new Ajv2020({ strict: false, validateFormats: false }).compile({
+			...body.content["application/json"].schema,
+			components: doc.components,
+		});
+	const request = validate(op.requestBody),
+		response = validate(op.responses[200]!),
+		unavailable = validate(op.responses[503]!);
+	const selector = { suite: "S", scenario: "path", arm: "a", build: "B1" };
+	const version = "revision-status.v1";
+	const query = { version, ...selector };
+	expect(request(query)).toBe(true);
+	for (const key of Object.keys(query))
+		expect(request({ ...query, [key]: undefined })).toBe(false);
+	for (const fields of [
+		{ build: "" },
+		{ arm: "x".repeat(49) },
+		{ version: "history.v1" },
+		{ cursor: "a" },
+		{ metric: "exact" },
+		{ baseline: id },
+		{ project_id: id },
+	])
+		expect(request({ ...query, ...fields })).toBe(false);
+	const common = {
+		version,
+		project_id: id,
+		selector,
+		source: "client_reported",
+	};
+	const recording = {
+		run_id: id,
+		created_at: now,
+		sealed_at: null,
+		arm_planned: false,
+	};
+	const upload = { ...common, status: "uploading", run: recording };
+	expect(response({ ...common, status: "no_match", run: null })).toBe(true);
+	expect(response(upload)).toBe(true);
+	for (const status of ["sealed_partial", "sealed_complete"]) {
+		expect(
+			response({ ...common, status, run: { ...recording, sealed_at: now } }),
+		).toBe(true);
+		expect(response({ ...upload, status })).toBe(false);
+	}
+	for (const fields of [
+		{ status: "no_match" },
+		{ status: "indeterminate" },
+		{ project_id: undefined },
+		{ source: "managed" },
+		{ run: null },
+		{ selector: { ...selector, build: undefined } },
+		{ selector: { ...selector, metric: "exact" } },
+		{ run: { ...recording, arm_planned: undefined } },
+		{ run: { ...recording, sealed_at: now } },
+		{ run: { ...recording, reported_by_actor_id: id } },
+		{ manifest },
+		{ attempts: [] },
+		{ is_pass: true },
+	])
+		expect(response({ ...upload, ...fields })).toBe(false);
+	const retry = { status: "indeterminate", retryable: true };
+	expect(unavailable(retry)).toBe(true);
+	expect(unavailable({ ...retry, retryable: false })).toBe(false);
+	expect(unavailable({ ...retry, message: "detail" })).toBe(false);
+	expect(unavailable(upload)).toBe(false);
+});
+
+test("external history OpenAPI closes the read selection and bounded nullable projections", async () => {
+	const doc = await document();
+	const path = doc.paths["/v1/external-evaluation-runs/history"];
+	expect(path).toBeDefined();
+	expect(Object.keys(path)).toEqual(["post"]);
+	const op = path.post;
+	expect(op.operationId).toBe("readExternalHistory");
+	expect(op.parameters.map((p) => p.name)).toEqual(["project_id"]);
+	for (const status of [400, 401, 403, 404, 409, 413, 500])
+		expect(op.responses[status]!.content["application/json"].schema.$ref).toBe(
+			"#/components/schemas/ErrorEnvelope",
+		);
+	const validate = (schema: object) =>
+		new Ajv2020({ strict: false, validateFormats: false }).compile({
+			...schema,
+			components: doc.components,
+		});
+	const request = validate(op.requestBody.content["application/json"].schema);
+	const response = validate(
+		op.responses[200]!.content["application/json"].schema,
+	);
+	const query = {
+		version: "history.v1",
+		baseline: { run_id: id, arm: "a" },
+		candidate_arm: "Variant",
+		metric: "exact",
+	};
+	expect(request(query)).toBe(true);
+	expect(request({ ...query, build: "B2", limit: 1, cursor: "abc" })).toBe(
+		true,
+	);
+	for (const fields of [
+		{ baseline: { ...query.baseline, build: "b1" } },
+		{ baseline: undefined },
+		{ candidate_arm: "" },
+		{ candidate_arm: undefined },
+		{ build: "a b" },
+		{ metric: undefined },
+		{ version: "History.v1" },
+		{ limit: 0 },
+		{ limit: 5 },
+		{ limit: "2" },
+		{ limit: 1.5 },
+		{ cursor: "x".repeat(321) },
+		{ cursor: "" },
+		{ project_id: id },
+		{ view: "summary" },
+	])
+		expect(request({ ...query, ...fields })).toBe(false);
+	const baseline = {
+		...query.baseline,
+		build: "b1",
+		sealed_at: now,
+		state: "sealed_complete",
+		compatibility: "compatible",
+		reasons: [],
+		coverage: run.coverage,
+		denominator: 1,
+		omitted: 0,
+		distinct_items: 1,
+		summary: {
+			true_count: 0,
+			rate: 0,
+			mean: null,
+			median: null,
+			p25: null,
+			p75: null,
+			p90: null,
+			descriptive_wilson_95: { lower: 0, upper: 0.8 },
+		},
+	};
+	const mismatch = {
+		...baseline,
+		arm: "Variant",
+		compatibility: "incompatible",
+		reasons: ["runner"],
+		summary: null,
+	};
+	const result = {
+		version: query.version,
+		project_id: id,
+		source: "client_reported",
+		selector: {
+			suite: "s",
+			scenario: "test",
+			candidate_arm: "Variant",
+			build: null,
+			limit: 4,
+		},
+		metric: {
+			name: "exact",
+			type: "boolean",
+			unit: null,
+			version: "v1",
+			role: "quality",
+			direction: "higher",
+			aggregation: "rate",
+		},
+		baseline,
+		points: [mismatch],
+		scanned_seals: 1,
+		next_cursor: null,
+	};
+	expect(response(result)).toBe(true);
+	expect(response({ ...result, points: [], next_cursor: "abc" })).toBe(true);
+	for (const fields of [
+		{ is_pass: true },
+		{ scanned_seals: 5 },
+		{ baseline: { ...baseline, manifest } },
+		{ baseline: { ...baseline, summary: null } },
+		{ points: Array(5).fill(mismatch) },
+		{ points: [{ ...mismatch, summary: baseline.summary }] },
+		{ points: [{ ...mismatch, reasons: ["unknown"] }] },
+		{ points: [{ ...mismatch, trace: null }] },
+		{ points: [{ ...baseline, summary: { ...baseline.summary, delta: 0 } }] },
+	])
+		expect(response({ ...result, ...fields })).toBe(false);
+});
 
 test("external comparison OpenAPI describes strict selectors and nullable evidence without a write key", async () => {
 	const doc = await document();
@@ -216,7 +473,28 @@ test("external OpenAPI strictly accepts real manifest, attempt, receipt and null
 		"413",
 		"500",
 	]);
-	expect(methods).toHaveLength(8);
+	expect(methods).toHaveLength(10);
+	const root = "/v1/external-evaluation-runs";
+	expect(
+		external
+			.flatMap(([path, methods]) =>
+				Object.keys(methods as object).map(
+					(method) => `${method} ${path.slice(root.length)}`,
+				),
+			)
+			.sort(),
+	).toEqual([
+		"get ",
+		"get /{id}",
+		"get /{id}/export",
+		"get /{id}/trials",
+		"post ",
+		"post /compare",
+		"post /history",
+		"post /revision-status",
+		"post /{id}/attempts/batch",
+		"post /{id}/seal",
+	]);
 	for (const [method, operation] of methods)
 		expect(operation.security).toEqual([
 			method === "post"

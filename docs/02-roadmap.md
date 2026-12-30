@@ -325,7 +325,10 @@ a pinned run plan, trial attempts and a complete or partial seal. Inspect
 coverage, reported measurements and optional trace links in **Evaluations →
 External**. [Compare](external-evaluation-results.md#compare-in-glasshouse)
 shows ordered sealed arms, whole-arm and paired coverage, eligibility reasons
-and category → item → trial → attempt evidence. This is partial coverage of
+and category → item → trial → attempt evidence. [History](external-evaluation-results.md#history-in-glasshouse)
+shows whole-arm reports over seal time and separately checks the latest started
+declaration for an exact suite, scenario, arm and build. It does not detect drift
+or infer submission status from missing points. This is partial coverage of
 #62, #63 and #67, not general lineage, evaluator verification or managed gate
 UX. Validating a benchmark integration remains future work. External reports
 are advisory; they do not replace managed Run evidence or qualify for release

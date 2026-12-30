@@ -7456,6 +7456,382 @@ components:
         - item_key
         - trial_index
       type: object
+    ExternalHistory:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalHistoryObservation'
+        metric:
+          additionalProperties: false
+          properties:
+            aggregation:
+              enum:
+                - rate
+                - median
+                - frequencies
+              type: string
+            direction:
+              enum:
+                - higher
+                - lower
+                - unordered
+              type: string
+            name:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            role:
+              enum:
+                - quality
+                - performance
+                - usage
+                - cost
+              type: string
+            type:
+              enum:
+                - boolean
+                - numeric
+                - categorical
+              type: string
+            unit:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type:
+                - string
+                - 'null'
+            version:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+          required:
+            - name
+            - version
+            - role
+            - direction
+            - aggregation
+            - type
+            - unit
+          type: object
+        next_cursor:
+          maxLength: 320
+          pattern: ^[A-Za-z0-9_-]+$
+          type:
+            - string
+            - 'null'
+        points:
+          items:
+            anyOf:
+              - $ref: '#/components/schemas/ExternalHistoryObservation'
+              - $ref: '#/components/schemas/ExternalHistoryMismatch'
+          maxItems: 4
+          type: array
+        project_id:
+          format: uuid
+          type: string
+        scanned_seals:
+          maximum: 4
+          minimum: 0
+          type: integer
+        selector:
+          additionalProperties: false
+          properties:
+            build:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type:
+                - string
+                - 'null'
+            candidate_arm:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            limit:
+              maximum: 4
+              minimum: 1
+              type: integer
+            scenario:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+            suite:
+              description: Opaque public label only; never send secrets, content or content digests.
+              maxLength: 48
+              pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+              type: string
+          required:
+            - suite
+            - scenario
+            - candidate_arm
+            - build
+            - limit
+          type: object
+        source:
+          enum:
+            - client_reported
+          type: string
+        version:
+          enum:
+            - history.v1
+          type: string
+      required:
+        - version
+        - project_id
+        - source
+        - selector
+        - metric
+        - baseline
+        - points
+        - scanned_seals
+        - next_cursor
+      type: object
+    ExternalHistoryMismatch:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        compatibility:
+          enum:
+            - incompatible
+          type: string
+        coverage:
+          $ref: '#/components/schemas/ExternalCoverage'
+        denominator:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        distinct_items:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        omitted:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        reasons:
+          items:
+            enum:
+              - runner
+              - scorer
+              - host
+              - model
+              - options
+              - corpus
+              - revision
+              - protocol
+              - definitions
+              - category
+              - matrix
+              - empty_arm
+              - partial
+              - runner_revision
+              - scorer_revision
+              - corpus_revision
+              - metric_policy
+              - missing_metric
+            type: string
+          maxItems: 18
+          minItems: 1
+          type: array
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type: string
+        state:
+          enum:
+            - sealed_complete
+            - sealed_partial
+          type: string
+        summary:
+          type: 'null'
+      required:
+        - run_id
+        - arm
+        - build
+        - state
+        - sealed_at
+        - coverage
+        - denominator
+        - omitted
+        - distinct_items
+        - compatibility
+        - reasons
+        - summary
+      type: object
+    ExternalHistoryObservation:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        compatibility:
+          enum:
+            - compatible
+          type: string
+        coverage:
+          $ref: '#/components/schemas/ExternalCoverage'
+        denominator:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        distinct_items:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        omitted:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        reasons:
+          items:
+            enum:
+              - partial
+            type: string
+          maxItems: 1
+          type: array
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type: string
+        state:
+          enum:
+            - sealed_complete
+            - sealed_partial
+          type: string
+        summary:
+          $ref: '#/components/schemas/ExternalHistorySummary'
+      required:
+        - run_id
+        - arm
+        - build
+        - state
+        - sealed_at
+        - coverage
+        - denominator
+        - omitted
+        - distinct_items
+        - compatibility
+        - reasons
+        - summary
+      type: object
+    ExternalHistoryQuery:
+      additionalProperties: false
+      properties:
+        baseline:
+          $ref: '#/components/schemas/ExternalArmSelector'
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        candidate_arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        cursor:
+          maxLength: 320
+          pattern: ^[A-Za-z0-9_-]+$
+          type: string
+        limit:
+          maximum: 4
+          minimum: 1
+          type: integer
+        metric:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - history.v1
+          type: string
+      required:
+        - version
+        - baseline
+        - metric
+        - candidate_arm
+      type: object
+    ExternalHistorySummary:
+      additionalProperties: false
+      properties:
+        descriptive_wilson_95:
+          additionalProperties: false
+          properties:
+            lower:
+              type: number
+            upper:
+              type: number
+          required:
+            - lower
+            - upper
+          type:
+            - object
+            - 'null'
+        mean:
+          type:
+            - number
+            - 'null'
+        median:
+          type:
+            - number
+            - 'null'
+        p25:
+          type:
+            - number
+            - 'null'
+        p75:
+          type:
+            - number
+            - 'null'
+        p90:
+          type:
+            - number
+            - 'null'
+        rate:
+          type:
+            - number
+            - 'null'
+        true_count:
+          maximum: 10000
+          minimum: 0
+          type:
+            - integer
+            - 'null'
+      required:
+        - true_count
+        - rate
+        - mean
+        - median
+        - p25
+        - p75
+        - p90
+        - descriptive_wilson_95
+      type: object
     ExternalItemsQuery:
       additionalProperties: false
       properties:
@@ -8038,6 +8414,226 @@ components:
         - revision
         - protocol
         - arms
+      type: object
+    ExternalRevisionIndeterminate:
+      additionalProperties: false
+      properties:
+        retryable:
+          enum:
+            - true
+          type: boolean
+        status:
+          enum:
+            - indeterminate
+          type: string
+      required:
+        - status
+        - retryable
+      type: object
+    ExternalRevisionNoMatch:
+      additionalProperties: false
+      properties:
+        project_id:
+          format: uuid
+          type: string
+        run:
+          type: 'null'
+        selector:
+          $ref: '#/components/schemas/ExternalRevisionSelector'
+        source:
+          enum:
+            - client_reported
+          type: string
+        status:
+          enum:
+            - no_match
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - project_id
+        - source
+        - selector
+        - status
+        - run
+      type: object
+    ExternalRevisionSealed:
+      additionalProperties: false
+      properties:
+        project_id:
+          format: uuid
+          type: string
+        run:
+          $ref: '#/components/schemas/ExternalRevisionSealedRun'
+        selector:
+          $ref: '#/components/schemas/ExternalRevisionSelector'
+        source:
+          enum:
+            - client_reported
+          type: string
+        status:
+          enum:
+            - sealed_partial
+            - sealed_complete
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - project_id
+        - source
+        - selector
+        - status
+        - run
+      type: object
+    ExternalRevisionSealedRun:
+      additionalProperties: false
+      properties:
+        arm_planned:
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type: string
+      required:
+        - run_id
+        - created_at
+        - arm_planned
+        - sealed_at
+      type: object
+    ExternalRevisionSelector:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scenario:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        suite:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+      required:
+        - suite
+        - scenario
+        - arm
+        - build
+      type: object
+    ExternalRevisionStatus:
+      discriminator:
+        mapping:
+          no_match: '#/components/schemas/ExternalRevisionNoMatch'
+          sealed_complete: '#/components/schemas/ExternalRevisionSealed'
+          sealed_partial: '#/components/schemas/ExternalRevisionSealed'
+          uploading: '#/components/schemas/ExternalRevisionUploading'
+        propertyName: status
+      oneOf:
+        - $ref: '#/components/schemas/ExternalRevisionNoMatch'
+        - $ref: '#/components/schemas/ExternalRevisionUploading'
+        - $ref: '#/components/schemas/ExternalRevisionSealed'
+    ExternalRevisionStatusQuery:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scenario:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        suite:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - suite
+        - scenario
+        - arm
+        - build
+      type: object
+    ExternalRevisionUploading:
+      additionalProperties: false
+      properties:
+        project_id:
+          format: uuid
+          type: string
+        run:
+          $ref: '#/components/schemas/ExternalRevisionUploadingRun'
+        selector:
+          $ref: '#/components/schemas/ExternalRevisionSelector'
+        source:
+          enum:
+            - client_reported
+          type: string
+        status:
+          enum:
+            - uploading
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - project_id
+        - source
+        - selector
+        - status
+        - run
+      type: object
+    ExternalRevisionUploadingRun:
+      additionalProperties: false
+      properties:
+        arm_planned:
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          type: 'null'
+      required:
+        - run_id
+        - created_at
+        - arm_planned
+        - sealed_at
       type: object
     ExternalRun:
       additionalProperties: false
@@ -17568,6 +18164,150 @@ paths:
           sessionCookie: []
         - basicAuth: []
       summary: Compare sealed client-reported arms (read-only; no gate or execution)
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/history:
+    post:
+      operationId: readExternalHistory
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalHistoryQuery'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalHistory'
+          description: Live seal window; follow next_cursor even when points is empty
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF failure
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Baseline still uploading
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request or response exceeds the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Read advisory history for one named arm across retained seals
+      tags:
+        - external-evaluation-runs
+  /v1/external-evaluation-runs/revision-status:
+    post:
+      operationId: readExternalRevisionStatus
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalRevisionStatusQuery'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRevisionStatus'
+          description: Retained client-reported recording state at lookup time
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin or CSRF failure
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request exceeds the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalRevisionIndeterminate'
+          description: Lookup cancelled; retry for a new observation
+      security:
+        - csrfHeader: []
+          sessionCookie: []
+        - basicAuth: []
+      summary: Read the latest started exact declared arm build, not a test verdict
       tags:
         - external-evaluation-runs
   /v1/external-evaluation-runs/{id}:

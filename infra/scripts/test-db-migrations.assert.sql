@@ -1696,3 +1696,50 @@ BEGIN
     END IF;
 END
 $$;
+
+BEGIN;
+DO $$
+DECLARE
+    org uuid := gen_random_uuid();
+    p uuid := gen_random_uuid();
+    author uuid := gen_random_uuid();
+    newest uuid;
+    older uuid;
+    following uuid;
+    stamp timestamptz(3) := clock_timestamp();
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_index
+        WHERE indexrelid = to_regclass('external_evaluation_history')
+          AND indrelid = 'external_evaluation_seals'::regclass
+          AND indisvalid AND indisready AND indpred IS NULL AND indnkeyatts = 4
+          AND pg_get_indexdef(indexrelid) LIKE '% USING btree (organization_id, project_id, sealed_at DESC, run_id DESC)'
+    ) THEN
+        RAISE EXCEPTION 'Missing scoped external seal keyset index';
+    END IF;
+
+    WITH o AS (INSERT INTO organizations(id,name,slug,default_project_id) VALUES(org,'History',org::text,p) RETURNING id)
+        INSERT INTO projects(id,organization_id,name,slug) SELECT p,id,'Default','default' FROM o;
+    INSERT INTO actors(id) VALUES(author);
+    INSERT INTO actor_identities(organization_id,actor_id,provider_namespace,canonical_subject)
+        VALUES(org,author,'basic:v1',author::text);
+    INSERT INTO external_evaluation_runs(organization_id,project_id,reported_by_actor_id,retry_key,manifest,planned)
+        SELECT org,p,author,i::text,'{"version":"external.v1"}',1 FROM generate_series(1,2) i;
+    INSERT INTO external_evaluation_cells
+        SELECT org,p,id,1,'arm','item',0 FROM external_evaluation_runs WHERE organization_id=org AND project_id=p;
+    INSERT INTO external_evaluation_seals(organization_id,project_id,run_id,sealed_by_actor_id,sealed_at,retry_key,mode)
+        SELECT org,p,id,author,stamp,retry_key,'partial' FROM external_evaluation_runs WHERE organization_id=org AND project_id=p;
+    SELECT run_id INTO newest FROM external_evaluation_seals WHERE organization_id=org AND project_id=p
+        ORDER BY sealed_at DESC,run_id DESC LIMIT 1;
+    SELECT id INTO older FROM external_evaluation_runs WHERE organization_id=org AND project_id=p ORDER BY id LIMIT 1;
+    SELECT run_id INTO following FROM external_evaluation_seals WHERE organization_id=org AND project_id=p
+        AND (sealed_at,run_id)<(stamp,newest) ORDER BY sealed_at DESC,run_id DESC LIMIT 1;
+    IF following IS NULL OR following IS DISTINCT FROM older THEN
+        RAISE EXCEPTION 'External history skipped the tied seal';
+    END IF;
+    IF EXISTS (SELECT FROM external_evaluation_revision_keys WHERE organization_id=org AND project_id=p) THEN
+        RAISE EXCEPTION 'Undeclared seals gained speculative revision keys';
+    END IF;
+END
+$$;
+ROLLBACK;

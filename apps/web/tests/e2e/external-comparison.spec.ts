@@ -350,10 +350,12 @@ test("ordered cross-page comparison retains counterpart cells, exact attempts an
 		"href",
 		`/observability/traces/${trace_id}`,
 	);
+	const beforeTrace = queries.length;
 	await trace.press("Enter");
 	await expect(page.getByTestId("trace-header")).toContainText(trace_id);
 	await page.goBack();
 	await expect(trace).toBeFocused();
+	expect(queries.slice(beforeTrace)).toEqual([queries[beforeTrace - 1]]);
 	for (const view of ["categories", "items", "trials"])
 		expect(queries.some((q) => q.view === view && q.cursor)).toBe(true);
 	expect(unexpected).toEqual([]);

@@ -1,4 +1,5 @@
 import { authedFetch } from "./auth";
+import type { HistoryDeclaration } from "./external-history";
 import {
 	type Comparison,
 	type Definition,
@@ -709,7 +710,7 @@ export interface ExternalTrial extends ExternalCell {
 	attempts: ExternalAttempt[];
 }
 
-const externalRoot = "/v1/external-evaluation-runs";
+export const externalRoot = "/v1/external-evaluation-runs";
 function externalPage(projectId: string, cursor?: string) {
 	const params = new URLSearchParams({ project_id: projectId, limit: "6" });
 	if (cursor) params.set("cursor", cursor);
@@ -753,6 +754,7 @@ export async function getExternalRun(
 	const run = await responseJson<
 		ExternalRunSummary & {
 			manifest: {
+				comparison?: HistoryDeclaration;
 				definitions: Definition[];
 				items: { item_key: string; category: string }[];
 			};

@@ -4,10 +4,16 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runner } from "node-pg-migrate";
 import { type ClickHouseClient, createClient } from "@clickhouse/client";
-import { Pool } from "pg";
+import Ajv2020 from "ajv/dist/2020.js";
+import { Client, Pool } from "pg";
 import { bootstrapAuthorization } from "../../src/db/bootstrap-authorization";
 import { applyClickHouseMigrations } from "../../src/db/clickhouse-migrate";
 import { ch, closeClickHouseClient } from "../../src/db/clickhouse";
+import {
+	externalEvidence,
+	type ExternalOperation,
+} from "../../src/db/external-evaluation-runs";
+import { sealWindow } from "../../src/db/external-history";
 import {
 	LocalCredentialStore,
 	provisionLocalBootstrap,
@@ -15,6 +21,11 @@ import {
 import { migrate } from "../../src/db/migrate";
 import { createOtlpCredential } from "../../src/db/otlp-credentials";
 import { pgPool, authenticationPool } from "../../src/db/postgres";
+import {
+	createExternal,
+	externalReceipt,
+	appendExternal,
+} from "../../src/schemas/external-evaluation-runs";
 import { otlpDisposableDatastores } from "../helpers/otlp-disposable-datastores";
 
 const database = `otlp_extension_${randomUUID().replaceAll("-", "")}`;
@@ -43,19 +54,55 @@ const keys = [
 ];
 const original = new Map(keys.map((key) => [key, process.env[key]]));
 let admin: Pool, clickAdmin: ClickHouseClient, pool: Pool, writer: string;
-let pgCreated = false,
-	chCreated = false;
+let pgOid: number | undefined, chUuid: string | undefined;
 let app: ReturnType<typeof import("../../src/index").createApiApp>;
 let server: ReturnType<typeof Bun.serve>;
+
+async function pgIdentity(name: string) {
+	return (
+		await admin.query(
+			`SELECT oid, datdba=current_user::regrole AS owned,
+		 NOT EXISTS (SELECT FROM pg_stat_activity WHERE datname=$1) AS idle
+		 FROM pg_database WHERE datname=$1`,
+			[name],
+		)
+	).rows[0];
+}
+
+async function createPg(name: string): Promise<number> {
+	await admin.query(`CREATE DATABASE ${name}`);
+	const db = await pgIdentity(name);
+	expect(db).toMatchObject({ owned: true, idle: true });
+	return db.oid;
+}
+
+async function dropPg(name: string, oid: number) {
+	expect(await pgIdentity(name)).toEqual({ oid, owned: true, idle: true });
+	await admin.query(`DROP DATABASE ${name}`);
+	expect(await pgIdentity(name)).toBeUndefined();
+	console.info("external.fixture.removed", "postgres", name, oid);
+}
+
+async function clickIdentity() {
+	const result = await clickAdmin.query({
+		query: `SELECT toString(uuid) AS id,
+		 (SELECT count() FROM system.processes WHERE current_database={db:String})=0 AS idle
+		 FROM system.databases WHERE name={db:String}`,
+		query_params: { db: database },
+		format: "JSONEachRow",
+	});
+	return (await result.json<{ id: string; idle: number }>())[0];
+}
 
 beforeAll(async () => {
 	const config = otlpDisposableDatastores(process.env, database);
 	admin = new Pool({ connectionString: config.postgresAdminUrl });
-	await admin.query(`CREATE DATABASE ${database}`);
-	pgCreated = true;
+	pgOid = await createPg(database);
 	clickAdmin = createClient(config.clickhouseAdminOptions);
 	await clickAdmin.command({ query: `CREATE DATABASE ${database}` });
-	chCreated = true;
+	chUuid = (await clickIdentity())?.id;
+	expect(chUuid).toBeString();
+	expect(chUuid).not.toBe("00000000-0000-0000-0000-000000000000");
 	Object.assign(process.env, {
 		DATABASE_URL: config.postgresUrl,
 		CLICKHOUSE_URL: config.clickhouseOptions.url,
@@ -112,11 +159,19 @@ afterAll(async () => {
 		if (app) await authenticationPool().end();
 	} finally {
 		try {
-			if (chCreated)
+			if (chUuid) {
+				expect(await clickIdentity()).toEqual({ id: chUuid, idle: 1 });
 				await clickAdmin.command({ query: `DROP DATABASE ${database} SYNC` });
+				expect(await clickIdentity()).toBeUndefined();
+				console.info(
+					"external.fixture.removed",
+					"clickhouse",
+					database,
+					chUuid,
+				);
+			}
 		} finally {
-			if (pgCreated)
-				await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
+			if (pgOid) await dropPg(database, pgOid);
 			await clickAdmin?.close();
 			await admin?.end();
 			for (const [key, value] of original) {
@@ -655,6 +710,37 @@ test("external private references resolve only live scoped trace and exact child
 	).toEqual(receipt.attempt_ids);
 }, 15000);
 
+function migrateFixture(url: string) {
+	return Bun.spawn(["bun", "--no-env-file", "run", "db:migrate"], {
+		cwd: resolve(import.meta.dir, "../.."),
+		env: {
+			...process.env,
+			DATABASE_URL: url,
+			GLASSHOUSE_AUTH_BOOTSTRAP_MODE: "basic",
+			GLASSHOUSE_BOOTSTRAP_OWNER_USERNAME: "admin",
+		},
+		stdout: "inherit",
+		stderr: "ignore",
+	}).exited;
+}
+
+async function priorLedger(url: string, through: number, applied = 0) {
+	const dir = resolve(import.meta.dir, "../../../../infra/db/migrations");
+	const files = (await readdir(dir)).filter(
+		(f: string) => f.endsWith(".sql") && Number(f.split("_")[0]) <= through,
+	);
+	await runner({
+		databaseUrl: url,
+		dir,
+		direction: "up",
+		migrationsTable: "pgmigrations",
+		migrationLoaderStrategies: [{ extensions: [".sql"], loader: "sql" }],
+		count: files.length - applied,
+		singleTransaction: true,
+		log: () => {},
+	});
+}
+
 test("external fresh and populated 90063 upgrade apply and replay through the production ledger", async () => {
 	const assertions = (
 		await Promise.all(
@@ -671,24 +757,22 @@ test("external fresh and populated 90063 upgrade apply and replay through the pr
 	).join("\n");
 	await pool.query(assertions);
 	await migrate();
+	const index = `SELECT pg_get_indexdef(indexrelid) AS definition FROM pg_index
+ WHERE indexrelid=to_regclass('external_evaluation_history') AND indisvalid AND indisready`;
+	const fresh = (await pool.query(index)).rows;
+	expect(fresh).toHaveLength(1);
+	expect(fresh[0].definition).toEndWith(
+		"external_evaluation_seals USING btree (organization_id, project_id, sealed_at DESC, run_id DESC)",
+	);
 	const db = `otlp_extension_${randomUUID().replaceAll("-", "")}`;
 	const config = otlpDisposableDatastores(process.env, db);
-	await admin.query(`CREATE DATABASE ${db}`);
+	const oid = await createPg(db);
 	const upgrade = new Pool({ connectionString: config.postgresUrl });
 	try {
-		const dir = resolve(import.meta.dir, "../../../../infra/db/migrations");
-		await runner({
-			databaseUrl: config.postgresUrl,
-			dir,
-			direction: "up",
-			migrationsTable: "pgmigrations",
-			migrationLoaderStrategies: [{ extensions: [".sql"], loader: "sql" }],
-			count: (await readdir(dir)).filter(
-				(f) => f.endsWith(".sql") && Number(f.split("_")[0]) <= 90063,
-			).length,
-			singleTransaction: true,
-			log: () => {},
-		});
+		expect(
+			(await upgrade.query("SELECT current_database() AS db")).rows[0].db,
+		).toBe(db);
+		await priorLedger(config.postgresUrl, 90063);
 		await upgrade.query(
 			`WITH o AS (INSERT INTO organizations(id,name,slug,default_project_id) VALUES ($1,'Upgrade',$1::uuid::text,$2) RETURNING id) INSERT INTO projects(id,organization_id,name,slug) SELECT $2,id,'Default','default' FROM o`,
 			[organization, project],
@@ -701,18 +785,15 @@ test("external fresh and populated 90063 upgrade apply and replay through the pr
 			).rows[0].relation,
 		).toBeNull();
 		for (let i = 0; i < 2; i++) {
-			const child = Bun.spawn(["bun", "--no-env-file", "run", "db:migrate"], {
-				cwd: resolve(import.meta.dir, "../.."),
-				env: {
-					...process.env,
-					DATABASE_URL: config.postgresUrl,
-					GLASSHOUSE_AUTH_BOOTSTRAP_MODE: "basic",
-					GLASSHOUSE_BOOTSTRAP_OWNER_USERNAME: "admin",
-				},
-				stdout: "ignore",
-				stderr: "ignore",
-			});
-			expect(await child.exited).toBe(0);
+			expect(await migrateFixture(config.postgresUrl)).toBe(0);
+			expect((await upgrade.query(index)).rows).toEqual(fresh);
+			expect(
+				(
+					await upgrade.query(
+						"SELECT count(*)::int AS n FROM pgmigrations WHERE name='90068_external_evaluation_history'",
+					)
+				).rows[0].n,
+			).toBe(1);
 			expect(
 				(
 					await upgrade.query(
@@ -745,13 +826,284 @@ test("external fresh and populated 90063 upgrade apply and replay through the pr
 		}
 	} finally {
 		await upgrade.end();
-		await admin.query(`DROP DATABASE ${db} WITH (FORCE)`);
+		await dropPg(db, oid);
+	}
+}, 60000);
+
+async function assertRevisionStorage(db: Pool) {
+	const sql = await readFile(
+		resolve(
+			import.meta.dir,
+			"../../../../infra/scripts/test-db-migrations-90069.assert.sql",
+		),
+		"utf8",
+	);
+	await db.query(sql);
+	console.info(
+		"revision.storage",
+		"90069 scoped FK, index, 23503/23505/23514 and guarded cascade verified",
+	);
+}
+
+test("external revision status enforces fresh projection constraints and guarded cleanup", async () => {
+	await assertRevisionStorage(pool);
+});
+
+async function waitForRunLock(
+	db: Pool,
+	mode: string,
+	blocker: number,
+): Promise<number> {
+	const deadline = performance.now() + 10000;
+	do {
+		const { rows } = await db.query(
+			`SELECT pid FROM pg_locks
+		 WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database())
+		 AND relation='external_evaluation_runs'::regclass AND NOT granted AND mode=$1
+		 AND $2=ANY(pg_blocking_pids(pid))`,
+			[mode, blocker],
+		);
+		if (rows[0]) {
+			console.info(
+				"revision.ordering",
+				mode,
+				rows[0].pid,
+				"blocked by",
+				blocker,
+			);
+			return rows[0].pid;
+		}
+	} while (performance.now() < deadline);
+	throw new Error(`Missing ${mode} waiter`);
+}
+
+test("external revision status upgrades populated 90067 across queued application inserts and replay", async () => {
+	const name = `otlp_extension_${randomUUID().replaceAll("-", "")}`;
+	const { postgresUrl } = otlpDisposableDatastores(process.env, name);
+	const oid = await createPg(name);
+	const db = new Pool({ connectionString: postgresUrl });
+	try {
+		expect(
+			(await db.query("SELECT current_database() AS name")).rows[0].name,
+		).toBe(name);
+		await priorLedger(postgresUrl, 90067);
+		const ledger = async () =>
+			(await db.query("SELECT * FROM pgmigrations ORDER BY id")).rows;
+		const landed = await ledger();
+		expect(landed.at(-1).name).toBe("90067_external_export_page_audit_events");
+		const historyIndex = async () =>
+			(
+				await db.query(
+					"SELECT to_regclass('external_evaluation_history') AS history",
+				)
+			).rows[0].history;
+		expect(await historyIndex()).toBeNull();
+		expect(
+			(
+				await db.query(
+					"SELECT to_regclass('external_evaluation_revision_keys') AS keys",
+				)
+			).rows[0].keys,
+		).toBeNull();
+		await db.query(
+			`WITH o AS (INSERT INTO organizations(id,name,slug,default_project_id) VALUES ($1,'Upgrade',$1::uuid::text,$2) RETURNING id)
+		 INSERT INTO projects(id,organization_id,name,slug) SELECT $2,id,'Default','default' FROM o`,
+			[organization, project],
+		);
+		await db.query(
+			"INSERT INTO projects(id,organization_id,name,slug) VALUES ($1,$2,'Sibling','sibling')",
+			[other, organization],
+		);
+		await bootstrapAuthorization({
+			...process.env,
+			DATABASE_URL: postgresUrl,
+			GLASSHOUSE_AUTH_BOOTSTRAP_MODE: "basic",
+			GLASSHOUSE_BOOTSTRAP_OWNER_USERNAME: "admin",
+		});
+		const actorId = (
+			await db.query(
+				"SELECT actor_id FROM actor_identities WHERE organization_id=$1 AND canonical_subject='admin'",
+				[organization],
+			)
+		).rows[0].actor_id;
+		const execute = (op: ExternalOperation) =>
+			externalEvidence(
+				db,
+				{ actor: "admin", actorId, organizationId: organization },
+				{ project_id: project },
+				op,
+			);
+		const create = async (key: string, plan: typeof manifest = declared) =>
+			externalReceipt.parse(
+				await execute({
+					kind: "create",
+					key,
+					input: createExternal.parse({ manifest: plan, cells: [cell] }),
+				}),
+			).run;
+		const upload = await create("upload");
+		const partial = await create("partial");
+		const complete = await create("complete");
+		const legacy = await create("legacy", manifest);
+		await execute({
+			kind: "append",
+			id: complete.id,
+			key: "batch",
+			...appendExternal.parse(batch),
+		});
+		for (const run of [partial, complete, legacy]) {
+			const mode = run === complete ? "complete" : "partial";
+			expect(
+				await execute({ kind: "seal", id: run.id, mode, key: run.id }),
+			).toMatchObject({ run: { state: `sealed_${mode}` } });
+		}
+		expect(await execute({ kind: "detail", id: upload.id })).toEqual(upload);
+		const ids = [upload.id, partial.id, complete.id, legacy.id];
+		const originalRows = () =>
+			Promise.all(
+				["runs", "cells", "batches", "attempts", "seals"].map(
+					async (table) =>
+						(
+							await db.query(
+								`SELECT xmin::text, to_jsonb(e) AS evidence FROM external_evaluation_${table} e
+			 WHERE organization_id=$1 AND project_id=$2 AND ${table === "runs" ? "id" : "run_id"}=ANY($3::uuid[]) ORDER BY to_jsonb(e)`,
+								[organization, project, ids],
+							)
+						).rows,
+				),
+			);
+		const before = await originalRows();
+		expect(before.map((rows) => rows.length)).toEqual([4, 4, 1, 1, 3]);
+		await db.query(
+			`INSERT INTO external_export_page_audit_events(organization_id,project_id,actor_id,run_id)
+			 VALUES ($1,$2,$3,$4)`,
+			[organization, project, actorId, complete.id],
+		);
+		const audit = async () =>
+			(
+				await db.query(
+					"SELECT xmin::text, * FROM external_export_page_audit_events",
+				)
+			).rows;
+		const auditBefore = await audit();
+		expect(auditBefore).toHaveLength(1);
+		await priorLedger(postgresUrl, 90068, landed.length);
+		const prior = await ledger();
+		expect(prior.slice(0, -1)).toEqual(landed);
+		expect(prior.at(-1).name).toBe("90068_external_evaluation_history");
+		expect(await historyIndex()).toBe("external_evaluation_history");
+		expect(await originalRows()).toEqual(before);
+		expect(await audit()).toEqual(auditBefore);
+		expect(
+			(
+				await db.query(
+					"SELECT to_regclass('external_evaluation_revision_keys') AS keys",
+				)
+			).rows[0].keys,
+		).toBeNull();
+		console.info(
+			"revision.upgrade",
+			prior.at(-1).name,
+			"preexisting evidence",
+			before.map((rows) => rows.length),
+		);
+
+		// The older writer holds RowExclusive on the parent. Observe the migration
+		// queued behind it, then the real application insert queued behind migration.
+		const early = await db.connect();
+		const earlyId = randomUUID();
+		let migration: Promise<number> | undefined;
+		let queued: ReturnType<typeof create> | undefined;
+		try {
+			await early.query("BEGIN");
+			const result = await early.query(
+				`INSERT INTO external_evaluation_runs(id,organization_id,project_id,reported_by_actor_id,retry_key,manifest,planned)
+			 VALUES ($1,$2,$3,$4,'early',$5,1) RETURNING pg_backend_pid() AS pid`,
+				[earlyId, organization, other, actorId, declared],
+			);
+			await early.query(
+				"INSERT INTO external_evaluation_cells VALUES ($1,$2,$3,1,'control','case-1',0)",
+				[organization, other, earlyId],
+			);
+			migration = migrateFixture(postgresUrl);
+			const migrator = await waitForRunLock(
+				db,
+				"ShareRowExclusiveLock",
+				result.rows[0].pid,
+			);
+			queued = create("queued");
+			await waitForRunLock(db, "RowExclusiveLock", migrator);
+			await early.query("COMMIT");
+		} finally {
+			await early.query("ROLLBACK");
+			early.release();
+			await Promise.allSettled([migration, queued]);
+		}
+		expect(await migration).toBe(0);
+		const late = await queued;
+		const applied = await ledger();
+		expect(applied.slice(0, -1)).toEqual(prior);
+		expect(applied.at(-1).name).toBe(
+			"90069_external_evaluation_revision_status",
+		);
+		const keys = async () =>
+			(
+				await db.query(
+					"SELECT xmin::text, * FROM external_evaluation_revision_keys ORDER BY run_id,arm",
+				)
+			).rows;
+		const projected = await keys();
+		expect(projected).toHaveLength(10);
+		for (const id of [upload.id, partial.id, complete.id, earlyId, late.id]) {
+			const scope = id === earlyId ? other : project;
+			const parent = (
+				await db.query(
+					"SELECT created_at FROM external_evaluation_runs WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+					[organization, scope, id],
+				)
+			).rows[0];
+			expect(projected.filter((k) => k.run_id === id)).toMatchObject(
+				declared.arms.map((arm) => ({
+					organization_id: organization,
+					project_id: scope,
+					run_id: id,
+					created_at: parent.created_at,
+					suite: declaration.suite,
+					scenario: declaration.scenario,
+					...arm,
+				})),
+			);
+		}
+		expect(await migrateFixture(postgresUrl)).toBe(0);
+		expect(await ledger()).toEqual(applied);
+		expect(await audit()).toEqual(auditBefore);
+		expect(await historyIndex()).toBe("external_evaluation_history");
+		expect(await keys()).toEqual(projected);
+		expect(await originalRows()).toEqual(before);
+		const added = await create("after");
+		expect((await keys()).filter((k) => k.run_id === added.id)).toHaveLength(2);
+		expect((await keys()).filter((k) => k.run_id === legacy.id)).toHaveLength(
+			0,
+		);
+		await assertRevisionStorage(db);
+		console.info(
+			"revision.upgrade",
+			applied.at(-1).name,
+			"before replay",
+			projected.length,
+			"after insert",
+			(await keys()).length,
+		);
+	} finally {
+		await db.end();
+		await dropPg(name, oid);
 	}
 }, 60000);
 
 async function waitForLocks(n: number) {
+	// The readers/writers can occupy the whole application pool.
 	for (let i = 0; i < 150; i++) {
-		const waits = await pool.query(
+		const waits = await authenticationPool().query(
 			"SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
 		);
 		if (waits.rows[0].n >= n) return;
@@ -797,6 +1149,15 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 	const query = selection(
 		await sealed(input, [measured, { ...measured, ...nextCell }]),
 	);
+	const first = {
+		...historyQuery(
+			await sealed({ ...input, manifest: declared }, [], "partial"),
+		),
+		limit: 1,
+	};
+	const cursor = (await ok(await history(first))).next_cursor;
+	expect(cursor).toBeString();
+	const next = { ...first, cursor };
 	const key = randomUUID();
 	const {
 		run: { id },
@@ -809,7 +1170,7 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 	expect(second.run.id).not.toBe(id);
 	const append = () => request(`/${id}/attempts/batch`, batch);
 	for (const revoke of [true, false]) {
-		const blocker = await pool.connect();
+		const blocker = await authenticationPool().connect();
 		try {
 			await blocker.query("BEGIN");
 			if (revoke)
@@ -822,11 +1183,19 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 					"UPDATE projects SET status='archived',archived_at=now(),archived_by='admin' WHERE id=$1",
 					[project],
 				);
-			const waiting = [request(`/${id}`), append(), compare(query)];
+			const waiting = [
+				request(`/${id}`),
+				append(),
+				compare(query),
+				history(next),
+				status(),
+			];
 			await waitForLocks(waiting.length);
 			await blocker.query("COMMIT");
 			for (const pending of waiting) expect((await pending).status).toBe(404);
 			expect((await compare(query)).status).toBe(404);
+			expect((await history(next)).status).toBe(404);
+			expect((await status()).status).toBe(404);
 			expect((await request("", input, key)).status).toBe(404);
 			expect((await request(`/${id}/trials`)).status).toBe(404);
 			expect((await request(`/${id}/seal`, { mode: "partial" })).status).toBe(
@@ -843,6 +1212,9 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 			);
 			expect((await request(`/${id}`)).status).toBe(200);
 			expect((await ok(await compare(query))).project_id).toBe(project);
+			expect((await ok(await history(next))).project_id).toBe(project);
+			expect((await ok(await status())).project_id).toBe(project);
+			expect((await request("/revision-status/", revision)).status).toBe(404);
 			expect((await request("", input)).status).toBe(404);
 			expect((await request(`/${id}/seal`, { mode: "partial" })).status).toBe(
 				404,
@@ -863,6 +1235,7 @@ test("external reads and writes reauthorize after waiting for revocation and arc
 			).toBe(200);
 		expect((await ok(await request(`/${id}`))).coverage).toEqual(coverage);
 		expect((await compare(query)).status).toBe(200);
+		expect((await status()).status).toBe(200);
 	}
 }, 15000);
 
@@ -1034,6 +1407,483 @@ const declaration = {
 };
 const declared = { ...manifest, comparison: declaration };
 
+const selector = {
+	suite: declaration.suite,
+	scenario: declaration.scenario,
+	arm: "variant",
+	build: "b2",
+};
+const revision = { version: "revision-status.v1", ...selector };
+function status(
+	body: unknown = revision,
+	scope = String(project),
+	auth = writerAuth!,
+	headers = {},
+) {
+	return app.request(`${root}/revision-status?project_id=${scope}`, {
+		method: "POST",
+		headers: {
+			authorization: auth,
+			"content-type": "application/json",
+			...headers,
+		},
+		body: JSON.stringify(body),
+	});
+}
+
+async function verifiedUpload() {
+	const { run } = await ok(
+		await request("", { ...input, manifest: declared }),
+		201,
+	);
+	expect(await ok(await request(`/${run.id}`))).toEqual(run);
+	expect(run.manifest).toEqual(declared);
+	console.info("revision.fixture", "created and read declared upload", run.id);
+	return run;
+}
+
+test("external revision status returns the exact declared upload", async () => {
+	const run = await verifiedUpload();
+	expect(await ok(await status(revision, project.toUpperCase()))).toEqual({
+		version: revision.version,
+		project_id: project,
+		source: "client_reported",
+		selector,
+		status: "uploading",
+		run: {
+			run_id: run.id,
+			created_at: run.created_at,
+			sealed_at: null,
+			arm_planned: true,
+		},
+	});
+});
+
+test("external revision status derives scoped immutable arm keys on insert", async () => {
+	const run = await verifiedUpload();
+	const keys = await pool.query(
+		`SELECT * FROM external_evaluation_revision_keys
+	 WHERE organization_id=$1 AND project_id=$2 AND run_id=$3 ORDER BY arm`,
+		[organization, project, run.id],
+	);
+	expect(keys.rows).toEqual(
+		declared.arms.map((arm) => ({
+			organization_id: organization,
+			project_id: project,
+			run_id: run.id,
+			created_at: new Date(run.created_at),
+			suite: declaration.suite,
+			scenario: declaration.scenario,
+			...arm,
+		})),
+	);
+});
+
+test("external revision status matches only one exact declared arm and never infers a build", async () => {
+	const query = {
+		...revision,
+		suite: "Only",
+		scenario: "Exact",
+		build: "Build5",
+	};
+	const comparison = {
+		...declaration,
+		suite: query.suite,
+		scenario: query.scenario,
+	};
+	const arms = [
+		{ arm: "control", build: "Build4" },
+		{ arm: "variant", build: query.build },
+	];
+	const exact = { ...manifest, arms, comparison };
+	const upload = async (m: object, scope: string = project) =>
+		(
+			await ok(
+				await request("", { ...input, manifest: m }, randomUUID(), scope),
+				201,
+			)
+		).run;
+	await upload({ ...manifest, arms });
+	await upload({ ...exact, comparison: { ...comparison, suite: "Other" } });
+	await upload({ ...exact, comparison: { ...comparison, scenario: "Other" } });
+	await upload({
+		...exact,
+		arms: [
+			{ arm: "control", build: query.build },
+			{ arm: "variant", build: "Build4" },
+		],
+	});
+	const sibling = await upload(exact, other);
+	const read = async (body: typeof revision) => ok(await status(body));
+	const { version, ...labels } = query;
+	expect(await read(query)).toEqual({
+		version,
+		project_id: project,
+		source: "client_reported",
+		selector: labels,
+		status: "no_match",
+		run: null,
+	});
+	expect((await ok(await status(query, other))).run.run_id).toBe(sibling.id);
+	const run = await upload(exact);
+	expect((await read(query)).run.run_id).toBe(run.id);
+	for (const change of [
+		{ suite: "only" },
+		{ scenario: "exact" },
+		{ arm: "Variant" },
+		{ build: "build5" },
+		...[
+			"never",
+			manifest.revision,
+			manifest.runner,
+			manifest.scorer,
+			comparison.runner_revision,
+			comparison.scorer_revision,
+			comparison.corpus_revision,
+		].map((build) => ({ build })),
+	])
+		expect(await read({ ...query, ...change })).toMatchObject({
+			status: "no_match",
+			run: null,
+		});
+});
+
+test("external revision status follows fresh retries and seals without claiming an unplanned arm", async () => {
+	const doc = await ok(
+		await app.request("/openapi.json", {
+			headers: { authorization: writerAuth! },
+		}),
+	);
+	const op = doc.paths[`${root}/revision-status`].post;
+	expect(op.security).toEqual([
+		{ sessionCookie: [], csrfHeader: [] },
+		{ basicAuth: [] },
+	]);
+	const validate = new Ajv2020({
+		strict: false,
+		validateFormats: false,
+	}).compile({
+		...op.responses[200].content["application/json"].schema,
+		components: doc.components,
+	});
+	const query = { ...revision, suite: "Retried" };
+	const { version, ...labels } = query;
+	const check = async (
+		run: Record<string, string> | null,
+		arm_planned = false,
+	) => {
+		const result = await ok(await status(query));
+		expect(result).toEqual({
+			version,
+			project_id: project,
+			source: "client_reported",
+			selector: labels,
+			status: run?.state ?? "no_match",
+			run: run
+				? {
+						run_id: run.id,
+						created_at: run.created_at,
+						sealed_at: run.sealed_at,
+						arm_planned,
+					}
+				: null,
+		});
+		expect(validate(result)).toBe(true);
+		expect(validate({ ...result, attempts: [] })).toBe(false);
+	};
+	await check(null);
+	const plan = {
+		manifest: {
+			...declared,
+			comparison: { ...declaration, suite: query.suite },
+		},
+		cells: [nextCell],
+	};
+	const key = randomUUID();
+	const { run: first } = await ok(await request("", plan, key), 201);
+	await check(first, true);
+	await ok(
+		await request(`/${first.id}/attempts/batch`, {
+			attempts: [
+				{ ...nextCell, attempt_index: 0, outcome: "failed", scores: [] },
+			],
+		}),
+		201,
+	);
+	const seal = async (id: string, mode: string) =>
+		(await ok(await request(`/${id}/seal`, { mode }))).run;
+	const complete = await seal(first.id, "complete");
+	await check(complete, true);
+	const { run: retry } = await ok(await request("", plan), 201);
+	expect(retry.id).not.toBe(first.id);
+	await check(retry, true);
+	expect(await ok(await request("", plan, key))).toEqual({
+		replayed: true,
+		run: complete,
+	});
+	await check(retry, true);
+	await check(await seal(retry.id, "partial"), true);
+	const { run: empty } = await ok(
+		await request("", { ...plan, cells: [cell] }),
+		201,
+	);
+	await check(empty);
+	await ok(await request(`/${empty.id}/attempts/batch`, batch), 201);
+	await check(await seal(empty.id, "complete"));
+	for (const table of [
+		"evaluation_runs",
+		"evaluation_gate_approvals",
+		"experiments",
+	]) {
+		expect(
+			(await pool.query(`SELECT FROM ${table} WHERE project_id=$1`, [project]))
+				.rowCount,
+		).toBe(0);
+	}
+}, 15000);
+
+test("external revision status orders by creation and UUID despite reversed seals", async () => {
+	const query = { ...revision, suite: "Tied" };
+	const ids = [randomUUID(), randomUUID(), randomUUID()].sort();
+	const params = [organization, project, writer, ids];
+	await pool.query(
+		`INSERT INTO external_evaluation_runs(id,organization_id,project_id,reported_by_actor_id,retry_key,manifest,planned,created_at)
+	 SELECT id,$1,$2,$3,id::text,$5,1,'2026-01-01'::timestamptz + CASE WHEN i=3 THEN interval '0' ELSE interval '1 day' END
+	 FROM unnest($4::uuid[]) WITH ORDINALITY AS r(id,i)`,
+		[
+			...params,
+			{ ...declared, comparison: { ...declaration, suite: query.suite } },
+		],
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_cells SELECT $1,$2,id,1,'variant','case-1',0 FROM unnest($3::uuid[]) id`,
+		[organization, project, ids],
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_seals(organization_id,project_id,run_id,sealed_by_actor_id,retry_key,mode,sealed_at)
+	 SELECT $1,$2,id,$3,id::text,'partial','2026-01-03'::timestamptz + CASE WHEN i=2 THEN interval '0' ELSE i*interval '1 day' END
+	 FROM unnest($4::uuid[]) WITH ORDINALITY AS r(id,i)`,
+		params,
+	);
+	expect(await ok(await status(query))).toMatchObject({
+		status: "sealed_partial",
+		run: { run_id: ids[1], arm_planned: true },
+	});
+});
+
+test("external revision status rejects invalid scope, bearer admission, write keys and nonselectors", async () => {
+	const { credential, secret } = await createOtlpCredential(pool, {
+		organization_id: organization,
+		project_id: project,
+		created_by_actor_id: writer,
+		name: "status",
+	});
+	for (const auth of ["", `Bearer ${secret}`])
+		expect((await status(revision, project, auth)).status).toBe(401);
+	expect(
+		(
+			await pool.query(
+				"SELECT last_used_at FROM project_otlp_credentials WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+				[organization, project, credential.id],
+			)
+		).rows,
+	).toEqual([{ last_used_at: null }]);
+	expect(
+		(
+			await status(revision, project, writerAuth, {
+				origin: "https://unrelated.invalid",
+			})
+		).status,
+	).toBe(403);
+	for (const headers of [
+		{ "idempotency-key": "fresh" },
+		{ "x-glasshouse-project-id": other },
+		{ "x-glasshouse-project-id": `${project},${project}` },
+		{ "content-type": "text/plain" },
+	])
+		expect((await status(revision, project, writerAuth, headers)).status).toBe(
+			400,
+		);
+	expect(
+		(
+			await status(revision, project, writerAuth, {
+				"x-glasshouse-project-id": project.toUpperCase(),
+			})
+		).status,
+	).toBe(200);
+	for (const scope of [
+		"",
+		"invalid",
+		`${project}&project_id=${project}`,
+		`${project}&limit=1`,
+		`${project}&build=b2`,
+	])
+		expect((await status(revision, scope)).status).toBe(400);
+	expect((await status(revision, randomUUID())).status).toBe(404);
+	for (const fields of [
+		{ version: "revision-status.v2" },
+		{ suite: undefined },
+		{ scenario: "" },
+		{ arm: null },
+		{ build: "not a label" },
+		{ build: undefined },
+		{ baseline: project },
+		{ metric: "exact" },
+		{ cursor: "x" },
+		{ project_id: project },
+		{ key: "key" },
+		{ revision: "latest" },
+	])
+		expect((await status({ ...revision, ...fields })).status).toBe(400);
+	expect(
+		(await status({ ...revision, padding: "x".repeat(1048576) })).status,
+	).toBe(413);
+});
+
+test("external revision status rolls back a cancelled lookup once and releases the Project", async () => {
+	const run = await verifiedUpload();
+	const blocker = await pool.connect();
+	try {
+		await blocker.query("BEGIN");
+		await blocker.query(
+			"LOCK TABLE external_evaluation_revision_keys IN ACCESS EXCLUSIVE MODE",
+		);
+		const postgres = spyOn(Client.prototype, "query");
+		try {
+			const res = await status();
+			expect(await ok(res, 503)).toEqual({
+				status: "indeterminate",
+				retryable: true,
+			});
+			const calls = postgres.mock.calls.map(([sql]) => String(sql));
+			const lookups = calls.filter((sql) =>
+				sql.includes("external_evaluation_revision_keys"),
+			);
+			expect(lookups).toHaveLength(1);
+			const index = calls.indexOf(lookups[0]!);
+			expect(calls[index - 1]).toMatch(/SET LOCAL statement_timeout/);
+			expect(calls[index + 1]).toBe("ROLLBACK");
+			await expect(
+				postgres.mock.results[index]!.value as Promise<unknown>,
+			).rejects.toMatchObject({ code: "57014" });
+			console.info(
+				"revision.deadline",
+				calls[index - 1],
+				"57014 rollback, no replay",
+			);
+		} finally {
+			postgres.mockRestore();
+		}
+		expect(pool.totalCount - pool.idleCount).toBe(1);
+		expect(
+			(
+				await blocker.query(
+					"SELECT id FROM projects WHERE organization_id=$1 AND id=$2 FOR UPDATE NOWAIT",
+					[organization, project],
+				)
+			).rowCount,
+		).toBe(1);
+	} finally {
+		await blocker.query("ROLLBACK");
+		blocker.release();
+	}
+	expect((await ok(await status())).run.run_id).toBe(run.id);
+});
+
+function historyQuery(run_id: string) {
+	return {
+		version: "history.v1",
+		baseline: { run_id, arm: "control" },
+		candidate_arm: "variant",
+		metric: "exact",
+	};
+}
+
+function history(
+	body: unknown,
+	scope = String(project),
+	auth = writerAuth!,
+	headers = {},
+) {
+	return app.request(`${root}/history?project_id=${scope}`, {
+		method: "POST",
+		headers: {
+			authorization: auth,
+			"content-type": "application/json",
+			...headers,
+		},
+		body: JSON.stringify(body),
+	});
+}
+
+test("external history reads another arm of the baseline seal without changing comparison", async () => {
+	const plan = {
+		...input,
+		manifest: {
+			...declared,
+			arms: declared.arms.map((a) => ({ ...a, build: "Same" })),
+		},
+	};
+	const id = await sealed(plan, [measured, { ...measured, ...nextCell }]);
+	const run = await ok(await request(`/${id}`));
+	expect(run.state).toBe("sealed_complete");
+	const before = await ok(await compare(selection(id)));
+	expect(before.candidates[0].comparison).toMatchObject({
+		compatibility: "incompatible",
+		reasons: ["same_build"],
+		delta: null,
+	});
+	const query = { ...historyQuery(id), limit: 1 };
+	const page = await ok(await history(query));
+	expect(page).toMatchObject({
+		version: "history.v1",
+		project_id: project,
+		source: "client_reported",
+		selector: {
+			suite: declaration.suite,
+			scenario: declaration.scenario,
+			candidate_arm: "variant",
+			build: null,
+			limit: 1,
+		},
+		metric: { ...declaration.metrics[0], type: "boolean", unit: null },
+		baseline: { ...query.baseline, sealed_at: run.sealed_at },
+		scanned_seals: 1,
+		points: [
+			{
+				run_id: id,
+				arm: "variant",
+				build: "Same",
+				compatibility: "compatible",
+				reasons: [],
+				denominator: 1,
+				summary: { rate: 0, true_count: 0 },
+			},
+		],
+	});
+	expect(
+		(await ok(await history({ ...query, candidate_arm: "control" }))).points,
+	).toEqual([]);
+	const repeat = await sealed(plan, [measured, { ...measured, ...nextCell }]);
+	const repeats = await ok(await history({ ...query, limit: 2 }));
+	expect(repeats.points).toMatchObject([
+		{ run_id: repeat, build: "Same", compatibility: "compatible" },
+		{ run_id: id, build: "Same", compatibility: "compatible" },
+	]);
+	const pair = {
+		...selection(id),
+		candidates: [{ run_id: repeat, arm: "variant" }],
+	};
+	expect(
+		(await ok(await compare(pair))).candidates[0].comparison,
+	).toMatchObject({
+		compatibility: "incompatible",
+		reasons: ["same_build"],
+		delta: null,
+	});
+	expect(await ok(await compare(selection(id)))).toEqual(before);
+});
+
 test("external comparison requires current authority for the entire selection and a terminal seal", async () => {
 	const body = { manifest: declared, cells: input.cells };
 	const attempts = [measured, { ...measured, ...nextCell }];
@@ -1150,8 +2000,36 @@ test("external comparison keeps cookie CSRF and organization boundaries on read-
 			headers: { ...headers, "idempotency-key": randomUUID() },
 			body: JSON.stringify(body),
 		});
-	const { run } = await ok(await write("", input), 201);
+	const { run } = await ok(
+		await write("", { ...input, manifest: declared }),
+		201,
+	);
 	await ok(await write(`/${run.id}/seal`, { mode: "partial" }));
+	expect((await status(revision, scope, writerAuth, { cookie })).status).toBe(
+		403,
+	);
+	expect(
+		await ok(await status(revision, scope, writerAuth, headers)),
+	).toMatchObject({
+		project_id: scope,
+		status: "sealed_partial",
+		run: { run_id: run.id },
+	});
+	expect((await status(revision, scope)).status).toBe(404);
+	expect((await status(revision, project, writerAuth, headers)).status).toBe(
+		404,
+	);
+	const series = historyQuery(run.id);
+	expect((await history(series, scope, writerAuth, { cookie })).status).toBe(
+		403,
+	);
+	expect(
+		(await ok(await history(series, scope, writerAuth, headers))).project_id,
+	).toBe(scope);
+	expect((await history(series, scope)).status).toBe(404);
+	expect((await history(series, project, writerAuth, headers)).status).toBe(
+		404,
+	);
 	const query = selection(run.id);
 	expect((await compare(query, scope, writerAuth, { cookie })).status).toBe(
 		403,
@@ -1183,6 +2061,10 @@ test("external comparison keeps cookie CSRF and organization boundaries on read-
 		(await app.request("/v1/auth/logout", { method: "POST", headers })).status,
 	).toBe(200);
 	expect((await compare(query, scope, writerAuth, headers)).status).toBe(401);
+	expect((await history(series, scope, writerAuth, headers)).status).toBe(401);
+	expect((await status(revision, project, writerAuth, headers)).status).toBe(
+		401,
+	);
 	await refused(
 		await download(run.id, { project_id: scope, cursor }, { cookie }),
 		401,
@@ -2733,7 +3615,10 @@ test("external Project deletion clears private evidence and preserves the other 
 	const make = async (scope: string) => {
 		const {
 			run: { id },
-		} = await ok(await request("", input, key, scope), 201);
+		} = await ok(
+			await request("", { ...input, manifest: declared }, key, scope),
+			201,
+		);
 		await ok(await request(`/${id}/attempts/batch`, batch, key, scope), 201);
 		await ok(await request(`/${id}/seal`, { mode: "partial" }, key, scope));
 		await ok(
@@ -2744,6 +3629,22 @@ test("external Project deletion clears private evidence and preserves the other 
 	};
 	const target = await make(project),
 		retained = await make(other);
+	const prior = await pool.query(
+		`INSERT INTO project_lifecycle_audit_events (organization_id,project_id,actor_subject,event_type)
+	 VALUES ($1,$2,'admin','project_created') RETURNING *`,
+		[organization, project],
+	);
+	const siblingKeys = async () =>
+		(
+			await pool.query(
+				`SELECT * FROM external_evaluation_revision_keys
+	 WHERE organization_id=$1 AND project_id=$2 ORDER BY run_id,arm`,
+				[organization, other],
+			)
+		).rows;
+	const retainedKeys = await siblingKeys();
+	expect(retainedKeys.filter((k) => k.run_id === retained)).toHaveLength(2);
+	expect((await ok(await status())).run.run_id).toBe(target);
 	const base = {
 		organization_id: organization,
 		trace_id: "f".repeat(32),
@@ -2760,7 +3661,25 @@ test("external Project deletion clears private evidence and preserves the other 
 		body: JSON.stringify({ confirmation_name: "Synthetic" }),
 	});
 	expect(deleted.status).toBe(204);
-	for (const table of ["runs", "cells", "batches", "attempts", "seals"]) {
+	expect(await siblingKeys()).toEqual(retainedKeys);
+	expect((await ok(await status(revision, other))).run.run_id).toBe(retained);
+	expect((await status()).status).toBe(404);
+	expect(
+		(
+			await pool.query(
+				"SELECT * FROM project_lifecycle_audit_events WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+				[organization, project, prior.rows[0].id],
+			)
+		).rows,
+	).toEqual(prior.rows);
+	for (const table of [
+		"runs",
+		"cells",
+		"batches",
+		"attempts",
+		"seals",
+		"revision_keys",
+	]) {
 		const scopes = await pool.query(
 			`SELECT DISTINCT project_id FROM external_evaluation_${table} WHERE organization_id=$1`,
 			[organization],
@@ -2784,3 +3703,713 @@ test("external Project deletion clears private evidence and preserves the other 
 		(await ok(await request(`/${retained}`, undefined, key, other))).state,
 	).toBe("sealed_partial");
 }, 30000);
+
+async function historyProject() {
+	const scope = randomUUID();
+	await pool.query(
+		"INSERT INTO projects(id,organization_id,name,slug) VALUES($1,$2,'History',$3)",
+		[scope, organization, `history-${scope}`],
+	);
+	return scope;
+}
+
+test("external history rejects invalid selections and rechecks principal and cursor scope", async () => {
+	const scope = await historyProject();
+	const plan = { ...input, manifest: declared };
+	const legacy = await sealed(input, [], "partial", scope);
+	const empty = await sealed(
+		{ ...plan, cells: [nextCell] },
+		[],
+		"partial",
+		scope,
+	);
+	const id = await sealed(plan, [], "partial", scope);
+	const another = await sealed(plan, [], "partial", scope);
+	const foreign = await sealed(plan, [], "partial", other);
+	const { run } = await ok(await request("", plan, randomUUID(), scope), 201);
+	const query = { ...historyQuery(id), limit: 1 };
+	const { secret } = await createOtlpCredential(pool, {
+		organization_id: organization,
+		project_id: scope,
+		created_by_actor_id: writer,
+		name: "history",
+	});
+	for (const auth of ["", `Bearer ${secret}`])
+		expect((await history(query, scope, auth)).status).toBe(401);
+	expect(
+		(
+			await history(query, scope, writerAuth, {
+				origin: "https://unrelated.invalid",
+			})
+		).status,
+	).toBe(403);
+	expect(
+		(
+			await history(query, scope, writerAuth, {
+				"x-glasshouse-project-id": other,
+			})
+		).status,
+	).toBe(400);
+	expect((await history(query, `${scope}&project_id=${scope}`)).status).toBe(
+		400,
+	);
+	expect((await history(query, `${scope}&limit=1`)).status).toBe(400);
+	expect(
+		(await history({ ...query, padding: "x".repeat(1_048_576) }, scope)).status,
+	).toBe(413);
+	expect((await history(historyQuery(run.id), scope)).status).toBe(409);
+	for (const baseline of [
+		historyQuery(foreign).baseline,
+		historyQuery(randomUUID()).baseline,
+		{ run_id: id, arm: "Control" },
+	]) {
+		const res = await history({ ...query, baseline }, scope);
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({
+			code: "NOT_FOUND",
+			message: "Evidence unavailable",
+		});
+	}
+	for (const change of [
+		historyQuery(empty),
+		historyQuery(legacy),
+		{ metric: "Exact" },
+		{ baseline: undefined },
+		{ candidate_arm: undefined },
+		{ build: null },
+		{ project_id: scope },
+		{ limit: 0 },
+		{ limit: 5 },
+		{ version: "history.v2" },
+		{ cursor: "x".repeat(321) },
+		{ cursor: "invalid" },
+	])
+		expect((await history({ ...query, ...change }, scope)).status).toBe(400);
+	const first = await ok(await history(query, scope));
+	expect(first.points[0].run_id).toBe(another);
+	const next = { ...query, cursor: first.next_cursor };
+	expect(next.cursor).toBeString();
+	expect(next.cursor.length).toBeLessThanOrEqual(320);
+	const canonical = await ok(
+		await history(
+			{
+				...next,
+				baseline: { ...query.baseline, run_id: id.toUpperCase() },
+			},
+			scope.toUpperCase(),
+		),
+	);
+	expect(canonical.project_id).toBe(scope);
+	expect(canonical.points[0].run_id).toBe(id);
+	expect((await history(next, scope, adminAuth)).status).toBe(400);
+	expect((await history(next, other)).status).toBe(400);
+	for (const change of [
+		{ metric: "latency" },
+		{ candidate_arm: "Variant" },
+		{ build: "b2" },
+		{ limit: 2 },
+		{ baseline: historyQuery(another).baseline },
+		{ baseline: { run_id: id, arm: "variant" } },
+	])
+		expect((await history({ ...next, ...change }, scope)).status).toBe(400);
+	const parts = JSON.parse(Buffer.from(next.cursor, "base64url").toString());
+	for (const malformed of [
+		[...parts, 0],
+		parts.with(0, "history.v2"),
+		parts.with(1, randomUUID()),
+		parts.with(3, "2026-02-30T12:00:00.000Z"),
+		parts.with(3, "0000-01-01T00:00:00.000Z"),
+		parts.with(3, "2026-01-01T00:00:00Z"),
+		parts.with(4, "not-a-uuid"),
+	]) {
+		const cursor = Buffer.from(JSON.stringify(malformed)).toString("base64url");
+		expect((await history({ ...query, cursor }, scope)).status).toBe(400);
+	}
+	const db = await pool.connect();
+	try {
+		const anchor = { run_id: another, sealed_at: first.points[0].sealed_at };
+		expect(
+			(await sealWindow(db, [organization, scope], 1, anchor)).consumed,
+		).toHaveLength(1);
+		for (const run_id of [foreign, randomUUID(), run.id])
+			expect(
+				(await sealWindow(db, [organization, scope], 1, { ...anchor, run_id }))
+					.consumed,
+			).toEqual([]);
+	} finally {
+		db.release();
+	}
+}, 15000);
+
+test("external history preserves sparse latest measurements and incompatible revision coverage", async () => {
+	const scope = await historyProject();
+	const plan = Array.from({ length: 7 }, (_, trial_index) => ({
+		...nextCell,
+		trial_index,
+	}));
+	const id = await sealed(
+		{ manifest: declared, cells: plan.map((c) => ({ ...c, arm: "control" })) },
+		[measured],
+		"partial",
+		scope,
+	);
+	const candidate = async (
+		build: string,
+		pins = {},
+		attempts: unknown[] = [],
+	) =>
+		sealed(
+			{
+				manifest: { ...declared, arms: [{ arm: "variant", build }], ...pins },
+				cells: plan,
+			},
+			attempts,
+			"partial",
+			scope,
+		);
+	const sparse = await candidate("v2", {}, [
+		{ ...measured, ...nextCell, attempt_index: 7 },
+		{
+			...measured,
+			...nextCell,
+			attempt_index: 0,
+			scores: [{ name: "exact", type: "boolean", value: true }],
+		},
+		{
+			...measured,
+			...plan[1],
+			scores: [{ name: "exact", type: "boolean", value: true }],
+		},
+		{ ...measured, ...plan[2], scores: [measured.scores[2]] },
+		...["failed", "unavailable", "excluded"].map((outcome, i) => ({
+			...plan[i + 3],
+			attempt_index: 0,
+			outcome,
+			scores: [],
+		})),
+	]);
+	const absent = await candidate("v3");
+	const mismatch = await candidate(
+		"v4",
+		{
+			comparison: {
+				...declaration,
+				scorer_revision: "different",
+				runner_revision: "other",
+				corpus_revision: "changed",
+			},
+		},
+		[{ ...measured, ...nextCell }],
+	);
+	const noMetric = await candidate(
+		"v5",
+		{
+			definitions: declared.definitions.slice(1),
+			comparison: { ...declaration, metrics: declaration.metrics.slice(1) },
+		},
+		[{ ...measured, ...nextCell, scores: measured.scores.slice(1) }],
+	);
+	const query = historyQuery(id);
+	const page = await ok(await history(query, scope));
+	expect(page.selector.limit).toBe(4);
+	expect(page.baseline).toMatchObject({
+		state: "sealed_partial",
+		summary: { rate: 0 },
+	});
+	expect(page.points).toMatchObject([
+		{
+			run_id: noMetric,
+			compatibility: "incompatible",
+			reasons: ["definitions", "missing_metric", "metric_policy", "partial"],
+			denominator: 0,
+			omitted: 1,
+			summary: null,
+		},
+		{
+			run_id: mismatch,
+			compatibility: "incompatible",
+			reasons: [
+				"runner_revision",
+				"scorer_revision",
+				"corpus_revision",
+				"partial",
+			],
+			denominator: 1,
+			coverage: { eligible: 1 },
+			summary: null,
+		},
+		{
+			run_id: absent,
+			coverage: { missing: 7 },
+			denominator: 0,
+			summary: { rate: null },
+		},
+		{
+			run_id: sparse,
+			compatibility: "compatible",
+			state: "sealed_partial",
+			coverage: {
+				planned: 7,
+				observed: 6,
+				eligible: 3,
+				missing: 1,
+				failed: 1,
+				unavailable: 1,
+				excluded: 1,
+			},
+			denominator: 2,
+			distinct_items: 1,
+			omitted: 1,
+			summary: { true_count: 1, rate: 0.5, descriptive_wilson_95: null },
+		},
+	]);
+	const numeric = await ok(
+		await history({ ...query, metric: "latency" }, scope),
+	);
+	expect(numeric.metric).toEqual({
+		...declaration.metrics[1],
+		type: "numeric",
+		unit: "ms",
+	});
+	expect(numeric.points[3]).toMatchObject({
+		denominator: 1,
+		omitted: 2,
+		summary: { mean: 0, median: 0 },
+	});
+	const categories = await ok(
+		await history({ ...query, metric: "class" }, scope),
+	);
+	expect(categories.points[3].denominator).toBe(2);
+	expect(
+		Object.values(categories.points[3].summary).every((v) => v === null),
+	).toBe(true);
+	const doc = await ok(
+		await app.request("/openapi.json", {
+			headers: { authorization: writerAuth! },
+		}),
+	);
+	const op = doc.paths[`${root}/history`].post;
+	const validate = new Ajv2020({
+		strict: false,
+		validateFormats: false,
+	}).compile({
+		...op.responses[200].content["application/json"].schema,
+		components: doc.components,
+	});
+	for (const result of [page, numeric, categories]) {
+		expect(validate(result)).toBe(true);
+		expect(JSON.stringify(result)).not.toMatch(
+			/"(?:manifest|items|trace|attempts|value|frequencies|retry_key|gate|approval|delta|[a-z_]+actor_id)":/,
+		);
+	}
+	for (const table of [
+		"evaluation_runs",
+		"evaluation_gate_approvals",
+		"experiments",
+	])
+		expect(
+			(
+				await pool.query(
+					`SELECT count(*)::int AS n FROM ${table} WHERE project_id=$1`,
+					[scope],
+				)
+			).rows[0].n,
+		).toBe(0);
+}, 15000);
+
+test("external history follows seal ties through empty windows without build or arm fallback", async () => {
+	const scope = await historyProject();
+	const submit = async (pins: object) => {
+		const { run } = await ok(
+			await request(
+				"",
+				{ manifest: pins, cells: input.cells },
+				randomUUID(),
+				scope,
+			),
+			201,
+		);
+		return String(run.id);
+	};
+	const late = await submit(declared);
+	const tie = [
+		await submit(declared),
+		await submit(declared),
+		await submit(declared),
+	]
+		.sort()
+		.reverse();
+	const changed = await submit({
+		...declared,
+		arms: [manifest.arms[0], { arm: "variant", build: "B2" }],
+	});
+	const scenario = await submit({
+		...declared,
+		comparison: { ...declaration, scenario: "Support" },
+	});
+	const suite = await submit({
+		...declared,
+		comparison: { ...declaration, suite: "Routing" },
+	});
+	const legacy = await submit(manifest);
+	const base = await submit(declared);
+	await submit(declared); // Still uploading.
+	const order = [late, ...tie, scenario, suite, legacy, changed, base];
+	for (const [i, id] of order.entries()) {
+		const time = new Date(
+			Date.UTC(2030, 0, 1, 0, 0, 0, 999 - (i >= 1 && i <= 3 ? 1 : i)),
+		);
+		await pool.query(
+			`INSERT INTO external_evaluation_seals(organization_id,project_id,run_id,sealed_by_actor_id,retry_key,mode,sealed_at)
+ VALUES ($1,$2,$3,$4,$5,'partial',$6)`,
+			[organization, scope, id, writer, randomUUID(), time],
+		);
+	}
+	for (const [filters, expected] of [
+		[{}, [late, ...tie, changed, base]],
+		[{ build: "b2" }, [late, ...tie, base]],
+		[{ build: "B2" }, [changed]],
+		[{ build: "absent" }, []],
+		[{ candidate_arm: "Variant" }, []],
+		[{ candidate_arm: "control" }, [late, ...tie, changed]],
+	] as const) {
+		const query = { ...historyQuery(base), limit: 2, ...filters };
+		let cursor: string | undefined;
+		const seen: string[] = [];
+		for (let i = 0; i < order.length; i += query.limit) {
+			const page = await ok(await history({ ...query, cursor }, scope));
+			const window = order.slice(i, i + query.limit);
+			expect(page.scanned_seals).toBe(window.length);
+			expect(page.selector.build).toBe(
+				"build" in filters ? filters.build : null,
+			);
+			const ids = page.points.map((p: { run_id: string }) => p.run_id);
+			expect(ids).toEqual(
+				window.filter((id) => new Set<string>(expected).has(id)),
+			);
+			seen.push(...ids);
+			if (i + query.limit < order.length) {
+				expect(page.next_cursor).toBeString();
+				const position = JSON.parse(
+					Buffer.from(page.next_cursor, "base64url").toString(),
+				);
+				expect(position[4]).toBe(window.at(-1));
+				cursor = page.next_cursor;
+			} else expect(page.next_cursor).toBeNull();
+		}
+		expect(seen).toEqual([...expected]);
+	}
+}, 15000);
+
+// Replay the actual parameterized reads, not an approximation of the SQL or
+// a forced planner configuration. Record only aggregate, payload-free counters.
+type Read = { sql: string; values: unknown[]; rows: number };
+type Node = {
+	"Node Type": string;
+	"Index Name"?: string;
+	"Index Cond"?: string;
+	"Relation Name"?: string;
+	"Actual Rows": number;
+	"Actual Loops": number;
+	"Heap Fetches"?: number;
+	Plans?: Node[];
+};
+async function explain({ sql, values }: Read, event = "history.plan") {
+	const { rows } = await pool.query(
+		`EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ${sql}`,
+		values,
+	);
+	const plan = rows[0]["QUERY PLAN"][0];
+	function flatten(node: Node): Node[] {
+		return [node, ...(node.Plans ?? []).flatMap(flatten)];
+	}
+	const nodes = flatten(plan.Plan);
+	console.info(
+		event,
+		JSON.stringify({
+			ms: plan["Execution Time"],
+			hits: plan.Plan["Shared Hit Blocks"],
+			reads: plan.Plan["Shared Read Blocks"],
+			scans: nodes
+				.filter((n) => n["Relation Name"] || n["Index Name"])
+				.map((n) => ({
+					kind: n["Node Type"],
+					relation: n["Relation Name"],
+					index: n["Index Name"],
+					rows: n["Actual Rows"],
+					loops: n["Actual Loops"],
+					heap: n["Heap Fetches"],
+				})),
+		}),
+	);
+	return nodes;
+}
+
+async function measuredHistory(query: object, scope: string) {
+	const postgres = spyOn(Client.prototype, "query");
+	const clickhouse = spyOn(ch(), "query");
+	try {
+		const start = performance.now();
+		const response = await history(query, scope);
+		const bytes = (await response.clone().arrayBuffer()).byteLength;
+		const elapsed = performance.now() - start;
+		const page = await ok(response);
+		expect(bytes).toBeLessThanOrEqual(256 * 1024);
+		expect(clickhouse).not.toHaveBeenCalled();
+		const reads: Read[] = [];
+		for (const [i, args] of postgres.mock.calls.entries()) {
+			const [sql, values] = args;
+			if (typeof sql !== "string") continue;
+			expect(sql).not.toMatch(/^\s*(INSERT|UPDATE|DELETE)\b/i);
+			if (!sql.includes("external_evaluation_")) continue;
+			const result = (await postgres.mock.results[i]!.value) as {
+				rowCount: number;
+			};
+			reads.push({ sql, values, rows: result.rowCount });
+		}
+		console.info(
+			"history.bounds",
+			JSON.stringify({ bytes, elapsed, rows: reads.map((r) => r.rows) }),
+		);
+		expect(reads).toHaveLength(3);
+		return { page, reads };
+	} finally {
+		postgres.mockRestore();
+		clickhouse.mockRestore();
+	}
+}
+
+test("external history uses indexed keysets and one bounded batch for 50000 cells", async () => {
+	const scope = await historyProject();
+	const tenant = [organization, scope];
+	// Older unrelated seals with eight attempts per cell, then the baseline,
+	// an eligible lookahead and four full-size candidate plans.
+	const ids = Array.from({ length: 6 }, () => randomUUID());
+	const plans = ids.map((id, i) => ({
+		id,
+		manifest: {
+			...declared,
+			arms: [{ arm: "control", build: `revision-${i}` }],
+		},
+	}));
+	await pool.query(
+		`INSERT INTO external_evaluation_runs(organization_id,project_id,reported_by_actor_id,retry_key,manifest,planned)
+ SELECT $1,$2,$3,i::text,$4,1 FROM generate_series(1,2048) i`,
+		[...tenant, writer, JSON.stringify(manifest)],
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_runs(id,organization_id,project_id,reported_by_actor_id,retry_key,manifest,planned)
+ SELECT (p->>'id')::uuid,$1,$2,$3,(2048+i)::text,p->'manifest',10000
+ FROM jsonb_array_elements($4) WITH ORDINALITY AS plans(p,i)`,
+		[...tenant, writer, JSON.stringify(plans)],
+	);
+	await pool.query("ANALYZE external_evaluation_runs");
+	await pool.query(
+		`INSERT INTO external_evaluation_cells
+ SELECT organization_id,project_id,id,i,'control','case-1',i-1 FROM external_evaluation_runs
+ CROSS JOIN LATERAL generate_series(1,planned) i
+ WHERE organization_id=$1 AND project_id=$2`,
+		tenant,
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_batches(organization_id,project_id,run_id,reported_by_actor_id,retry_key)
+ SELECT organization_id,project_id,id,reported_by_actor_id,retry_key FROM external_evaluation_runs
+ WHERE organization_id=$1 AND project_id=$2`,
+		tenant,
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_attempts(organization_id,project_id,run_id,position,batch_id,batch_position,attempt_index,outcome,scores)
+ SELECT organization_id,project_id,run_id,1,id,i+1,i,'failed','[]' FROM external_evaluation_batches CROSS JOIN generate_series(0,7) i
+ WHERE organization_id=$1 AND project_id=$2 AND NOT (run_id=ANY($3::uuid[]))`,
+		[...tenant, ids],
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_attempts(organization_id,project_id,run_id,position,batch_id,batch_position,attempt_index,outcome,scores)
+ SELECT organization_id,project_id,run_id,i,id,i,0,'measured',$4 FROM external_evaluation_batches CROSS JOIN generate_series(1,100) i
+ WHERE organization_id=$1 AND project_id=$2 AND run_id=ANY($3::uuid[])`,
+		[...tenant, ids, JSON.stringify(measured.scores)],
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_seals(organization_id,project_id,run_id,sealed_by_actor_id,retry_key,mode,sealed_at)
+ SELECT organization_id,project_id,id,reported_by_actor_id,retry_key,CASE WHEN planned=1 THEN 'complete' ELSE 'partial' END,
+ now() + retry_key::int * interval '1 millisecond' FROM external_evaluation_runs
+ WHERE organization_id=$1 AND project_id=$2`,
+		tenant,
+	);
+	await pool.query(
+		"ANALYZE external_evaluation_runs, external_evaluation_seals, external_evaluation_cells, external_evaluation_attempts",
+	);
+	const query = { ...historyQuery(ids[0]!), candidate_arm: "control" };
+	const { page, reads } = await measuredHistory(query, scope);
+	expect(reads.map((r) => r.rows)).toEqual([5, 5, 50000]);
+	expect(page.scanned_seals).toBe(4);
+	expect(page.points.map((p: { run_id: string }) => p.run_id)).toEqual(
+		ids.slice(2).reverse(),
+	);
+	for (const side of [page.baseline, ...page.points])
+		expect(side).toMatchObject({
+			coverage: { planned: 10000, missing: 9900 },
+			denominator: 100,
+			summary: { rate: 0 },
+		});
+	expect(reads[1]!.values[2]).not.toContain(ids[1]);
+	expect(reads[2]!.values[2]).not.toContain(ids[1]);
+	const next = await measuredHistory(
+		{ ...query, limit: 4, cursor: page.next_cursor },
+		scope,
+	);
+	expect(next.page.points.map((p: { run_id: string }) => p.run_id)).toEqual([
+		ids[1],
+	]);
+	expect(next.reads[2]!.rows).toBe(20000);
+	const miss = await measuredHistory({ ...query, build: "none" }, scope);
+	expect(miss.page.points).toEqual([]);
+	expect(miss.page.next_cursor).toBeString();
+	expect(miss.reads[2]!.rows).toBe(10000);
+	const deep = (
+		await pool.query(
+			`SELECT sealed_at,run_id FROM external_evaluation_seals
+ WHERE organization_id=$1 AND project_id=$2 ORDER BY sealed_at DESC,run_id DESC OFFSET 1500 LIMIT 1`,
+			tenant,
+		)
+	).rows[0];
+	const seek = next.reads[0]!;
+	for (const window of [
+		reads[0]!,
+		{ ...seek, values: [...tenant, 5, deep.sealed_at, deep.run_id] },
+	]) {
+		const nodes = await explain(window);
+		const timeline = nodes.find(
+			(n) =>
+				n["Index Name"] === "external_evaluation_history" &&
+				n["Actual Rows"] === 5,
+		);
+		expect(timeline).toBeDefined();
+		expect(timeline!["Actual Loops"]).toBe(1);
+		if (window.values[3])
+			expect(timeline!["Index Cond"]).toContain("ROW(sealed_at, run_id)");
+	}
+	await explain(reads[1]!);
+	const batch = await explain(reads[2]!);
+	expect(batch.some((n) => n["Node Type"] === "Seq Scan")).toBe(false);
+	const cells = batch.find(
+		(n) => n["Relation Name"] === "external_evaluation_cells",
+	);
+	const latest = batch.find(
+		(n) => n["Index Name"] === "external_evaluation_latest",
+	);
+	for (const probe of [cells, latest]) {
+		for (const column of ["organization_id", "project_id", "run_id"])
+			expect(probe?.["Index Cond"]).toContain(column);
+	}
+	expect(cells?.["Index Cond"]).toContain("arm");
+	expect(cells?.["Actual Loops"]).toBe(5);
+	expect(cells?.["Actual Rows"]).toBe(10000);
+	expect(latest?.["Index Cond"]).toContain("position");
+	expect(latest?.["Actual Loops"]).toBe(50000);
+	expect(latest?.["Actual Rows"]).toBeLessThanOrEqual(1);
+}, 120000);
+
+test("external revision status seeks one key for exact hits, misses and repeated builds", async () => {
+	const scope = await historyProject();
+	const tenant = [organization, scope];
+	const { rows } = await pool.query(
+		`INSERT INTO external_evaluation_runs
+	 (organization_id,project_id,reported_by_actor_id,retry_key,manifest,planned,created_at)
+	 SELECT $1,$2,$3,i::text,jsonb_set($4::jsonb,'{arms,1,build}',to_jsonb(CASE WHEN i<=2048 THEN 'repeat' ELSE 'b-'||i END)),
+	 1,'2026-01-01'::timestamptz+i*interval '1 millisecond' FROM generate_series(1,4096) i RETURNING id,retry_key`,
+		[...tenant, writer, declared],
+	);
+	expect(rows).toHaveLength(4096);
+	await pool.query(
+		`INSERT INTO external_evaluation_cells
+	 SELECT organization_id,project_id,id,1,'variant','case-1',0 FROM external_evaluation_runs WHERE organization_id=$1 AND project_id=$2`,
+		tenant,
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_seals(organization_id,project_id,run_id,sealed_by_actor_id,retry_key,mode)
+	 SELECT organization_id,project_id,id,reported_by_actor_id,retry_key,'partial' FROM external_evaluation_runs WHERE organization_id=$1 AND project_id=$2`,
+		tenant,
+	);
+	const tables =
+		"external_evaluation_revision_keys, external_evaluation_cells, external_evaluation_seals";
+	for (const maintenance of ["ANALYZE", "VACUUM (ANALYZE)"]) {
+		await pool.query(`${maintenance} ${tables}`);
+		for (const [build, key] of [
+			["b-3200", "3200"],
+			["missing", null],
+			["repeat", "2048"],
+		] as const) {
+			const postgres = spyOn(Client.prototype, "query");
+			const clickhouse = spyOn(ch(), "query");
+			let read: Read;
+			try {
+				const result = await ok(await status({ ...revision, build }, scope));
+				expect(result.status).toBe(key ? "sealed_partial" : "no_match");
+				if (key)
+					expect(result.run).toMatchObject({
+						run_id: rows.find((r) => r.retry_key === key).id,
+						arm_planned: true,
+					});
+				else expect(result.run).toBeNull();
+				expect(clickhouse).not.toHaveBeenCalled();
+				const reads: Read[] = [];
+				for (const [i, [sql, values]] of postgres.mock.calls.entries()) {
+					if (typeof sql !== "string") continue;
+					expect(sql).not.toMatch(/^\s*(INSERT|UPDATE|DELETE)\b/i);
+					if (!sql.includes("external_evaluation_")) continue;
+					expect(sql).not.toMatch(
+						/manifest|external_evaluation_(runs|attempts|batches)/,
+					);
+					const result = (await postgres.mock.results[i]!.value) as {
+						rowCount: number;
+					};
+					reads.push({ sql, values, rows: result.rowCount });
+				}
+				expect(reads).toHaveLength(1);
+				read = reads[0]!;
+				expect(read.values).toEqual([
+					...tenant,
+					selector.suite,
+					selector.scenario,
+					selector.arm,
+					build,
+				]);
+				expect(read.rows).toBe(key ? 1 : 0);
+			} finally {
+				postgres.mockRestore();
+				clickhouse.mockRestore();
+			}
+			const nodes = await explain(
+				read,
+				`revision.plan ${maintenance} ${build}`,
+			);
+			expect(nodes.some((n) => /Seq Scan|Sort/.test(n["Node Type"]))).toBe(
+				false,
+			);
+			const seek = nodes.find(
+				(n) => n["Index Name"] === "external_evaluation_revision_lookup",
+			);
+			expect(seek?.["Actual Loops"]).toBe(1);
+			expect(seek?.["Actual Rows"]).toBe(read.rows);
+			for (const column of [
+				"organization_id",
+				"project_id",
+				"suite",
+				"scenario",
+				"arm",
+				"build",
+			])
+				expect(seek?.["Index Cond"]).toContain(column);
+			for (const table of ["cells", "seals"]) {
+				const probe = nodes.find(
+					(n) => n["Relation Name"] === `external_evaluation_${table}`,
+				);
+				expect(probe?.["Actual Loops"]).toBe(read.rows);
+				expect(probe?.["Actual Rows"]).toBe(read.rows);
+				for (const column of ["organization_id", "project_id", "run_id"])
+					expect(probe?.["Index Cond"]).toContain(column);
+			}
+		}
+	}
+}, 60000);

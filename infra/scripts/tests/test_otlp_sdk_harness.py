@@ -186,6 +186,21 @@ if "compose" in args:
                 "external comparison filters rows without losing differently categorized counterparts",
                 "external comparison continues at a whole item when wide distributions reach the byte limit",
                 "external comparison bounds five trace-free CI arms without truncating denominators",
+                "external history reads another arm of the baseline seal without changing comparison",
+                "external history rejects invalid selections and rechecks principal and cursor scope",
+                "external history preserves sparse latest measurements and incompatible revision coverage",
+                "external history follows seal ties through empty windows without build or arm fallback",
+                "external history uses indexed keysets and one bounded batch for 50000 cells",
+                "external revision status enforces fresh projection constraints and guarded cleanup",
+                "external revision status upgrades populated 90067 across queued application inserts and replay",
+                "external revision status returns the exact declared upload",
+                "external revision status derives scoped immutable arm keys on insert",
+                "external revision status matches only one exact declared arm and never infers a build",
+                "external revision status follows fresh retries and seals without claiming an unplanned arm",
+                "external revision status orders by creation and UUID despite reversed seals",
+                "external revision status rejects invalid scope, bearer admission, write keys and nonselectors",
+                "external revision status rolls back a cancelled lookup once and releases the Project",
+                "external revision status seeks one key for exact hits, misses and repeated builds",
                 "external export prepares one scoped Admin page before releasing HTTP bytes",
                 "external export keeps ordinary reads but refuses non-Admin and non-GET pages without auditing",
                 "external export rejects ambiguous selectors, open runs and mismatched continuations without a page",
@@ -725,6 +740,14 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
             with self.subTest(failure=failure):
                 self.assert_case_rejected(
                     "external-results", failure, "external export preserves paired comparison inputs across raw HTTP page sizes and histories")
+
+    def test_missing_external_history_plan_fails_with_all_other_cases_present(self):
+        self.assert_case_rejected(
+            "external-results", "absent", "external history uses indexed keysets and one bounded batch for 50000 cells")
+
+    def test_missing_external_revision_upgrade_fails_with_all_other_cases_present(self):
+        self.assert_case_rejected(
+            "external-results", "absent", "external revision status upgrades populated 90067 across queued application inserts and replay")
 
     def test_required_regressions_refuse_unproven_owner_or_network_before_execution(self):
         scenarios = ["required_foreign_owner"] + [

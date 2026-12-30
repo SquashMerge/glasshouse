@@ -159,6 +159,14 @@ const externalComparisonRoute = createRoute({
 		"ExternalComparisonPage",
 	),
 });
+const externalHistoryRoute = createRoute({
+	getParentRoute: () => protectedRoute,
+	path: "/evaluations/external/history",
+	component: lazyRouteComponent(
+		() => import("./routes/external-history"),
+		"ExternalHistoryPage",
+	),
+});
 const externalRunRoute = createRoute({
 	getParentRoute: () => protectedRoute,
 	path: "/evaluations/external/$runId",
@@ -264,6 +272,7 @@ const router = createRouter({
 			evaluationsRoute,
 			externalRunsRoute,
 			externalComparisonRoute,
+			externalHistoryRoute,
 			externalRunRoute,
 			evaluationDetailRoute,
 			evaluationRunDetailRoute,

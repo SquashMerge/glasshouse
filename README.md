@@ -226,10 +226,13 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:5173/observability/traces/:id | Trace detail with observation tree (auth-gated) |
 | http://localhost:5173/evaluations/external | Read-only external runs and trial evidence for the selected Project |
 | http://localhost:5173/evaluations/external/compare | [Compare sealed arms](docs/external-evaluation-results.md#compare-in-glasshouse) without launching a run |
+| http://localhost:5173/evaluations/external/history | [History](docs/external-evaluation-results.md#history-in-glasshouse): inspect a named arm across sealed builds or check recording status for an exact revision without a baseline |
 | http://localhost:3000/v1/traces | OTLP HTTP/JSON trace ingest (POST; auth-gated) and product trace list (GET) |
 | http://localhost:3000/v1/logs | OTLP HTTP JSON/protobuf log ingest (POST; auth-gated) and typed product log list (GET) |
 | http://localhost:3000/v1/external-evaluation-runs | [External evaluation results API](docs/external-evaluation-results.md): record and inspect Project-scoped, client-reported attempts and seals (`project_id` required); no managed execution or approval |
 | http://localhost:3000/v1/external-evaluation-runs/compare | [Read-only POST](docs/external-evaluation-results.md#compare-sealed-arms): compare a sealed baseline arm with up to four candidates in the same Project |
+| http://localhost:3000/v1/external-evaluation-runs/history | [Read-only POST](docs/external-evaluation-results.md#read-advisory-history): browse retained seals against an explicit baseline |
+| http://localhost:3000/v1/external-evaluation-runs/revision-status | [Read-only POST](docs/external-evaluation-results.md#check-recording-status-for-an-exact-build): latest started declaration, not a test verdict |
 | `GET /v1/external-evaluation-runs/{id}/export` | [Admin-only JSONL pages](docs/external-evaluation-results.md#export-a-sealed-run) of one sealed, client-reported run; each prepared page is audited |
 | http://localhost:3000/reference | Scalar UI for the typed OpenAPI contract (auth-gated) |
 | http://localhost:3000/health | Backend health check (public; no auth) |

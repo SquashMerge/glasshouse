@@ -91,7 +91,7 @@ Expect `sealed_partial`: two planned cells, one observed and eligible, one missi
 
 Every request requires exactly one `?project_id=<uuid>` for an active Project. Omit `x-glasshouse-project-id`; it cannot substitute for the query and must agree if present. Use configured Basic auth or a [local session](local-sessions-runbook.md). A presented session cookie takes precedence even when invalid. All POSTs require trusted request origin checks and, for cookies, `x-glasshouse-csrf`. OTLP bearer credentials do not work here.
 
-Effective Project authority is checked on each request, including retries. Admin, User and Read-only can list, inspect trials and runs, and `POST /compare` (`product_read`). Only Admin and User can create, append or seal (`curation_write`), even in compatibility mode. Only Admin can export (`destructive`). Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
+Effective Project authority is checked on each request, including retries. Admin, User and Read-only can list, inspect trials and runs, and use `POST /compare`, `POST /history` and `POST /revision-status` (`product_read`). Only Admin and User can create, append or seal (`curation_write`), even in compatibility mode. Only Admin can export (`destructive`). Reporter and sealer come from the authenticated Actor; writes are not restricted to the original reporter.
 
 | Method and path | Success |
 |---|---|
@@ -99,6 +99,8 @@ Effective Project authority is checked on each request, including retries. Admin
 | `POST /v1/external-evaluation-runs/{id}/attempts/batch` | 201: append `attempts` atomically; includes `batch_id` and ordered `attempt_ids` |
 | `POST /v1/external-evaluation-runs/{id}/seal` | 200: `mode` must be `complete` when none are missing, `partial` otherwise |
 | `POST /v1/external-evaluation-runs/compare` | 200: read sealed arms, including descriptive mismatches; no retry key or write receipt |
+| `POST /v1/external-evaluation-runs/history` | 200: read a window of retained seals against an explicit baseline; no retry key or write receipt |
+| `POST /v1/external-evaluation-runs/revision-status` | 200: latest started exact declaration or `no_match`; 503: indeterminate, retry the read |
 | `GET /v1/external-evaluation-runs` | 200: `items` newest first; summary manifests omit `items`, `definitions` and `comparison` |
 | `GET /v1/external-evaluation-runs/{id}` | 200: the run itself, with full manifest and current coverage |
 | `GET /v1/external-evaluation-runs/{id}/trials` | 200: `run_id`, `project_id`, `state`, `coverage`, `items` in plan order (including missing cells), `next_cursor` |
@@ -108,7 +110,7 @@ POST strict JSON with `Content-Type: application/json`. For writes, supply a fre
 
 For list and trials, use query parameters `limit` (1–20, default 20) and `cursor` (up to 320 characters). Pass `next_cursor` unchanged on the same endpoint, Organization, Project and, for trials, run until null. These opaque positions are neither signed authorization nor snapshots. Restart pagination when scope changes; coverage can change while uploading.
 
-Errors: 400 invalid request, plan, score or cursor; 401 unauthenticated; 403 origin/CSRF failure; 404 unavailable Project, authority or evidence; 409 changed retry, duplicate attempt, unsealed predecessor or seal/state conflict; 413 oversized body or comparison response; 500 server failure. Do not infer resource existence from a denial.
+Errors: 400 invalid request, plan, score or cursor; 401 unauthenticated; 403 origin/CSRF failure; 404 unavailable Project, authority or evidence; 409 changed retry, duplicate attempt, unsealed predecessor or seal/state conflict; 413 oversized body or comparison/history response; 500 server failure. Do not infer resource existence from a denial.
 
 ## Export a sealed run
 
@@ -208,6 +210,68 @@ Declare each definition once. Roles are `quality`, `performance`, `usage` or `co
 A headline and directional changes require complete seals, a strict ordered metric, matching exclusions, no failed/unavailable outcomes or omitted scores, and at least one pair. Filtering cannot restore eligibility. Deltas are candidate minus baseline, in percentage points for rates or the metric unit for medians. Numeric summaries also include mean and linearly interpolated p25/p75/p90. The median and percentiles use exact rank weights and round the interpolated value to binary64. A positive baseline median can support a **descriptive available-sample** ratio even with omissions; it is not a paired effect. A ratio that overflows or rounds a nonzero quotient to zero is withheld as `out_of_range`. Whole-arm boolean rates may show a descriptive 95% Wilson interval (z ≈ 1.96) with the denominator, only for eligible pairs with no repeated contributing item on either side. This does not establish independent sampling.
 
 For example, with eight planned trials and two matching exclusions, 3/6 versus 4/6 gives +16.67 percentage points. Omit the fourth true candidate trial and seal partial: 3/5, two excluded, one missing, **no delta**. With numeric samples `[0,10,20,30,40,missing]` and `[0,10,20,40,50,60]`, the available medians are 20 and 30 (1.50×); the five shared scores have medians 20 and 20. The omitted score prevents reporting a paired delta.
+
+## History in Glasshouse
+
+Any runner can report a plan, append attempts and seal the run through the API above. Keep the suite, scenario, scoring policy, context pins and trial plan stable. Use an immutable public **arm build** label for the treatment. No telemetry, managed Run or particular CI system is required.
+
+In the selected Project, open **Evaluations → External → History**. The two reads answer different questions:
+
+- **What was reported over time?** Choose a sealed baseline run, an arm with planned trials and a metric. The run must declare `paired.v1`. Enter the exact candidate arm, even if it isn't suggested on the current picker page. Optionally narrow to one exact build. **View history** starts at the newest seals, not the newest baseline. **Load older** appends one window, including when no points matched the last one. Restart with **View history** to see newly sealed reports.
+- **Has this build been recorded?** Enter suite, scenario, arm and build under **Revision status** or copy the visible selection with **Use history labels**. **Check revision** does not need a baseline. Check the latest creation, not just the last seal: a newer uploading retry takes precedence. An arm can have no planned trials even in a complete run. **No match** means no retained exact declaration; an indeterminate read needs a retry. None of these states is a verdict.
+
+Read the pinned policy and supplied/planned counts before the plot. Each mark is a compatible median or true rate at seal time. Marks may overlap; the newest-first list keeps each run separate, including same-build repeats, partial seals, categorical coverage and incompatibility reasons. There is no interpolation between reports. Open a run for trial evidence. **Compare** requests a fresh paired comparison only for compatible different builds with complete seals, an ordered metric and every planned trial supplying that metric on both sides. The shortcut intentionally omits cases such as matching exclusions; use the regular Compare picker to investigate. Only Compare determines paired eligibility.
+
+Back can restore the originating window and focus after fresh reads in the same session and Project. It does not replay all appended pages. The selection is not a bookmark; reload, revalidation, a change of Project or denial can require choosing again.
+
+Before interpreting a change, calibrate each evaluator against a fixed set of outputs independently reviewed by people. Inspect disagreements by category and record the rubric, scorer version and scoring policy. Keep tuning examples separate from a reserved holdout. Freeze the candidate and evaluator before using that holdout; if its results influence tuning, set aside a new one. Repeated trials of the same item do not create independent examples. This workflow does not verify execution, change Trellis authority or make a release decision.
+
+## Read advisory history
+
+Send strict JSON to `POST /v1/external-evaluation-runs/history?project_id=<uuid>`:
+
+```json
+{
+  "version": "history.v1",
+  "baseline": { "run_id": "00000000-0000-4000-8000-000000000001", "arm": "control" },
+  "metric": "latency",
+  "candidate_arm": "variant",
+  "limit": 4
+}
+```
+
+Use a real sealed baseline, not a latest-run convention. The baseline must have a `paired.v1` declaration, the named metric and at least one planned cell for the selected arm (400 otherwise). An unavailable run or unknown arm returns 404; an uploading baseline returns 409. Partial seals are allowed. The response identifies the Project, `client_reported` source, effective `selector`, baseline `metric` policy, type and nullable unit, `baseline` observation and ordered `points`.
+
+One exact, case-sensitive `candidate_arm` is selected across builds in the **same declared suite and scenario**. Optionally add `"build": "B2"` to require that exact arm build; no fallback. This is the tested revision, not `manifest.revision` or the runner, scorer or corpus revision. The unfiltered selector returns `build: null`. Undeclared runs and other series are skipped, as is the exact baseline coordinate; another arm on its seal can appear. Other pin, policy or matrix mismatches stay visible with `compatibility: "incompatible"`, reasons, coverage and `summary: null`. Compatible same-build observations are repeats, not strict paired comparisons. History reports no deltas.
+
+Read the seal state, `partial` reason (either side), planned and observed coverage, eligible trials, supplied `denominator`, `omitted` and `distinct_items` together. Summaries are descriptive whole-arm statistics, not paired results. Missing values are not zero; measured false and numeric zero count. A boolean `true_count` of zero with zero supplied trials has **no rate**. Categorical policies report coverage only, not a chart series or sample labels. Calibrate the evaluator against independently reviewed examples and reserve a holdout before interpreting changes across builds. Client reports do not prove execution or approve a release.
+
+The integer body `limit` (1–4, default 4) bounds **seals examined**, not matches. `scanned_seals` excludes one possible lookahead. Order is descending seal time, then descending run UUID for millisecond ties, not creation time. Send `next_cursor` as `cursor` (at most 320 characters) with the same Actor, scope, baseline and effective selectors until null. The next page starts strictly after the last consumed seal, even on an empty page. This is a live traversal: concurrent seals may be missed. Even a finished traversal with no matches does not say whether a revision was submitted or is uploading.
+
+Each page can read the baseline and four selected arms (50,000 planned cells) and returns at most 256 KiB, with `Cache-Control: no-store`. No trials, trace references or attempts are returned. Repeated reads still cost database and projection work; limit request rates accordingly.
+
+## Check recording status for an exact build
+
+Send `POST /v1/external-evaluation-runs/revision-status?project_id=<uuid>` without an `Idempotency-Key`. The entire JSON body is:
+
+```json
+{"version":"revision-status.v1","suite":"routing","scenario":"support","arm":"variant","build":"b2"}
+```
+
+All four labels are required and case-sensitive. `suite` and `scenario` come from the `paired.v1` declaration. `arm` and `build` must occur **together** in one `manifest.arms` entry. Use an immutable public build label for the tested revision. Glasshouse does not resolve mutable aliases, search near a revision, infer from legacy runs without a declaration, or match the manifest, runner, scorer or corpus revision. There is no baseline, metric, cursor or pass filter.
+
+A 200 response returns `version`, canonical `project_id`, `source: "client_reported"`, the four labels in `selector`, `status` and `run`. This is a point-in-time observation of retained evidence in that Project, not a statement about what CI executed. Responses are not cached.
+
+| `status` | Meaning |
+|---|---|
+| `no_match` | No retained exact declaration; `run` is null. |
+| `uploading` | Run created, no seal yet. `run.sealed_at` is null. |
+| `sealed_partial` | Explicit partial seal. Some planned cells in the run lack outcomes. |
+| `sealed_complete` | Every planned cell in the run has an outcome, including failures, exclusions or unavailable results. |
+
+On a match, `run` contains only `run_id`, `created_at`, `sealed_at` (UTC timestamps) and `arm_planned`. When `arm_planned` is false, the arm was declared with **no planned trials**, even if the run sealed complete. True means at least one planned cell, not that any trial succeeded. Status never starts an evaluation, reads a trace or makes a release decision.
+
+The latest creation wins (`created_at DESC`, then `run_id DESC` only to break ties). A new same-build upload supersedes an older complete run immediately, even if an older run seals later. Replaying a create key does not start a new run. There is no fallback to earlier results. A denied or archived Project remains unavailable, not `no_match`. A cancelled lookup returns **503** `{"status":"indeterminate","retryable":true}`. Retry for a new observation; do not interpret it as absence.
 
 ## Bounds and interpretation
 
