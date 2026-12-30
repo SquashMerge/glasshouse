@@ -17241,6 +17241,147 @@ paths:
       summary: Append an atomic batch of terminal attempts
       tags:
         - external-evaluation-runs
+  /v1/external-evaluation-runs/{id}/export:
+    get:
+      description: Omit cursor for the manifest. Follow X-Glasshouse-Next-Cursor until absent. Limit defaults to 20 data records; the last trial includes export_end. Each prepared page is audited, including retries.
+      operationId: exportExternalRunPage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            pattern: ^(?:[1-9]|1[0-9]|20)$
+            type: string
+        - in: query
+          name: cursor
+          required: false
+          schema:
+            maxLength: 320
+            pattern: ^[A-Za-z0-9_-]+$
+            type: string
+        - in: query
+          name: format
+          required: true
+          schema:
+            enum:
+              - external-export.v1
+            type: string
+        - in: query
+          name: projection
+          required: true
+          schema:
+            enum:
+              - comparison.v1
+            type: string
+        - in: query
+          name: history
+          required: true
+          schema:
+            enum:
+              - latest
+              - all
+            type: string
+        - description: 1–262144 UTF-8 bytes, including LFs and any trailer. Defaults to 262144.
+          in: query
+          name: byte_limit
+          required: false
+          schema:
+            description: 1–262144 UTF-8 bytes, including LFs and any trailer. Defaults to 262144.
+            pattern: ^[1-9][0-9]{0,5}$
+            type: string
+      responses:
+        '200':
+          content:
+            application/x-ndjson:
+              schema:
+                format: binary
+                type: string
+          description: Whole UTF-8 records, not a complete artifact until the trailer
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                enum:
+                  - no-store
+                type: string
+            Content-Disposition:
+              required: true
+              schema:
+                enum:
+                  - attachment; filename="external-evidence.jsonl"
+                type: string
+            X-Glasshouse-Export-Id:
+              required: true
+              schema:
+                pattern: ^[0-9a-f]{64}$
+                type: string
+            X-Glasshouse-Next-Cursor:
+              required: false
+              schema:
+                maxLength: 320
+                pattern: ^[A-Za-z0-9_-]+$
+                type: string
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin verification failed
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Run is not sealed
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: First record or final trial and trailer exceed the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Prepare one Admin-only JSONL page of a sealed client-reported run
+      tags:
+        - external-evaluation-runs
   /v1/external-evaluation-runs/{id}/seal:
     post:
       parameters:

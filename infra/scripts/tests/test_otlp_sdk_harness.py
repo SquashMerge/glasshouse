@@ -5,20 +5,18 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
-import textwrap
 import time
 import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 HARNESS = ROOT / "infra/scripts/test-otlp-sdk-integration.sh"
-SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "scores-roundtrip", "external-results")
+SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "scores-roundtrip", "external-results", "external-export")
 
 
 def suite_path(suite):
-    name = suite if suite in ("scores-roundtrip", "external-results") else f"otlp-{suite}"
+    name = suite if suite in ("scores-roundtrip", "external-results", "external-export") else f"otlp-{suite}"
     return f"./tests/integration/{name}.test.ts"
 
 
@@ -146,6 +144,15 @@ if "compose" in args:
                  + ["deep extensions cannot bypass public authentication, tenant provenance, or body bounds"] if deep else
                  [f"API shuts down HTTP and gRPC on {signal}" for signal in ("SIGTERM", "SIGINT")])
         extra_cases = {
+            "external-export": [
+                "sealed export keeps the highest accepted failure, sparse history, missing cells and canonical public fields without telemetry",
+                "sealed export retries exactly across windows and never sends an end for an interrupted complete run",
+                "sealed export requires a transaction, active scoped run, actual seal and scoped sealed predecessor",
+                "sealed export withholds the manifest on missing stored plan positions or unsupported declarations",
+                "sealed export checks even withheld scores but not unrequested positions or superseded payloads",
+                "sealed export rejects oversized stored JSON before projection without exposing payloads",
+                "sealed export reads only selected score rows and resumes at the first whole withheld trial",
+            ],
             "external-results": [
                 "external list reads only current Project evidence",
                 "external create pins the matrix with current Actor and immutable retry identity",
@@ -172,6 +179,15 @@ if "compose" in args:
                 "external comparison filters rows without losing differently categorized counterparts",
                 "external comparison continues at a whole item when wide distributions reach the byte limit",
                 "external comparison bounds five trace-free CI arms without truncating denominators",
+                "external export prepares one scoped Admin page before releasing HTTP bytes",
+                "external export keeps ordinary reads but refuses non-Admin and non-GET pages without auditing",
+                "external export rejects ambiguous selectors, open runs and mismatched continuations without a page",
+                "external export reconstructs both histories across retry and terminal byte boundaries without telemetry",
+                "external export preserves paired comparison inputs across raw HTTP page sizes and histories",
+                "external export audit rejects a mismatched Project and survives authorized deletion without UUID reuse",
+                "external export rechecks destructive authority after role and archive lock waits on resume",
+                "external export fails closed on incomplete sealed storage and bounded audit lock contention",
+                "external export withholds data on audit insert and commit failures",
                 "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
             ],
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
@@ -579,6 +595,18 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
     def test_duplicate_external_comparison_fails_with_all_other_cases_present(self):
         self.assert_comparison_rejected(
             "duplicate", "external comparison pins paired policy and separates paired from available samples")
+
+    def test_external_export_audit_is_required_exactly_once(self):
+        for failure in ("absent", "duplicate"):
+            with self.subTest(failure=failure):
+                self.assert_comparison_rejected(
+                    failure, "external export withholds data on audit insert and commit failures")
+
+    def test_raw_external_export_is_required_exactly_once(self):
+        for failure in ("absent", "duplicate"):
+            with self.subTest(failure=failure):
+                self.assert_comparison_rejected(
+                    failure, "external export preserves paired comparison inputs across raw HTTP page sizes and histories")
 
     def test_required_regressions_refuse_unproven_owner_or_network_before_execution(self):
         scenarios = ["required_foreign_owner"] + [

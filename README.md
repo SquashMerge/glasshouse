@@ -230,6 +230,7 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:3000/v1/logs | OTLP HTTP JSON/protobuf log ingest (POST; auth-gated) and typed product log list (GET) |
 | http://localhost:3000/v1/external-evaluation-runs | [External evaluation results API](docs/external-evaluation-results.md): record and inspect Project-scoped, client-reported attempts and seals (`project_id` required); no managed execution or approval |
 | http://localhost:3000/v1/external-evaluation-runs/compare | [Read-only POST](docs/external-evaluation-results.md#compare-sealed-arms): compare a sealed baseline arm with up to four candidates in the same Project |
+| `GET /v1/external-evaluation-runs/{id}/export` | [Admin-only JSONL pages](docs/external-evaluation-results.md#export-a-sealed-run) of one sealed, client-reported run; each prepared page is audited |
 | http://localhost:3000/reference | Scalar UI for the typed OpenAPI contract (auth-gated) |
 | http://localhost:3000/health | Backend health check (public; no auth) |
 | http://localhost:3000/openapi.json | OpenAPI 3.1 JSON document (auth-gated) |
