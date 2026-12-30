@@ -5,6 +5,15 @@ import sys
 import xml.etree.ElementTree as ET
 
 REQUIRED_NAMES = {
+    "external-export": [
+        "sealed export keeps the highest accepted failure, sparse history, missing cells and canonical public fields without telemetry",
+        "sealed export retries exactly across windows and never sends an end for an interrupted complete run",
+        "sealed export requires a transaction, active scoped run, actual seal and scoped sealed predecessor",
+        "sealed export withholds the manifest on missing stored plan positions or unsupported declarations",
+        "sealed export checks even withheld scores but not unrequested positions or superseded payloads",
+        "sealed export rejects oversized stored JSON before projection without exposing payloads",
+        "sealed export reads only selected score rows and resumes at the first whole withheld trial",
+    ],
     "external-results": [
         "external list reads only current Project evidence",
         "external create pins the matrix with current Actor and immutable retry identity",
@@ -31,6 +40,15 @@ REQUIRED_NAMES = {
         "external comparison filters rows without losing differently categorized counterparts",
         "external comparison continues at a whole item when wide distributions reach the byte limit",
         "external comparison bounds five trace-free CI arms without truncating denominators",
+        "external export prepares one scoped Admin page before releasing HTTP bytes",
+        "external export keeps ordinary reads but refuses non-Admin and non-GET pages without auditing",
+        "external export rejects ambiguous selectors, open runs and mismatched continuations without a page",
+        "external export reconstructs both histories across retry and terminal byte boundaries without telemetry",
+        "external export preserves paired comparison inputs across raw HTTP page sizes and histories",
+        "external export audit rejects a mismatched Project and survives authorized deletion without UUID reuse",
+        "external export rechecks destructive authority after role and archive lock waits on resume",
+        "external export fails closed on incomplete sealed storage and bounded audit lock contention",
+        "external export withholds data on audit insert and commit failures",
         "external Project deletion clears private evidence and preserves the other scope and lifecycle audit",
     ],
     "fidelity": [

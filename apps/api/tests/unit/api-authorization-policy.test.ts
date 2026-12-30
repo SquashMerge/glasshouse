@@ -94,6 +94,16 @@ test("classifies curation writes, executions, and governed promotions at the ser
 			},
 		);
 	}
+	const exportPath = `/v1/external-evaluation-runs/${projectId}/export?project_id=${projectId}`;
+	await app.request(exportPath, { headers: { authorization } });
+	for (const method of ["HEAD", "POST", "PUT", "DELETE", "OPTIONS"]) {
+		const res = await app.request(exportPath, {
+			method,
+			headers: { authorization },
+		});
+		expect(res.status).toBe(405);
+		expect(res.headers.get("allow")).toBe("GET");
+	}
 	expect(operations).toEqual([
 		"curation_write",
 		"curation_write",
@@ -109,5 +119,6 @@ test("classifies curation writes, executions, and governed promotions at the ser
 		"product_read",
 		"curation_write",
 		"curation_write",
+		"destructive",
 	]);
 });

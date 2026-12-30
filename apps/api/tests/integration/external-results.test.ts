@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -46,6 +46,7 @@ let admin: Pool, clickAdmin: ClickHouseClient, pool: Pool, writer: string;
 let pgCreated = false,
 	chCreated = false;
 let app: ReturnType<typeof import("../../src/index").createApiApp>;
+let server: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
 	const config = otlpDisposableDatastores(process.env, database);
@@ -100,10 +101,12 @@ beforeAll(async () => {
 	const { createApiApp } = await import("../../src/index");
 	process.env.GLASSHOUSE_DEFAULT_ORGANIZATION_ID = localOrganization;
 	app = createApiApp();
+	server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
 }, 60000);
 
 afterAll(async () => {
 	try {
+		await server?.stop(true);
 		await closeClickHouseClient();
 		await pool?.end();
 		if (app) await authenticationPool().end();
@@ -653,13 +656,19 @@ test("external private references resolve only live scoped trace and exact child
 }, 15000);
 
 test("external fresh and populated 90063 upgrade apply and replay through the production ledger", async () => {
-	const assertions = await readFile(
-		resolve(
-			import.meta.dir,
-			"../../../../infra/scripts/test-db-migrations-90066.assert.sql",
-		),
-		"utf8",
-	);
+	const assertions = (
+		await Promise.all(
+			[90066, 90067].map((number) =>
+				readFile(
+					resolve(
+						import.meta.dir,
+						`../../../../infra/scripts/test-db-migrations-${number}.assert.sql`,
+					),
+					"utf8",
+				),
+			),
+		)
+	).join("\n");
 	await pool.query(assertions);
 	await migrate();
 	const db = `otlp_extension_${randomUUID().replaceAll("-", "")}`;
@@ -708,6 +717,13 @@ test("external fresh and populated 90063 upgrade apply and replay through the pr
 				(
 					await upgrade.query(
 						"SELECT count(*)::int AS n FROM pgmigrations WHERE name='90066_external_evaluation_runs'",
+					)
+				).rows[0].n,
+			).toBe(1);
+			expect(
+				(
+					await upgrade.query(
+						"SELECT count(*)::int AS n FROM pgmigrations WHERE name='90067_external_export_page_audit_events'",
 					)
 				).rows[0].n,
 			).toBe(1);
@@ -1110,13 +1126,16 @@ test("external comparison keeps cookie CSRF and organization boundaries on read-
 		...account,
 		token,
 	});
-	const login = await app.request("/v1/auth/login", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify(account),
-	});
-	expect(login.status).toBe(200);
-	const cookie = login.headers.get("set-cookie")!.split(";", 1)[0]!;
+	const loginCookie = async () => {
+		const login = await app.request("/v1/auth/login", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(account),
+		});
+		expect(login.status).toBe(200);
+		return login.headers.get("set-cookie")!.split(";", 1)[0]!;
+	};
+	const cookie = await loginCookie();
 	const session = await ok(
 		await app.request("/v1/auth/session", { headers: { cookie } }),
 	);
@@ -1151,10 +1170,49 @@ test("external comparison keeps cookie CSRF and organization boundaries on read-
 		).status,
 	).toBe(404);
 	expect((await compare(local, project, writerAuth, headers)).status).toBe(404);
+	const page = await download(run.id, { project_id: scope }, { cookie });
+	expect(page.status).toBe(200);
+	const cursor = page.headers.get("x-glasshouse-next-cursor")!;
+	expect(cursor).toBeTruthy();
+	await refused(await download(local.baseline.run_id, {}, { cookie }), 404);
+	await refused(
+		await download(run.id, { project_id: scope }, { cookie }, "POST"),
+		403,
+	);
 	expect(
 		(await app.request("/v1/auth/logout", { method: "POST", headers })).status,
 	).toBe(200);
 	expect((await compare(query, scope, writerAuth, headers)).status).toBe(401);
+	await refused(
+		await download(run.id, { project_id: scope, cursor }, { cookie }),
+		401,
+	);
+	await refused(await download(local.baseline.run_id, {}, { cookie }), 401);
+
+	// Authentication can still see the old session while a revocation is pending.
+	const second = await loginCookie();
+	const blocker = await pool.connect();
+	try {
+		await blocker.query("BEGIN");
+		const revocation = await blocker.query(
+			"UPDATE local_sessions SET revoked_at=clock_timestamp() WHERE organization_id=$1 AND revoked_at IS NULL",
+			[localOrganization],
+		);
+		expect(revocation.rowCount).toBe(1);
+		const waiting = download(
+			run.id,
+			{ project_id: scope, cursor },
+			{ cookie: second },
+		);
+		await waitForLocks(1);
+		await blocker.query("COMMIT");
+		await refused(await waiting, 401);
+	} finally {
+		await blocker.query("ROLLBACK");
+		blocker.release();
+	}
+	expect(await prepared(run.id)).toHaveLength(1);
+	expect(await prepared(local.baseline.run_id)).toEqual([]);
 }, 15000);
 
 test("external comparison preserves declaration identity and never creates managed work", async () => {
@@ -1541,7 +1599,7 @@ test("external comparison discloses only live exact scoped references and preser
 	expect(grouped.evidence).toBeNull();
 });
 
-test("external comparison pins paired policy and separates paired from available samples", async () => {
+function pairedFixture() {
 	const items = Array.from({ length: 8 }, (_, i) => ({
 		item_key: `case-${i}`,
 		category: i < 4 ? "basic" : "hard",
@@ -1570,6 +1628,11 @@ test("external comparison pins paired policy and separates paired from available
 		};
 	});
 	const plan = { manifest: { ...declared, items }, cells };
+	return { plan, attempts };
+}
+
+test("external comparison pins paired policy and separates paired from available samples", async () => {
+	const { plan, attempts } = pairedFixture();
 	const id = await sealed(plan, attempts);
 	const query = selection(id);
 	const result = await ok(await compare(query));
@@ -2071,6 +2134,599 @@ test("external comparison bounds five trace-free CI arms without truncating deno
 			.status,
 	).toBe(400);
 }, 60000);
+
+function download(
+	id: string,
+	options: Record<string, string> = {},
+	headers: Record<string, string> = {},
+	method = "GET",
+	extra = "",
+) {
+	const query = new URLSearchParams({
+		project_id: project,
+		format: "external-export.v1",
+		projection: "comparison.v1",
+		history: "latest",
+		...options,
+	});
+	return fetch(`${server.url.origin}${root}/${id}/export?${query}${extra}`, {
+		method,
+		headers: { authorization: adminAuth!, ...headers },
+		redirect: "error",
+	});
+}
+
+async function prepared(id: string) {
+	return (
+		await pool.query(
+			"SELECT organization_id,project_id,actor_id,run_id FROM external_export_page_audit_events WHERE run_id=$1",
+			[id],
+		)
+	).rows;
+}
+
+async function refused(response: Response, status: number) {
+	expect(response.status).toBe(status);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	for (const name of [
+		"x-glasshouse-export-id",
+		"x-glasshouse-next-cursor",
+		"content-disposition",
+	])
+		expect(response.headers.has(name)).toBe(false);
+	const body = await response.text();
+	if (body) {
+		expect(response.headers.get("content-type")).toStartWith(
+			"application/json",
+		);
+		expect(Object.keys(JSON.parse(body)).sort()).toEqual(["code", "message"]);
+	}
+	expect(body).not.toContain("export_manifest");
+	expect(body).not.toContain("export_end");
+	return body;
+}
+
+test("external export prepares one scoped Admin page before releasing HTTP bytes", async () => {
+	const id = await sealed(input, [measured], "partial");
+	const before = await ok(await request(`/${id}`));
+	const response = await download(id);
+	expect(response.status).toBe(200);
+	expect(response.headers.get("content-type")).toBe("application/x-ndjson");
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect(response.headers.get("content-disposition")).toBe(
+		'attachment; filename="external-evidence.jsonl"',
+	);
+	const actor = await pool.query(
+		"SELECT actor_id FROM actor_identities WHERE organization_id=$1 AND canonical_subject='admin'",
+		[organization],
+	);
+	expect(await prepared(id)).toEqual([
+		{
+			organization_id: organization,
+			project_id: project,
+			actor_id: actor.rows[0].actor_id,
+			run_id: id,
+		},
+	]);
+	const revision = response.headers.get("x-glasshouse-export-id");
+	expect(revision).toMatch(/^[0-9a-f]{64}$/);
+	expect(response.headers.get("x-glasshouse-next-cursor")).toMatch(
+		/^[A-Za-z0-9_-]{1,320}$/,
+	);
+	expect(JSON.parse(await response.text())).toMatchObject({
+		kind: "export_manifest",
+		export_id: revision,
+		run_id: id,
+		state: "sealed_partial",
+		source: "client_reported",
+	});
+	expect(await ok(await request(`/${id}`))).toEqual(before);
+});
+
+test("external export keeps ordinary reads but refuses non-Admin and non-GET pages without auditing", async () => {
+	const id = await sealed(input, [measured], "partial");
+	const before = await ok(await request(`/${id}/trials`));
+	const { secret } = await createOtlpCredential(pool, {
+		organization_id: organization,
+		project_id: project,
+		created_by_actor_id: writer,
+		name: "export-test",
+	});
+	for (const authorization of ["", `Bearer ${secret}`])
+		await refused(await download(id, {}, { authorization }), 401);
+	await refused(
+		await download(id, {}, { origin: "https://unrelated.invalid" }),
+		403,
+	);
+	await refused(
+		await download(id, {}, { "sec-fetch-site": "cross-site" }),
+		403,
+	);
+	const hidden = await refused(
+		await download(id, {}, { authorization: writerAuth! }),
+		404,
+	);
+	expect(await refused(await download(id, { project_id: other }), 404)).toBe(
+		hidden,
+	);
+	expect(await refused(await download(randomUUID()), 404)).toBe(hidden);
+	expect(await refused(await download(id, {}, {}, "HEAD"), 405)).toBe("");
+	await refused(await download(id, {}, {}, "POST"), 405);
+	expect(await ok(await request(`/${id}/trials`))).toEqual(before);
+	expect((await compare(selection(id))).status).toBe(200);
+	expect(await prepared(id)).toEqual([]);
+});
+
+test("external export rejects ambiguous selectors, open runs and mismatched continuations without a page", async () => {
+	const { run } = await ok(await request("", input), 201);
+	await refused(await download(run.id), 409);
+	await refused(
+		await download(run.id, {}, { authorization: writerAuth! }),
+		404,
+	);
+	await ok(await request(`/${run.id}/seal`, { mode: "partial" }));
+	const id = String(run.id);
+	for (const [key, value] of Object.entries({
+		project_id: project,
+		format: "external-export.v1",
+		projection: "comparison.v1",
+		history: "all",
+		limit: "1",
+		byte_limit: "262144",
+		cursor: "abc",
+	}))
+		await refused(
+			await download(id, { [key]: value }, {}, "GET", `&${key}=${value}`),
+			400,
+		);
+	for (const [key, value] of [
+		["project_id", ""],
+		["history", "full"],
+		["format", "csv"],
+		["projection", "v2"],
+		["cursor", ""],
+		["cursor", "bad"],
+		["cursor", "a".repeat(321)],
+		["limit", "0"],
+		["limit", "21"],
+		["byte_limit", "0"],
+		["byte_limit", "262145"],
+		["byte_limit", "1e4"],
+		["continuation", "unknown"],
+		["filter[project_id]", project],
+	] as const)
+		await refused(await download(id, { [key]: value }), 400);
+	await refused(await download("latest"), 400);
+	await refused(
+		await download(id, {}, { "x-glasshouse-project-id": other }),
+		400,
+	);
+	await refused(await download(id, { byte_limit: "1" }), 413);
+	expect(await prepared(id)).toEqual([]);
+	const start = await download(
+		id.toUpperCase(),
+		{ project_id: project.toUpperCase() },
+		{ "x-glasshouse-project-id": project },
+	);
+	expect(start.status).toBe(200);
+	const cursor = start.headers.get("x-glasshouse-next-cursor")!;
+	const sibling = await sealed(input, [], "partial");
+	await refused(await download(sibling, { cursor }), 400);
+	await refused(await download(id, { history: "all", cursor }), 400);
+	await refused(await download(id, { cursor: `${cursor}x` }), 400);
+	const position = JSON.parse(Buffer.from(cursor, "base64url").toString());
+	position[2] = 9999;
+	await refused(
+		await download(id, {
+			cursor: Buffer.from(JSON.stringify(position)).toString("base64url"),
+		}),
+		400,
+	);
+	expect(await prepared(sibling)).toEqual([]);
+	expect(await prepared(id)).toHaveLength(1);
+});
+
+test("external export reconstructs both histories across retry and terminal byte boundaries without telemetry", async () => {
+	const trace = { trace_id: "d".repeat(32), observation_id: "e".repeat(16) };
+	const id = await sealed({ ...input, manifest: declared }, [
+		{ ...measured, trace, attempt_index: 0 },
+		{ ...nextCell, attempt_index: 7, outcome: "failed", scores: [] },
+		{ ...measured, ...nextCell, attempt_index: 2 },
+	]);
+	const before = await ok(await compare(selection(id)));
+	let pages = 0;
+	const read = async (params: Record<string, string>) => {
+		const response = await download(id, params);
+		expect(response.status).toBe(200);
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		expect(bytes.length).toBeLessThanOrEqual(
+			Number(params.byte_limit ?? 262144),
+		);
+		expect(bytes.at(-1)).toBe(10);
+		pages++;
+		return {
+			text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+			revision: response.headers.get("x-glasshouse-export-id"),
+			next: response.headers.get("x-glasshouse-next-cursor"),
+		};
+	};
+	const revisions = new Set<string>();
+	const lookup = spyOn(ch(), "query").mockRejectedValue(
+		new Error("unexpected lookup"),
+	);
+	try {
+		for (const history of ["latest", "all"]) {
+			const start = await read({ history });
+			const revision = start.revision!;
+			revisions.add(revision);
+			let text = start.text;
+			let cursor = start.next;
+			while (cursor) {
+				expect(pages).toBeLessThan(50);
+				const options = { history, cursor, limit: "1" };
+				const page = await read(options);
+				expect(page.revision).toBe(revision);
+				expect(await read(options)).toEqual(page);
+				text += page.text;
+				cursor = page.next;
+				if (!cursor) {
+					const size = Buffer.byteLength(page.text);
+					expect(await read({ ...options, byte_limit: String(size) })).toEqual(
+						page,
+					);
+					await refused(
+						await download(id, { ...options, byte_limit: String(size - 1) }),
+						413,
+					);
+				}
+			}
+			let wide = start.text;
+			cursor = start.next;
+			while (cursor) {
+				expect(pages).toBeLessThan(50);
+				const page = await read({ history, cursor, limit: "20" });
+				wide += page.text;
+				cursor = page.next;
+			}
+			expect(wide).toBe(text);
+			for (const value of [
+				trace.trace_id,
+				trace.observation_id,
+				writer,
+				project,
+				organization,
+				"retry_key",
+				"reported_by_actor_id",
+				"batch_id",
+				"trace_id",
+				"observation_id",
+			])
+				expect(text).not.toContain(value);
+			const rows = text
+				.trimEnd()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			expect(rows.map((r) => r.kind)).toEqual([
+				"export_manifest",
+				"metric_definition",
+				"metric_definition",
+				"metric_definition",
+				"item",
+				"trial",
+				"trial",
+				"export_end",
+			]);
+			for (const row of rows)
+				expect(row).toMatchObject({
+					history,
+					export_id: revision,
+					format: "external-export.v1",
+					projection: "comparison.v1",
+				});
+			expect(rows[0]).toMatchObject({
+				state: "sealed_complete",
+				run_id: id,
+				manifest: {
+					runner: manifest.runner,
+					comparison: { scenario: declaration.scenario },
+				},
+			});
+			expect(rows[4]).toMatchObject({ category: "basic", item_key: "case-1" });
+			expect(rows[5].attempts).toEqual([
+				{
+					attempt_index: 0,
+					outcome: "measured",
+					scores: [measured.scores[2], measured.scores[0], measured.scores[1]],
+				},
+			]);
+			expect(
+				rows[6].attempts.map((a: { attempt_index: number }) => a.attempt_index),
+			).toEqual(history === "all" ? [7, 2] : [7]);
+			expect(rows[6].attempts[0].outcome).toBe("failed");
+			expect(rows[7]).toMatchObject({
+				record_count: rows.length,
+				trial_count: 2,
+				attempt_count: history === "all" ? 3 : 2,
+			});
+		}
+		expect(lookup).not.toHaveBeenCalled();
+	} finally {
+		lookup.mockRestore();
+	}
+	expect(revisions.size).toBe(2);
+	expect(await prepared(id)).toHaveLength(pages);
+	expect(await ok(await compare(selection(id)))).toEqual(before);
+}, 15000);
+
+async function pairedExport(id: string, history: string, limit: number) {
+	const pages: Buffer[] = [];
+	let cursor: string | null = null;
+	let revision: string | null = null;
+	do {
+		expect(pages.length).toBeLessThan(30);
+		const response = await download(id, {
+			history,
+			limit: String(limit),
+			byte_limit: "4096",
+			...(cursor ? { cursor } : {}),
+		});
+		expect(response.status).toBe(200);
+		const headers = response.headers;
+		expect(headers.get("content-type")).toBe("application/x-ndjson");
+		revision ??= headers.get("x-glasshouse-export-id");
+		expect(revision).toMatch(/^[0-9a-f]{64}$/);
+		expect(headers.get("x-glasshouse-export-id")).toBe(revision);
+		cursor = headers.get("x-glasshouse-next-cursor");
+		if (cursor !== null) expect(cursor).toMatch(/^[A-Za-z0-9_-]{1,320}$/);
+		const bytes = Buffer.from(await response.arrayBuffer());
+		expect(bytes.length).toBeLessThanOrEqual(4096);
+		expect(bytes.at(-1)).toBe(10);
+		const lines = bytes.toString().slice(0, -1).split("\n");
+		const terminal = JSON.parse(lines.at(-1)!).kind === "export_end";
+		expect(terminal).toBe(cursor === null);
+		const records = lines.length - Number(terminal);
+		expect(records).toBeGreaterThan(0);
+		expect(records).toBeLessThanOrEqual(limit);
+		pages.push(bytes);
+	} while (cursor !== null);
+	return { revision, bytes: Buffer.concat(pages) };
+}
+
+test("external export preserves paired comparison inputs across raw HTTP page sizes and histories", async () => {
+	const { plan, attempts } = pairedFixture();
+	for (const partial of [false, true]) {
+		const reported = partial
+			? [
+					{
+						...nextCell,
+						item_key: "case-4",
+						attempt_index: 7,
+						outcome: "failed",
+						scores: [],
+					},
+					...attempts.filter(
+						(c) => c.arm !== "variant" || c.item_key !== "case-3",
+					),
+				]
+			: attempts;
+		const id = await sealed(plan, reported, partial ? "partial" : "complete");
+		const native = await ok(
+			await compare({ ...selection(id), view: "trials" }),
+		);
+		expect(native.next_cursor).toBeNull();
+		expect(native.candidates[0].comparison).toMatchObject({
+			compatibility: "strict",
+			paired: partial ? 4 : 6,
+			can_show_headline: !partial,
+		});
+		const revisions = new Set<string>();
+		for (const history of ["all", "latest"]) {
+			const { revision, bytes } = await pairedExport(id, history, 1);
+			expect(await pairedExport(id, history, 20)).toEqual({ revision, bytes });
+			revisions.add(revision!);
+			const rows = bytes
+				.toString()
+				.slice(0, -1)
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			for (const row of rows)
+				expect(row).toMatchObject({ history, export_id: revision });
+			expect(rows[0]).toMatchObject({ kind: "export_manifest", run_id: id });
+			expect(rows.at(-1)).toMatchObject({
+				kind: "export_end",
+				record_count: rows.length,
+				trial_count: plan.cells.length,
+				missing_count: Number(partial),
+				attempt_count:
+					reported.length - Number(partial && history === "latest"),
+			});
+			const trials = rows.filter((row) => row.kind === "trial");
+			expect(trials).toHaveLength(plan.cells.length);
+			for (const [i, trial] of trials.entries()) {
+				expect(trial).toMatchObject({ ...plan.cells[i], position: i + 1 });
+				const pair = native.rows.find(
+					(row: Pick<typeof cell, "item_key" | "trial_index">) =>
+						row.item_key === trial.item_key &&
+						row.trial_index === trial.trial_index,
+				);
+				const side =
+					trial.arm === "control" ? pair.baseline : pair.candidates[0];
+				const latest = trial.attempts[0];
+				expect(trial.missing).toBe(!latest);
+				expect(trial.latest_attempt_index).toBe(latest?.attempt_index ?? null);
+				expect(side.cell).toEqual({
+					attempt_index: trial.latest_attempt_index,
+					outcome: latest?.outcome ?? null,
+					value:
+						latest?.scores.find(
+							(score: { name: string }) => score.name === "exact",
+						)?.value ?? null,
+				});
+				if (partial && trial.arm === "variant" && trial.item_key === "case-4") {
+					expect(latest.outcome).toBe("failed");
+					expect(
+						trial.attempts.map(
+							(a: { attempt_index: number }) => a.attempt_index,
+						),
+					).toEqual(history === "all" ? [7, 0] : [7]);
+				}
+			}
+		}
+		expect(revisions.size).toBe(2);
+	}
+}, 30000);
+
+test("external export audit rejects a mismatched Project and survives authorized deletion without UUID reuse", async () => {
+	const scope = randomUUID();
+	await pool.query(
+		"INSERT INTO projects(id,organization_id,name,slug) VALUES ($1,$2,'Page audit','page-audit')",
+		[scope, organization],
+	);
+	const id = await sealed(input, [], "partial", scope);
+	const { rows } = await pool.query(
+		"SELECT actor_id FROM actor_identities WHERE organization_id=$1 AND canonical_subject='admin'",
+		[organization],
+	);
+	const record = (target: string, actor = rows[0].actor_id) =>
+		pool.query(
+			"INSERT INTO external_export_page_audit_events (organization_id,project_id,actor_id,run_id) VALUES ($1,$2,$3,$4)",
+			[organization, target, actor, id],
+		);
+	await expect(record(other)).rejects.toMatchObject({ code: "23503" });
+	await expect(record(scope, writer)).rejects.toMatchObject({ code: "23503" });
+	expect(await prepared(id)).toEqual([]);
+	expect((await download(id, { project_id: scope })).status).toBe(200);
+	const deleted = await app.request(`/v1/projects/${scope}`, {
+		method: "DELETE",
+		headers: { authorization: adminAuth!, "content-type": "application/json" },
+		body: JSON.stringify({ confirmation_name: "Page audit" }),
+	});
+	expect(deleted.status).toBe(204);
+	await refused(await download(id, { project_id: scope }), 404);
+	await expect(record(scope)).rejects.toMatchObject({ code: "23503" });
+	expect(await prepared(id)).toHaveLength(1);
+	await expect(
+		pool.query(
+			"INSERT INTO projects(id,organization_id,name,slug) VALUES ($1,$2,'Reused','reused')",
+			[scope, organization],
+		),
+	).rejects.toMatchObject({
+		code: "23505",
+		message: "project UUID has retained audit provenance",
+	});
+}, 30000);
+
+test("external export rechecks destructive authority after role and archive lock waits on resume", async () => {
+	const id = await sealed(input, [measured], "partial");
+	const role = (name: string) =>
+		pool.query(
+			"UPDATE organization_actor_roles SET role=$3 WHERE organization_id=$1 AND actor_id=$2",
+			[organization, writer, name],
+		);
+	const headers = { authorization: writerAuth! };
+	for (const demote of [true, false]) {
+		await role("admin");
+		const first = await download(id, {}, headers);
+		expect(first.status).toBe(200);
+		const cursor = first.headers.get("x-glasshouse-next-cursor")!;
+		const blocker = await pool.connect();
+		try {
+			await blocker.query("BEGIN");
+			if (demote)
+				await blocker.query(
+					"UPDATE organization_actor_roles SET role='read_only' WHERE organization_id=$1 AND actor_id=$2",
+					[organization, writer],
+				);
+			else
+				await blocker.query(
+					"UPDATE projects SET status='archived',archived_at=now(),archived_by='admin' WHERE id=$1",
+					[project],
+				);
+			const waiting = download(id, { cursor }, headers);
+			await waitForLocks(1);
+			await blocker.query("COMMIT");
+			await refused(await waiting, 404);
+			await refused(await download(id, { cursor }, headers), 404);
+			if (demote) {
+				expect((await request(`/${id}`)).status).toBe(200);
+				expect((await compare(selection(id))).status).toBe(200);
+			}
+		} finally {
+			await blocker.query("ROLLBACK");
+			blocker.release();
+			if (!demote)
+				expect(
+					(
+						await app.request(`/v1/projects/${project}/restore`, {
+							method: "POST",
+							headers: { authorization: adminAuth! },
+						})
+					).status,
+				).toBe(200);
+			await role("user");
+		}
+	}
+	expect(await prepared(id)).toHaveLength(2);
+}, 15000);
+
+test("external export fails closed on incomplete sealed storage and bounded audit lock contention", async () => {
+	const incomplete = randomUUID();
+	await pool.query(
+		`INSERT INTO external_evaluation_runs(id,organization_id,project_id,reported_by_actor_id,retry_key,manifest,planned)
+ VALUES ($1,$2,$3,$4,$5,$6,2)`,
+		[incomplete, organization, project, writer, randomUUID(), manifest],
+	);
+	await pool.query(
+		`INSERT INTO external_evaluation_seals(organization_id,project_id,run_id,sealed_by_actor_id,retry_key,mode)
+ VALUES ($1,$2,$3,$4,$5,'partial')`,
+		[organization, project, incomplete, writer, randomUUID()],
+	);
+	const failure = await refused(await download(incomplete), 500);
+	expect(JSON.parse(failure)).toEqual({
+		code: "INTERNAL",
+		message: "External evaluation request failed",
+	});
+	expect(await prepared(incomplete)).toEqual([]);
+	const id = await sealed(input, [], "partial");
+	const blocker = await pool.connect();
+	try {
+		await blocker.query("BEGIN");
+		await blocker.query("SELECT lock_project_audit_provenance($1)", [project]);
+		const pending = download(id);
+		await waitForLocks(1);
+		expect(await refused(await pending, 500)).toBe(failure);
+		expect(await prepared(id)).toEqual([]);
+	} finally {
+		await blocker.query("ROLLBACK");
+		blocker.release();
+	}
+}, 10000);
+
+test("external export withholds data on audit insert and commit failures", async () => {
+	const id = await sealed(input, [measured], "partial");
+	for (const timing of ["BEFORE", "DEFERRED"]) {
+		const trigger =
+			timing === "BEFORE"
+				? "TRIGGER fault BEFORE INSERT ON external_export_page_audit_events"
+				: "CONSTRAINT TRIGGER fault AFTER INSERT ON external_export_page_audit_events DEFERRABLE INITIALLY DEFERRED";
+		await pool.query(`CREATE FUNCTION reject_page() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'synthetic audit failure'; END $$;
+			CREATE ${trigger} FOR EACH ROW EXECUTE FUNCTION reject_page()`);
+		try {
+			expect(JSON.parse(await refused(await download(id), 500))).toEqual({
+				code: "INTERNAL",
+				message: "External evaluation request failed",
+			});
+			expect(await prepared(id)).toEqual([]);
+		} finally {
+			await pool.query(
+				"DROP TRIGGER fault ON external_export_page_audit_events; DROP FUNCTION reject_page()",
+			);
+		}
+	}
+	expect((await download(id)).status).toBe(200);
+	expect(await prepared(id)).toHaveLength(1);
+});
 
 test("external Project deletion clears private evidence and preserves the other scope and lifecycle audit", async () => {
 	const key = randomUUID();

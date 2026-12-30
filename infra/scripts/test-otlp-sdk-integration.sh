@@ -225,7 +225,7 @@ try {
 run_required_regressions() {
   local suite test_file
   local -a runner
-  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics scores-roundtrip external-results \
+  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics scores-roundtrip external-results external-export \
     session-usage session-usage-route trace-payload-bounds-real legacy-trace-payload-upgrade; do
     if ! require_private_test_stack; then
       printf '%s\n' 'OTLP SDK harness test stack ownership or network is unproven; refusing test execution.' >&2
@@ -233,7 +233,7 @@ run_required_regressions() {
     fi
     runner=()
     case "$suite" in
-      scores-roundtrip|external-results|session-usage|session-usage-route) test_file="./tests/integration/${suite}.test.ts" ;;
+      scores-roundtrip|external-results|external-export|session-usage|session-usage-route) test_file="./tests/integration/${suite}.test.ts" ;;
       trace-payload-bounds-real|legacy-trace-payload-upgrade)
         test_file="./tests/integration/${suite}.test.ts"
         runner=(-e "$payload_fixture")
