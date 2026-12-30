@@ -310,9 +310,15 @@ describe("dataset feedback actions", () => {
 	});
 
 	it("captures only source identity and lets the server redact the source", async () => {
-		listDatasets.mockResolvedValue({
+		const response = {
 			items: [{ id: "dataset", name: "Golden", slug: "golden" }],
-		});
+		};
+		let releaseDatasets!: (value: typeof response) => void;
+		listDatasets.mockReturnValue(
+			new Promise<typeof response>((resolve) => {
+				releaseDatasets = resolve;
+			}),
+		);
 		captureDatasetDraftItem.mockResolvedValue({});
 		render(
 			<AddToDatasetDialog
@@ -323,12 +329,20 @@ describe("dataset feedback actions", () => {
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Add to dataset" }));
 		await screen.findByRole("dialog");
-		fireEvent.change(screen.getByLabelText("Dataset"), {
-			target: { value: "dataset" },
+		const capture = screen.getByRole<HTMLButtonElement>("button", {
+			name: "Capture redacted case",
 		});
-		fireEvent.click(
-			screen.getByRole("button", { name: "Capture redacted case" }),
-		);
+		expect(capture.disabled).toBe(true);
+		expect(captureDatasetDraftItem).not.toHaveBeenCalled();
+		await act(async () => releaseDatasets(response));
+		const dataset = await screen.findByRole<HTMLOptionElement>("option", {
+			name: "Golden",
+		});
+		fireEvent.change(screen.getByLabelText("Dataset"), {
+			target: { value: dataset.value },
+		});
+		expect(capture.disabled).toBe(false);
+		fireEvent.click(capture);
 		await waitFor(() =>
 			expect(captureDatasetDraftItem).toHaveBeenCalledTimes(1),
 		);
