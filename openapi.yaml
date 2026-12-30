@@ -8421,212 +8421,128 @@ components:
         - status
         - retryable
       type: object
+    ExternalRevisionNoMatch:
+      additionalProperties: false
+      properties:
+        project_id:
+          format: uuid
+          type: string
+        run:
+          type: 'null'
+        selector:
+          $ref: '#/components/schemas/ExternalRevisionSelector'
+        source:
+          enum:
+            - client_reported
+          type: string
+        status:
+          enum:
+            - no_match
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - project_id
+        - source
+        - selector
+        - status
+        - run
+      type: object
+    ExternalRevisionSealed:
+      additionalProperties: false
+      properties:
+        project_id:
+          format: uuid
+          type: string
+        run:
+          $ref: '#/components/schemas/ExternalRevisionSealedRun'
+        selector:
+          $ref: '#/components/schemas/ExternalRevisionSelector'
+        source:
+          enum:
+            - client_reported
+          type: string
+        status:
+          enum:
+            - sealed_partial
+            - sealed_complete
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - project_id
+        - source
+        - selector
+        - status
+        - run
+      type: object
+    ExternalRevisionSealedRun:
+      additionalProperties: false
+      properties:
+        arm_planned:
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          format: date-time
+          type: string
+      required:
+        - run_id
+        - created_at
+        - arm_planned
+        - sealed_at
+      type: object
+    ExternalRevisionSelector:
+      additionalProperties: false
+      properties:
+        arm:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        build:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        scenario:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+        suite:
+          description: Opaque public label only; never send secrets, content or content digests.
+          maxLength: 48
+          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
+          type: string
+      required:
+        - suite
+        - scenario
+        - arm
+        - build
+      type: object
     ExternalRevisionStatus:
+      discriminator:
+        mapping:
+          no_match: '#/components/schemas/ExternalRevisionNoMatch'
+          sealed_complete: '#/components/schemas/ExternalRevisionSealed'
+          sealed_partial: '#/components/schemas/ExternalRevisionSealed'
+          uploading: '#/components/schemas/ExternalRevisionUploading'
+        propertyName: status
       oneOf:
-        - additionalProperties: false
-          properties:
-            project_id:
-              format: uuid
-              type: string
-            run:
-              type: 'null'
-            selector:
-              additionalProperties: false
-              properties:
-                arm:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                build:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                scenario:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                suite:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-              required:
-                - suite
-                - scenario
-                - arm
-                - build
-              type: object
-            source:
-              enum:
-                - client_reported
-              type: string
-            status:
-              enum:
-                - no_match
-              type: string
-            version:
-              enum:
-                - revision-status.v1
-              type: string
-          required:
-            - version
-            - project_id
-            - source
-            - selector
-            - status
-            - run
-          type: object
-        - additionalProperties: false
-          properties:
-            project_id:
-              format: uuid
-              type: string
-            run:
-              additionalProperties: false
-              properties:
-                arm_planned:
-                  type: boolean
-                created_at:
-                  format: date-time
-                  type: string
-                run_id:
-                  format: uuid
-                  type: string
-                sealed_at:
-                  type: 'null'
-              required:
-                - run_id
-                - created_at
-                - arm_planned
-                - sealed_at
-              type: object
-            selector:
-              additionalProperties: false
-              properties:
-                arm:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                build:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                scenario:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                suite:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-              required:
-                - suite
-                - scenario
-                - arm
-                - build
-              type: object
-            source:
-              enum:
-                - client_reported
-              type: string
-            status:
-              enum:
-                - uploading
-              type: string
-            version:
-              enum:
-                - revision-status.v1
-              type: string
-          required:
-            - version
-            - project_id
-            - source
-            - selector
-            - status
-            - run
-          type: object
-        - additionalProperties: false
-          properties:
-            project_id:
-              format: uuid
-              type: string
-            run:
-              additionalProperties: false
-              properties:
-                arm_planned:
-                  type: boolean
-                created_at:
-                  format: date-time
-                  type: string
-                run_id:
-                  format: uuid
-                  type: string
-                sealed_at:
-                  format: date-time
-                  type: string
-              required:
-                - run_id
-                - created_at
-                - arm_planned
-                - sealed_at
-              type: object
-            selector:
-              additionalProperties: false
-              properties:
-                arm:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                build:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                scenario:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-                suite:
-                  description: Opaque public label only; never send secrets, content or content digests.
-                  maxLength: 48
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*$
-                  type: string
-              required:
-                - suite
-                - scenario
-                - arm
-                - build
-              type: object
-            source:
-              enum:
-                - client_reported
-              type: string
-            status:
-              enum:
-                - sealed_partial
-                - sealed_complete
-              type: string
-            version:
-              enum:
-                - revision-status.v1
-              type: string
-          required:
-            - version
-            - project_id
-            - source
-            - selector
-            - status
-            - run
-          type: object
+        - $ref: '#/components/schemas/ExternalRevisionNoMatch'
+        - $ref: '#/components/schemas/ExternalRevisionUploading'
+        - $ref: '#/components/schemas/ExternalRevisionSealed'
     ExternalRevisionStatusQuery:
       additionalProperties: false
       properties:
@@ -8660,6 +8576,55 @@ components:
         - scenario
         - arm
         - build
+      type: object
+    ExternalRevisionUploading:
+      additionalProperties: false
+      properties:
+        project_id:
+          format: uuid
+          type: string
+        run:
+          $ref: '#/components/schemas/ExternalRevisionUploadingRun'
+        selector:
+          $ref: '#/components/schemas/ExternalRevisionSelector'
+        source:
+          enum:
+            - client_reported
+          type: string
+        status:
+          enum:
+            - uploading
+          type: string
+        version:
+          enum:
+            - revision-status.v1
+          type: string
+      required:
+        - version
+        - project_id
+        - source
+        - selector
+        - status
+        - run
+      type: object
+    ExternalRevisionUploadingRun:
+      additionalProperties: false
+      properties:
+        arm_planned:
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        run_id:
+          format: uuid
+          type: string
+        sealed_at:
+          type: 'null'
+      required:
+        - run_id
+        - created_at
+        - arm_planned
+        - sealed_at
       type: object
     ExternalRun:
       additionalProperties: false

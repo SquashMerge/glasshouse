@@ -69,6 +69,48 @@ async function document() {
 	}>;
 }
 
+test("external revision status exposes named response models for client generation", async () => {
+	const doc = await document();
+	const { schemas } = doc.components;
+	const { responses } =
+		doc.paths["/v1/external-evaluation-runs/revision-status"].post;
+	const ref = (name: string) => {
+		expect(schemas[name], name).toBeDefined();
+		return { $ref: `#/components/schemas/${name}` };
+	};
+	expect(responses[200]!.content["application/json"].schema).toEqual(
+		ref("ExternalRevisionStatus"),
+	);
+	expect(responses[503]!.content["application/json"].schema).toEqual(
+		ref("ExternalRevisionIndeterminate"),
+	);
+	const variants = [
+		["ExternalRevisionNoMatch", ["no_match"], null],
+		[
+			"ExternalRevisionUploading",
+			["uploading"],
+			"ExternalRevisionUploadingRun",
+		],
+		[
+			"ExternalRevisionSealed",
+			["sealed_partial", "sealed_complete"],
+			"ExternalRevisionSealedRun",
+		],
+	] as const;
+	expect(schemas.ExternalRevisionStatus).toMatchObject({
+		oneOf: variants.map(([name]) => ref(name)),
+	});
+	for (const [name, statuses, run] of variants) {
+		expect(schemas[name]).toMatchObject({
+			properties: {
+				status: { enum: statuses },
+				selector: ref("ExternalRevisionSelector"),
+				run: run ? ref(run) : { type: "null" },
+			},
+		});
+	}
+});
+
 test("external revision status OpenAPI separates absence, recording and indeterminate", async () => {
 	const doc = await document();
 	const path = doc.paths["/v1/external-evaluation-runs/revision-status"];
@@ -142,7 +184,10 @@ test("external revision status OpenAPI separates absence, recording and indeterm
 	for (const fields of [
 		{ status: "no_match" },
 		{ status: "indeterminate" },
+		{ project_id: undefined },
+		{ source: "managed" },
 		{ run: null },
+		{ selector: { ...selector, build: undefined } },
 		{ selector: { ...selector, metric: "exact" } },
 		{ run: { ...recording, arm_planned: undefined } },
 		{ run: { ...recording, sealed_at: now } },
@@ -154,6 +199,7 @@ test("external revision status OpenAPI separates absence, recording and indeterm
 		expect(response({ ...upload, ...fields })).toBe(false);
 	const retry = { status: "indeterminate", retryable: true };
 	expect(unavailable(retry)).toBe(true);
+	expect(unavailable({ ...retry, retryable: false })).toBe(false);
 	expect(unavailable({ ...retry, message: "detail" })).toBe(false);
 	expect(unavailable(upload)).toBe(false);
 });

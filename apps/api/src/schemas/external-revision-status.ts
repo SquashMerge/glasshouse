@@ -4,7 +4,8 @@ import { label, uuid } from "./external-evaluation-runs.js";
 const version = z.literal("revision-status.v1");
 const selector = z
 	.object({ suite: label, scenario: label, arm: label, build: label })
-	.strict();
+	.strict()
+	.openapi("ExternalRevisionSelector");
 export const revisionStatusQuery = z
 	.object({ version, ...selector.shape })
 	.strict()
@@ -23,21 +24,30 @@ export const externalRevisionStatus = z
 	.discriminatedUnion("status", [
 		z
 			.object({ ...common, status: z.literal("no_match"), run: z.null() })
-			.strict(),
+			.strict()
+			.openapi("ExternalRevisionNoMatch"),
 		z
 			.object({
 				...common,
 				status: z.literal("uploading"),
-				run: z.object({ ...run, sealed_at: z.null() }).strict(),
+				run: z
+					.object({ ...run, sealed_at: z.null() })
+					.strict()
+					.openapi("ExternalRevisionUploadingRun"),
 			})
-			.strict(),
+			.strict()
+			.openapi("ExternalRevisionUploading"),
 		z
 			.object({
 				...common,
 				status: z.enum(["sealed_partial", "sealed_complete"]),
-				run: z.object({ ...run, sealed_at: stamp }).strict(),
+				run: z
+					.object({ ...run, sealed_at: stamp })
+					.strict()
+					.openapi("ExternalRevisionSealedRun"),
 			})
-			.strict(),
+			.strict()
+			.openapi("ExternalRevisionSealed"),
 	])
 	.openapi("ExternalRevisionStatus");
 export type ExternalRevisionStatus = z.infer<typeof externalRevisionStatus>;
