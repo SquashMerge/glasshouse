@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { createClient } from "@clickhouse/client";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -125,6 +125,9 @@ async function readSseUntil(
 			const frame = buffered.slice(0, boundary);
 			buffered = buffered.slice(boundary + 2);
 			if (!frame.startsWith(`event: ${event}\n`)) continue;
+			expect(frame).not.toMatch(
+				/sessionAttribution|session_attribution|span_dot/,
+			);
 			const data = frame
 				.split("\n")
 				.filter((line) => line.startsWith("data: "))
@@ -142,7 +145,7 @@ afterAll(async () => {
 });
 
 describe("real OTLP retained trace bounds", () => {
-	it("persists bounded UTF-8 fields and exposes every REST and SSE continuation page", async () => {
+	beforeAll(async () => {
 		await pg.query(
 			`WITH organization AS (
 				INSERT INTO organizations (id, name, slug, default_project_id)
@@ -174,7 +177,393 @@ describe("real OTLP retained trace bounds", () => {
 				process.env.GLASSHOUSE_BASIC_AUTH_CREDENTIALS = configuredCredentials;
 		}
 		baseUrl = server.url.toString().replace(/\/$/, "");
+	});
 
+	it("keeps existing JSON identical across REST detail, lists and detail SSE", async () => {
+		const traceId = "a1".repeat(16);
+		const path = `/v1/traces/${traceId}`;
+		const scoped = `?project_id=${projectId}`;
+		const observation = {
+			...span(traceId, 0),
+			name: "evidence-compatibility",
+			attributes: [
+				{ key: "session.id", value: { stringValue: "Case+A" } },
+				{ key: "input.value", value: { stringValue: "界" } },
+				{ key: "gen_ai.usage.input_tokens", value: { intValue: "8" } },
+			],
+		};
+		const post = async (spanId: string) => {
+			const spans = [{ ...observation, span_id: spanId }];
+			const response = await request("/v1/traces", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"x-glasshouse-project-id": projectId,
+				},
+				body: JSON.stringify({
+					resource_spans: [{ scope_spans: [{ spans }] }],
+				}),
+			});
+			expect(response.status).toBe(200);
+		};
+		await post(observation.span_id);
+		const readPublic = async (url: string) => {
+			const response = await request(url);
+			expect(response.status).toBe(200);
+			const raw = await response.text();
+			expect(raw).toContain("Case+A");
+			expect(raw).not.toMatch(
+				/sessionAttribution|session_attribution|span_dot/,
+			);
+			return JSON.parse(raw);
+		};
+		const detail = await readPublic(path + scoped);
+		expect(detail.trace_usage).toMatchObject({
+			observations: 1,
+			unproven: 1,
+			eligible: 0,
+			input_tokens: { reported_sum: null },
+		});
+		expect(detail.observations).toHaveLength(1);
+		const { usage, retained_text, ...legacy } = detail.observations[0];
+		expect(usage.input_tokens.count).toBe(8);
+		expect(retained_text.input.retained_bytes).toBe(3);
+		const original = { trace: detail.trace, observations: [legacy] };
+		const traces = await readPublic(
+			`/v1/traces${scoped}&filter[name]=${observation.name}`,
+		);
+		const observations = await readPublic(
+			`/v1/observations${scoped}&filter[trace_id]=${traceId}`,
+		);
+		expect(traces).toEqual({ items: [detail.trace], total: 1 });
+		const { otlp, ...listed } = legacy;
+		expect(otlp.schema_version).toBe(1);
+		expect(observations).toEqual({ items: [listed], total: 1 });
+		const events = await request(`${path}/events${scoped}`);
+		expect(events.status).toBe(200);
+		const reader = events.body!.getReader();
+		try {
+			const snapshot = await readSseUntil(reader, "snapshot");
+			expect(JSON.stringify(snapshot)).toBe(JSON.stringify(original));
+			await post("2".repeat(16));
+			const live = await readSseUntil(reader, "observation");
+			expect(live.observation).toMatchObject({
+				observation_id: "2".repeat(16),
+			});
+			const stored = await client.query({
+				query: `SELECT session_attribution_version, session_attribution_state
+					FROM observations WHERE organization_id = {organizationId:String}
+					AND project_id = {projectId:String} AND trace_id = {traceId:String}`,
+				query_params: { organizationId, projectId, traceId },
+				format: "JSONEachRow",
+			});
+			const evidence = {
+				session_attribution_version: 1,
+				session_attribution_state: "span_dot",
+			};
+			expect(await stored.json()).toEqual([evidence, evidence]);
+			expect(JSON.stringify(live)).toContain("Case+A");
+			for (const payload of [original, traces, observations, snapshot, live]) {
+				expect(JSON.stringify(payload)).not.toMatch(
+					/"(?:trace_usage|usage|usage_\w+|retainedText|retained_text\w*|\w+_(?:pre_clip_bytes|retained_bytes|retention_clipped))":/,
+				);
+			}
+		} finally {
+			await reader.cancel();
+		}
+	});
+
+	it("persists first-bound UTF-8 evidence after the Observation writer re-bounds text", async () => {
+		const traceId = randomBytes(16).toString("hex");
+		const observation = {
+			...span(traceId, 0),
+			name: "retention-boundary",
+			attributes: [
+				{
+					key: "gen_ai.prompt.0.content",
+					value: { stringValue: `${"a".repeat(8191)}😀` },
+				},
+				{
+					key: "output.value",
+					value: { stringValue: `${"b".repeat(8188)}😀` },
+				},
+			],
+		};
+		const ingest = await request("/v1/traces", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"x-glasshouse-project-id": projectId,
+			},
+			body: JSON.stringify({
+				resource_spans: [{ scope_spans: [{ spans: [observation] }] }],
+			}),
+		});
+		expect(ingest.status).toBe(200);
+		const result = await client.query({
+			query: `SELECT COLUMNS('^((input|output)_(pre_clip_bytes|retained_bytes|retention_clipped|retained_truncated)|retained_text_version)$'),
+				toUInt8(isValidUTF8(input_text) AND input_text = repeat('a', 8191)) AS input_ok,
+				toUInt8(isValidUTF8(output_text) AND output_text = concat(repeat('b', 8188), '😀')) AS output_ok
+				FROM observations WHERE organization_id = {organization:String} AND project_id = {project:String}
+				AND trace_id = {trace:String} AND observation_id = {observation:String}`,
+			query_params: {
+				organization: organizationId,
+				project: projectId,
+				trace: traceId,
+				observation: observation.span_id,
+			},
+			format: "JSONEachRow",
+		});
+		const rows = await result.json<Record<string, unknown>>();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			input_ok: 1,
+			output_ok: 1,
+			input_retained_truncated: true,
+			output_retained_truncated: false,
+		});
+		expect(rows[0]).toMatchObject({
+			retained_text_version: 1,
+			input_pre_clip_bytes: 8195,
+			input_retained_bytes: 8191,
+			input_retention_clipped: true,
+			output_pre_clip_bytes: 8192,
+			output_retained_bytes: 8192,
+			output_retention_clipped: false,
+		});
+	});
+
+	describe("fallback text evidence", () => {
+		const prompt = "gen_ai.prompt.0.content";
+		const completion = "gen_ai.completion.0.content";
+		async function stored(
+			preferred: { key: string; value?: unknown }[],
+			input: string,
+			output: string,
+		) {
+			const traceId = randomBytes(16).toString("hex");
+			const observation = {
+				...span(traceId, 0),
+				name: "retention-fallback",
+				attributes: [
+					...preferred,
+					{ key: "input.value", value: { stringValue: input } },
+					{ key: "output.value", value: { stringValue: output } },
+				],
+			};
+			const ingest = await request("/v1/traces", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"x-glasshouse-project-id": projectId,
+				},
+				body: JSON.stringify({
+					resource_spans: [{ scope_spans: [{ spans: [observation] }] }],
+				}),
+			});
+			expect(ingest.status).toBe(200);
+			const result = await client.query({
+				query: `SELECT retained_text_version, input_pre_clip_bytes, input_retained_bytes, input_retention_clipped,
+					output_pre_clip_bytes, output_retained_bytes, output_retention_clipped,
+					input_retained_truncated, output_retained_truncated,
+					toUInt8(input_text = {input:String}) AS input_ok,
+					toUInt8(output_text = {output:String}) AS output_ok
+					FROM observations WHERE organization_id = {organization:String} AND project_id = {project:String}
+					AND trace_id = {trace:String} AND observation_id = {observation:String}`,
+				query_params: {
+					organization: organizationId,
+					project: projectId,
+					trace: traceId,
+					observation: observation.span_id,
+					input,
+					output,
+				},
+				format: "JSONEachRow",
+			});
+			const rows = await result.json<Record<string, unknown>>();
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toMatchObject({
+				input_ok: 1,
+				output_ok: 1,
+				input_retained_truncated: false,
+				output_retained_truncated: false,
+				retained_text_version: 1,
+			});
+			return rows[0];
+		}
+
+		it("measures empty input and multibyte output after null and absent values", async () => {
+			const row = await stored(
+				[{ key: prompt, value: null }, { key: completion }],
+				"",
+				"界",
+			);
+			expect(row).toMatchObject({
+				input_pre_clip_bytes: 0,
+				input_retained_bytes: 0,
+				input_retention_clipped: false,
+				output_pre_clip_bytes: 3,
+				output_retained_bytes: 3,
+				output_retention_clipped: false,
+			});
+		});
+
+		it("measures multibyte input and empty output after unset or non-string values", async () => {
+			for (const [input, output] of [
+				[undefined, null],
+				[{}, { stringValue: null }],
+				[{ boolValue: false }, { intValue: "0" }],
+				[{ doubleValue: 0 }, { bytesValue: "" }],
+				[{ arrayValue: { values: [] } }, { kvlistValue: {} }],
+			]) {
+				const row = await stored(
+					[
+						{ key: prompt, value: input },
+						{ key: completion, value: output },
+					],
+					"😀",
+					"",
+				);
+				expect(row).toMatchObject({
+					input_pre_clip_bytes: 4,
+					input_retained_bytes: 4,
+					input_retention_clipped: false,
+					output_pre_clip_bytes: 0,
+					output_retained_bytes: 0,
+					output_retention_clipped: false,
+				});
+			}
+		});
+
+		it("withholds facts when duplicate or malformed preferred strings match the fallback", async () => {
+			const row = await stored(
+				[
+					{ key: prompt, value: { stringValue: "界" } },
+					{ key: prompt, value: { stringValue: "界" } },
+					{ key: completion, value: { stringValue: "", extension: true } },
+				],
+				"界",
+				"",
+			);
+			expect(row).toMatchObject({
+				input_pre_clip_bytes: null,
+				input_retained_bytes: null,
+				input_retention_clipped: null,
+				output_pre_clip_bytes: null,
+				output_retained_bytes: null,
+				output_retention_clipped: null,
+			});
+		});
+	});
+
+	it("distinguishes empty and missing fields without measuring removed aliases or replacements", async () => {
+		const text = (key: string, stringValue: string) => ({
+			key,
+			value: { stringValue },
+		});
+		async function stored(attributes: ReturnType<typeof text>[]) {
+			const traceId = randomBytes(16).toString("hex");
+			const observation = {
+				...span(traceId, 0),
+				name: "retention-provenance",
+				attributes,
+			};
+			const ingest = await request("/v1/traces", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"x-glasshouse-project-id": projectId,
+				},
+				body: JSON.stringify({
+					resource_spans: [{ scope_spans: [{ spans: [observation] }] }],
+				}),
+			});
+			expect(ingest.status).toBe(200);
+			const result = await client.query({
+				query: `SELECT retained_text_version, input_pre_clip_bytes, input_retained_bytes, input_retention_clipped,
+					output_pre_clip_bytes, output_retained_bytes, output_retention_clipped,
+					input_retained_truncated, output_retained_truncated,
+					toUInt8(input_text = '界') AS fallback_ok,
+					toUInt8(input_text = '[REDACTED]' AND output_text = '[REDACTED]') AS replaced
+					FROM observations WHERE organization_id = {organization:String} AND project_id = {project:String}
+					AND trace_id = {trace:String} AND observation_id = {observation:String}`,
+				query_params: {
+					organization: organizationId,
+					project: projectId,
+					trace: traceId,
+					observation: observation.span_id,
+				},
+				format: "JSONEachRow",
+			});
+			const rows = await result.json<Record<string, unknown>>();
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toMatchObject({
+				retained_text_version: 1,
+				input_retained_truncated: false,
+				output_retained_truncated: false,
+			});
+			return rows[0];
+		}
+		const unknownInput = {
+			input_pre_clip_bytes: null,
+			input_retained_bytes: null,
+			input_retention_clipped: null,
+		};
+		const unknownOutput = {
+			output_pre_clip_bytes: null,
+			output_retained_bytes: null,
+			output_retention_clipped: null,
+		};
+		expect(await stored([text("input.value", "")])).toMatchObject({
+			input_pre_clip_bytes: 0,
+			input_retained_bytes: 0,
+			input_retention_clipped: false,
+			...unknownOutput,
+		});
+		const removed = text("gen_ai.prompt.0.content", "x".repeat(9000));
+		const uninspectable = { ...removed, extension: true };
+		expect(
+			await stored([
+				uninspectable,
+				text("input.value", "界"),
+				text("output.value", "first"),
+				text("output.value", "second"),
+			]),
+		).toMatchObject({ ...unknownInput, ...unknownOutput, fallback_ok: 1 });
+		const previousKeys = process.env.GLASSHOUSE_REDACT_KEYS;
+		const previousInput = process.env.GLASSHOUSE_REDACT_INPUT;
+		try {
+			process.env.GLASSHOUSE_REDACT_KEYS = removed.key;
+			expect(
+				await stored([
+					removed,
+					text("input.value", "界"),
+					text("output.value", "[REDACTED]"),
+				]),
+			).toMatchObject({
+				...unknownInput,
+				fallback_ok: 1,
+				output_pre_clip_bytes: 10,
+				output_retained_bytes: 10,
+				output_retention_clipped: false,
+			});
+			process.env.GLASSHOUSE_REDACT_INPUT = "true";
+			expect(
+				await stored([
+					text("input.value", "界".repeat(3000)),
+					text("gen_ai.completion.0.content", "x".repeat(9000)),
+				]),
+			).toMatchObject({ ...unknownInput, ...unknownOutput, replaced: 1 });
+		} finally {
+			if (previousKeys === undefined) delete process.env.GLASSHOUSE_REDACT_KEYS;
+			else process.env.GLASSHOUSE_REDACT_KEYS = previousKeys;
+			if (previousInput === undefined)
+				delete process.env.GLASSHOUSE_REDACT_INPUT;
+			else process.env.GLASSHOUSE_REDACT_INPUT = previousInput;
+		}
+	});
+
+	it("persists bounded UTF-8 fields and exposes every REST and SSE continuation page", async () => {
 		const spans = [
 			...Array.from({ length: 15 }, (_, index) => span(traceIds[0]!, index)),
 			span(traceIds[1]!, 100, true),

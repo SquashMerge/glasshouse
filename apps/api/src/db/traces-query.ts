@@ -1,6 +1,10 @@
 import type { ClickHouseClient } from "@clickhouse/client";
 import { clickHouseDateTime } from "./clickhouse-datetime.js";
 import { ch } from "./clickhouse.js";
+import {
+	observationEvidenceColumns,
+	type ObservationEvidenceRow,
+} from "./observation-evidence-read.js";
 import type { TraceCursor } from "./trace-cursor.js";
 import { MAX_TRACE_DETAIL_OBSERVATIONS } from "./trace-payload-bounds.js";
 import {
@@ -302,9 +306,10 @@ export async function getTrace(
 	signal?: AbortSignal,
 	cursor?: TraceCursor,
 	observationIds?: string[],
+	projection: "detail" | "rest-detail" = "detail",
 ): Promise<{
 	trace: TraceRow | null;
-	observations: ObservationRow[];
+	observations: (ObservationRow & ObservationEvidenceRow)[];
 	next_cursor?: TraceCursor;
 }> {
 	if (!organizationId || !projectId) throw new Error("Trace scope is required");
@@ -341,17 +346,21 @@ export async function getTrace(
 	const selection = observationIds
 		? `${selected} AND observation_id IN {observation_ids: Array(String)}`
 		: selected;
+	const evidence =
+		projection === "rest-detail"
+			? `, ${observationEvidenceColumns.join(", ")}`
+			: "";
 	const obsResult = await client.query({
-		query: `SELECT ${observationFullColumns} FROM ${logicalObservations(selection, true)}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
+		query: `SELECT ${observationFullColumns}${evidence} FROM ${logicalObservations(selection, projection)}${cursorClause} ORDER BY start_time ASC, observation_id ASC LIMIT {limit: UInt32}`,
 		query_params: observationIds
 			? { ...query_params, observation_ids: observationIds }
 			: query_params,
 		format: "JSONEachRow",
 		abort_signal: signal,
 	});
-	const rows = ((await obsResult.json()) as ObservationRow[]).map(
-		normalizeClickHouseFlags,
-	);
+	const rows = (
+		await obsResult.json<ObservationRow & ObservationEvidenceRow>()
+	).map(normalizeClickHouseFlags);
 	const observations = rows.slice(0, MAX_TRACE_DETAIL_OBSERVATIONS);
 	const last = observations.at(-1);
 

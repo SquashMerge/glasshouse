@@ -9,7 +9,7 @@ import {
 	uuid,
 } from "./external-evaluation-runs.js";
 
-const selector = z
+export const selector = z
 	.object({ run_id: uuid, arm: label })
 	.strict()
 	.openapi("ExternalArmSelector");
@@ -80,7 +80,7 @@ export type GroupQuery = Extract<
 	{ view: "categories" | "items" | "trials" }
 >;
 
-const summary = z
+export const summary = z
 	.object({
 		coverage,
 		denominator: count,
@@ -117,7 +117,7 @@ const side = {
 	predecessor_id: uuid.nullable(),
 	summary,
 };
-const reason = z.enum([
+export const reason = z.enum([
 	"runner",
 	"scorer",
 	"host",

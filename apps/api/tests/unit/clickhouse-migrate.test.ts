@@ -85,7 +85,7 @@ describe("ClickHouse migrations", () => {
 				!query.includes("glasshouse_schema_migrations") &&
 				!query.startsWith("INSERT INTO"),
 		);
-		expect(migrationStatements).toHaveLength(35);
+		expect(migrationStatements).toHaveLength(38);
 		expect(migrationStatements.every((query) => query.length > 0)).toBe(true);
 		expect(migrationStatements[0]).toContain(
 			"CREATE TABLE IF NOT EXISTS traces",
@@ -174,6 +174,21 @@ describe("ClickHouse migrations", () => {
 		expect(applied.has("0015_trace_discovery.sql")).toBe(true);
 		expect(migrationStatements[33]).toContain("idx_discovery");
 		expect(migrationStatements[34]).toContain("idx_trace_lookup");
+		expect(applied.has("0016_observation_token_usage.sql")).toBe(true);
+		expect(migrationStatements[35]).toContain("ALTER TABLE observations");
+		expect(migrationStatements[35]).toContain("observation_token_usage_bounds");
+		expect(applied.has("0017_observation_retained_text_evidence.sql")).toBe(
+			true,
+		);
+		expect(migrationStatements[36]).toContain("ALTER TABLE observations");
+		expect(migrationStatements[36]).toContain(
+			"observation_retained_text_bounds",
+		);
+		expect(applied.has("0018_observation_session_attribution.sql")).toBe(true);
+		expect(migrationStatements[37]).toContain("ALTER TABLE observations");
+		expect(migrationStatements[37]).toContain(
+			"observation_session_attribution_bounds",
+		);
 
 		const commandsAfterFirstStartup = commands.length;
 		await applyClickHouseMigrations(client, withoutMigrationLock);
@@ -229,8 +244,8 @@ describe("ClickHouse migrations", () => {
 			applyClickHouseMigrations(client, serializedMigrationLock),
 		]);
 
-		expect(inserted).toBe(15);
-		expect(applied).toHaveLength(15);
+		expect(inserted).toBe(18);
+		expect(applied).toHaveLength(18);
 	});
 
 	it("rejects a published checksum mismatch before executing pending SQL", async () => {

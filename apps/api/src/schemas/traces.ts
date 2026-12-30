@@ -2,8 +2,17 @@
 import { z } from "@hono/zod-openapi";
 import { ErrorEnvelope, NotImplementedError, PageQuery } from "./common.js";
 import { discoveryKeys, discoveryValue } from "../db/trace-discovery.js";
+import { MAX_TRACE_USAGE_OBSERVATIONS } from "../db/trace-usage.js";
 import { traceTime, traceUTC } from "../db/trace-cursor.js";
-import { MAX_TRACE_DETAIL_OBSERVATIONS } from "../db/trace-payload-bounds.js";
+import {
+	MAX_RETAINED_TEXT_BYTES,
+	MAX_TRACE_DETAIL_OBSERVATIONS,
+} from "../db/trace-payload-bounds.js";
+import {
+	invocationStates,
+	missingTokenStates,
+	tokenSources,
+} from "../db/observation-evidence-read.js";
 import { SpanId } from "./otlp.js";
 
 const TraceCursorQuery = z
@@ -313,6 +322,131 @@ export const Observation = z
 		metadata: ObservationMetadata,
 	})
 	.openapi("Observation");
+
+const MissingTokenCount = z
+	.object({ status: z.enum(missingTokenStates) })
+	.strict()
+	.openapi("MissingTokenCount");
+
+function tokenFact<const T extends readonly string[]>(sources: T) {
+	return z.union([
+		z
+			.object({
+				status: z.literal("reported"),
+				count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+				source: z.enum(sources),
+			})
+			.strict(),
+		MissingTokenCount,
+	]);
+}
+
+const ObservationUsage = z
+	.object({
+		schema_version: z.literal(1),
+		invocation: z.enum(invocationStates),
+		input_tokens: tokenFact(tokenSources.input_tokens),
+		output_tokens: tokenFact(tokenSources.output_tokens),
+		cache_read_input_tokens: tokenFact(tokenSources.cache_read_input_tokens),
+		cache_write_input_tokens: tokenFact(tokenSources.cache_write_input_tokens),
+		reasoning_tokens: tokenFact(tokenSources.reasoning_tokens),
+		total_tokens: tokenFact(tokenSources.total_tokens),
+	})
+	.strict()
+	.openapi("ObservationUsage", {
+		description:
+			"Reported by this Observation only, independent of invocation classification. Not proof of execution, eligibility or billing. No inferred totals. Omitted for unknown evidence versions.",
+	});
+
+export const coverageCount = z
+	.number()
+	.int()
+	.min(0)
+	.max(MAX_TRACE_USAGE_OBSERVATIONS);
+export const TraceTokenCoverage = z
+	.object({
+		reported_sum: z
+			.string()
+			.regex(/^(0|[1-9]\d{0,19})$/)
+			.nullable(),
+		eligible: coverageCount,
+		contributing: coverageCount,
+		absent: coverageCount,
+		invalid: coverageCount,
+		duplicate: coverageCount,
+		conflict: coverageCount,
+		ambiguous: coverageCount,
+	})
+	.strict()
+	.openapi("TraceTokenCoverage", {
+		description:
+			"Exact decimal sum of contributing reports only, null if none. Eligible confirmed Observations partition into contributing, absent, invalid, duplicate, conflict and topology-ambiguous (withheld first). Never inferred from another field.",
+	});
+
+const traceUsageOrigin = {
+	schema_version: z.literal(1),
+	source: z.literal("trace_derived"),
+	scope: z.literal("retained_trace"),
+	read_started_at: z.string().datetime().openapi({
+		description: "API query start time, not a snapshot or ingestion watermark.",
+	}),
+};
+export const TraceUsage = z
+	.discriminatedUnion("status", [
+		z.strictObject({
+			...traceUsageOrigin,
+			status: z.literal("unavailable"),
+			reason: z.literal("budget_exceeded"),
+		}),
+		z.strictObject({
+			...traceUsageOrigin,
+			status: z.literal("available"),
+			observations: coverageCount,
+			excluded: coverageCount,
+			unproven: coverageCount,
+			unknown: coverageCount,
+			eligible: coverageCount,
+			ambiguous: coverageCount,
+			contributing: coverageCount,
+			input_tokens: TraceTokenCoverage,
+			output_tokens: TraceTokenCoverage,
+			cache_read_input_tokens: TraceTokenCoverage,
+			cache_write_input_tokens: TraceTokenCoverage,
+			reasoning_tokens: TraceTokenCoverage,
+			total_tokens: TraceTokenCoverage,
+		}),
+	])
+	.openapi("TraceUsage", {
+		description:
+			"Live evidence across the whole retained Trace regardless of page or selection. Available means the bounded scan succeeded, not complete reporting or proof of execution or billing. Unknown includes legacy or malformed reports. Contributing counts eligible Observations supplying any included field. Late data or retention can change a later read.",
+	});
+export type TraceUsage = z.infer<typeof TraceUsage>;
+
+const RetainedTextMeasurement = z
+	.object({
+		pre_clip_bytes: z.number().int().min(0).max(4_294_967_295),
+		retained_bytes: z.number().int().min(0).max(MAX_RETAINED_TEXT_BYTES),
+		clipped: z.boolean(),
+	})
+	.strict()
+	.openapi("RetainedTextMeasurement");
+
+const ObservationRetainedText = z
+	.object({
+		schema_version: z.literal(1),
+		input: RetainedTextMeasurement.nullable(),
+		output: RetainedTextMeasurement.nullable(),
+	})
+	.strict()
+	.openapi("ObservationRetainedText", {
+		description:
+			"UTF-8 bytes after redaction, before and after the first Glasshouse retention clip. Null means unknown, not empty. Omitted for unknown evidence versions.",
+	});
+
+export const DetailObservation = Observation.extend({
+	usage: ObservationUsage.optional(),
+	retained_text: ObservationRetainedText.optional(),
+}).openapi("DetailObservation");
 
 export const ObservationList = z
 	.object({

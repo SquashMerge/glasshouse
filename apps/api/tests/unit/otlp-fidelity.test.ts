@@ -360,6 +360,39 @@ function harness(
 	};
 }
 
+test("approved redaction cannot promote a token alias or confirm an ambiguous invocation", async () => {
+	for (const key of [
+		"gen_ai.operation.name",
+		"tool.name",
+		"gen_ai.tool.name",
+	]) {
+		const h = harness({
+			mode: "all_text",
+			keys: [key, "llm.token_count.prompt"],
+		});
+		const payload = body();
+		const span = payload.resourceSpans[0]!.scopeSpans[0]!.spans[0]!;
+		span.kind = 3;
+		(span.attributes as unknown[]) = [
+			attr("openinference.span.kind", "LLM"),
+			attr(key, "tool"),
+			{ key: "gen_ai.usage.input_tokens", value: { intValue: 5 } },
+			{ key: "llm.token_count.prompt", value: { intValue: 6 } },
+			{ key: "llm.token_count.completion", value: { intValue: 0 } },
+		];
+		expect((await h.post(payload)).status).toBe(200);
+		expect(h.observations[0]).toMatchObject({
+			usage: {
+				facts: {
+					input_tokens: { state: "absent", count: null },
+					output_tokens: { state: "llm.token_count.completion", count: 0 },
+				},
+				invocation: { status: "unproven" },
+			},
+		});
+	}
+});
+
 test("event/link spans retain exact nanos, context, status and dropped counts", async () => {
 	const h = harness();
 	const response = await h.post(body());

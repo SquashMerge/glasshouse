@@ -1,4 +1,5 @@
 import { authedFetch } from "./auth";
+import type { HistoryDeclaration } from "./external-history";
 import {
 	type Comparison,
 	type Definition,
@@ -709,7 +710,7 @@ export interface ExternalTrial extends ExternalCell {
 	attempts: ExternalAttempt[];
 }
 
-const externalRoot = "/v1/external-evaluation-runs";
+export const externalRoot = "/v1/external-evaluation-runs";
 function externalPage(projectId: string, cursor?: string) {
 	const params = new URLSearchParams({ project_id: projectId, limit: "6" });
 	if (cursor) params.set("cursor", cursor);
@@ -753,6 +754,7 @@ export async function getExternalRun(
 	const run = await responseJson<
 		ExternalRunSummary & {
 			manifest: {
+				comparison?: HistoryDeclaration;
 				definitions: Definition[];
 				items: { item_key: string; category: string }[];
 			};
@@ -3018,9 +3020,94 @@ export interface ObservationListResponse {
 	next_cursor?: string;
 }
 
+export type TokenField =
+	| "input_tokens"
+	| "output_tokens"
+	| "cache_read_input_tokens"
+	| "cache_write_input_tokens"
+	| "reasoning_tokens"
+	| "total_tokens";
+
+interface TokenCoverage {
+	reported_sum: string | null;
+	eligible: number;
+	contributing: number;
+	ambiguous: number;
+	absent: number;
+	invalid: number;
+	duplicate: number;
+	conflict: number;
+}
+
+interface UsageOrigin {
+	schema_version: 1;
+	source: "trace_derived";
+	read_started_at: string;
+}
+
+export interface UsageCoverage extends Record<TokenField, TokenCoverage> {
+	observations: number;
+	excluded: number;
+	unproven: number;
+	unknown: number;
+	eligible: number;
+	ambiguous: number;
+	contributing: number;
+}
+
+export type TraceUsage = UsageOrigin & { scope: "retained_trace" } & (
+		| { status: "unavailable"; reason: "budget_exceeded" }
+		| ({ status: "available" } & UsageCoverage)
+	);
+
+interface SessionUsage extends UsageOrigin, UsageCoverage {
+	scope: "retained_session_window";
+	attribution_policy_version: 1;
+	status: "available" | "no_measurement";
+}
+
+export async function getSessionUsage(
+	params: { project_id: string; session_id: string; from: string; to: string },
+	signal: AbortSignal,
+): Promise<SessionUsage> {
+	const qs = buildQs({
+		project_id: params.project_id,
+		"filter[session_id]": params.session_id,
+		"filter[time.from]": params.from,
+		"filter[time.to]": params.to,
+	});
+	return responseJson(
+		await authedFetch(`/v1/session-usage${qs}`, { signal }),
+		"getSessionUsage",
+	);
+}
+
+type TokenFact =
+	| { status: "reported"; count: number; source: string }
+	| { status: "absent" | "invalid" | "duplicate" | "conflict" };
+
+interface RetainedTextMeasurement {
+	pre_clip_bytes: number;
+	retained_bytes: number;
+	clipped: boolean;
+}
+
+export interface DetailObservation extends ObservationRow {
+	usage?: Record<TokenField, TokenFact> & {
+		schema_version: 1;
+		invocation: "confirmed" | "excluded" | "unproven";
+	};
+	retained_text?: {
+		schema_version: 1;
+		input: RetainedTextMeasurement | null;
+		output: RetainedTextMeasurement | null;
+	};
+}
+
 export interface TraceDetailResponse {
 	trace: TraceRow;
-	observations: ObservationRow[];
+	trace_usage?: TraceUsage;
+	observations: DetailObservation[];
 	response_truncated?: boolean;
 	next_cursor?: string;
 }

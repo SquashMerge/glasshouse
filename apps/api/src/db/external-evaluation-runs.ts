@@ -7,6 +7,7 @@ import {
 	type Observation,
 	projectComparison,
 } from "../lib/external-comparison.js";
+import { projectHistory } from "../lib/external-history.js";
 import type { TrustedTenantContext } from "../middleware/auth.js";
 import {
 	type CompareExternal,
@@ -28,7 +29,18 @@ import {
 	type externalBatchReceipt,
 	type externalReceipt,
 } from "../schemas/external-evaluation-runs.js";
+import {
+	type ExternalHistory,
+	type HistoryQuery,
+	externalHistory,
+} from "../schemas/external-history.js";
+import type {
+	ExternalRevisionStatus,
+	RevisionStatusQuery,
+} from "../schemas/external-revision-status.js";
 import { ch } from "./clickhouse.js";
+import { loadHistoryCells, sealWindow } from "./external-history.js";
+import { readRevisionStatus } from "./external-revision-status.js";
 import {
 	lockActiveAuthorizedProject,
 	projectAuthorization,
@@ -38,6 +50,8 @@ import {
 export type ExternalOperation =
 	| { kind: "list" }
 	| { kind: "compare"; input: CompareExternal }
+	| { kind: "history"; input: HistoryQuery }
+	| { kind: "revision-status"; input: RevisionStatusQuery }
 	| { kind: "detail" | "trials"; id: string }
 	| { kind: "create"; key: string; input: CreateExternal }
 	| { kind: "append"; key: string; id: string; attempts: Attempt[] }
@@ -96,14 +110,20 @@ const cellOrder = z.tuple([
 	uuid,
 	z.number().int().min(1).max(10000),
 ]);
+const historyOrder = z.tuple([
+	z.literal("history.v1"),
+	uuid,
+	uuid,
+	z.iso.datetime({ precision: 3 }).refine((date) => !date.startsWith("0000")),
+	uuid.toLowerCase(),
+	z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+]);
 function encode(values: unknown[]) {
 	return Buffer.from(JSON.stringify(values)).toString("base64url");
 }
-function decode<T extends typeof runOrder | typeof cellOrder>(
-	scope: Scope,
-	cursor: string | undefined,
-	schema: T,
-): z.infer<T> | undefined {
+function decode<
+	T extends typeof runOrder | typeof cellOrder | typeof historyOrder,
+>(scope: Scope, cursor: string | undefined, schema: T): z.infer<T> | undefined {
 	if (!cursor) return;
 	try {
 		const parts = schema.parse(
@@ -431,12 +451,7 @@ function comparisonPage(
 		result.next_cursor = continuation(positions[end - 1]!);
 }
 
-async function selectedArms(
-	db: PoolClient,
-	scope: Scope,
-	input: CompareExternal,
-) {
-	const selectors = [input.baseline, ...input.candidates];
+async function selectedRuns(db: PoolClient, scope: Scope, ids: string[]) {
 	type SelectedRun = Pick<
 		Run,
 		"id" | "reported_by_actor_id" | "predecessor_id" | "sealed_by_actor_id"
@@ -452,14 +467,20 @@ async function selectedArms(
  FROM external_evaluation_runs r LEFT JOIN external_evaluation_seals s
  ON (s.organization_id,s.project_id,s.run_id)=(r.organization_id,r.project_id,r.id)
  WHERE r.organization_id=$1 AND r.project_id=$2 AND r.id=ANY($3::uuid[])`,
-		[...scope, selectors.map((s) => s.run_id)],
+		[...scope, ids],
 	);
-	const runs = new Map(
+	return new Map(
 		rows.map((row) => [
 			row.id,
 			{ ...row, manifest: externalManifest.parse(row.manifest) },
 		]),
 	);
+}
+
+function selectedArms(
+	runs: Awaited<ReturnType<typeof selectedRuns>>,
+	selectors: CompareExternal["baseline"][],
+) {
 	const selected = selectors.map((selector) => {
 		const run = runs.get(selector.run_id);
 		const build = run?.manifest.arms.find((a) => a.arm === selector.arm)?.build;
@@ -512,7 +533,13 @@ async function latestCells(
 }
 
 async function compare(db: PoolClient, scope: Scope, input: CompareExternal) {
-	const arms = await selectedArms(db, scope, input);
+	const selectors = [input.baseline, ...input.candidates];
+	const runs = await selectedRuns(
+		db,
+		scope,
+		selectors.map((s) => s.run_id),
+	);
+	const arms = selectedArms(runs, selectors);
 	if (!arms[0]!.manifest.definitions.some((d) => d.name === input.metric))
 		throw new EvidenceError(400);
 	for (const arm of arms)
@@ -559,8 +586,97 @@ async function compare(db: PoolClient, scope: Scope, input: CompareExternal) {
 	return externalComparison.parse(result);
 }
 
+async function history(
+	db: PoolClient,
+	scope: Scope,
+	actor: string,
+	input: HistoryQuery,
+) {
+	const { baseline, candidate_arm, build, metric, limit = 4 } = input;
+	const after = decode(scope, input.cursor, historyOrder);
+	const { consumed, continuation } = await sealWindow(
+		db,
+		scope,
+		limit,
+		after && { sealed_at: after[3], run_id: after[4] },
+	);
+	// A continuation is issued only when an older immutable seal exists.
+	if (after && !consumed.length) throw new EvidenceError(400);
+	const runs = await selectedRuns(db, scope, [
+		baseline.run_id,
+		...consumed.map((s) => s.run_id),
+	]);
+	const base = selectedArms(runs, [baseline])[0]!;
+	const declaration = base.manifest.comparison;
+	const policy = declaration?.metrics.find((m) => m.name === metric);
+	const definition = base.manifest.definitions.find((d) => d.name === metric);
+	if (!declaration || !policy || !definition) throw new EvidenceError(400);
+	const selector = {
+		suite: declaration.suite,
+		scenario: declaration.scenario,
+		candidate_arm,
+		build: build ?? null,
+		limit,
+	};
+	function cursor(time: string, id: string) {
+		const position = [input.version, ...scope, time, id];
+		const binding = [
+			position,
+			actor,
+			baseline.run_id,
+			baseline.arm,
+			base.sealed_at,
+			metric,
+			selector,
+		];
+		return encode([
+			...position,
+			createHash("sha256").update(JSON.stringify(binding)).digest("base64url"),
+		]);
+	}
+	if (after && cursor(after[3], after[4]) !== input.cursor)
+		throw new EvidenceError(400);
+	const matches = consumed.filter(({ run_id }) => {
+		if (run_id === baseline.run_id && candidate_arm === baseline.arm)
+			return false;
+		const manifest = runs.get(run_id)?.manifest;
+		return (
+			manifest?.comparison?.suite === selector.suite &&
+			manifest.comparison.scenario === selector.scenario &&
+			manifest.arms.some(
+				(a) =>
+					a.arm === candidate_arm && (build === undefined || a.build === build),
+			)
+		);
+	});
+	const candidates = selectedArms(
+		runs,
+		matches.map(({ run_id }) => ({ run_id, arm: candidate_arm })),
+	);
+	await loadHistoryCells(db, scope, [base, ...candidates], metric);
+	if (!base.cells.length) throw new EvidenceError(400);
+	return externalHistory.parse({
+		version: input.version,
+		project_id: scope[1],
+		source: "client_reported",
+		selector,
+		metric: {
+			...policy,
+			type: definition.type,
+			unit: definition.type === "numeric" ? definition.unit : null,
+		},
+		...projectHistory(base, candidates, metric),
+		scanned_seals: consumed.length,
+		next_cursor: continuation
+			? cursor(continuation.sealed_at.toISOString(), continuation.run_id)
+			: null,
+	});
+}
+
 type EvidenceResult =
 	| ExternalComparison
+	| ExternalHistory
+	| ExternalRevisionStatus
 	| Run
 	| z.infer<typeof externalRuns>
 	| z.infer<typeof externalTrials>
@@ -596,6 +712,10 @@ export async function externalEvidence(
 		async (db) => {
 			if (op.kind === "list") return list(db, scope, page);
 			if (op.kind === "compare") return compare(db, scope, op.input);
+			if (op.kind === "history")
+				return history(db, scope, auth.actor_id, op.input);
+			if (op.kind === "revision-status")
+				return readRevisionStatus(db, scope, op.input);
 			if (op.kind === "create")
 				return create(db, scope, auth.actor_id, op.key, op.input);
 			const run = await detail(db, scope, op.id);

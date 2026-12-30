@@ -2,6 +2,9 @@ import type { ClickHouseClient } from "@clickhouse/client";
 import { ch, CLICKHOUSE_REQUEST_TIMEOUT_MS } from "./clickhouse.js";
 import type { NormalizedObservation, NormalizedTrace } from "./gen-ai-attrs.js";
 import { observationToInsertRow } from "./observation-row.js";
+import type { ObservationRetainedText } from "./observation-retained-text.js";
+import type { ObservationUsage } from "./observation-usage.js";
+import type { SessionAttribution } from "./session-attribution.js";
 import { boundText } from "./trace-payload-bounds.js";
 
 export type TenantScopedTrace = NormalizedTrace & {
@@ -15,6 +18,12 @@ export type TenantScopedObservation = NormalizedObservation & {
 	discovery?: string[];
 	organization_id: string;
 	project_id: string;
+};
+
+export type ObservationWrite = TenantScopedObservation & {
+	usage?: ObservationUsage;
+	retainedText?: ObservationRetainedText;
+	sessionAttribution?: SessionAttribution;
 };
 
 interface ClickHouseRow {
@@ -82,7 +91,7 @@ export async function insertTraces(
 
 export async function insertObservations(
 	client: ClickHouseClient,
-	observations: TenantScopedObservation[],
+	observations: ObservationWrite[],
 	deduplicationToken: string,
 	timeoutMs = CLICKHOUSE_REQUEST_TIMEOUT_MS,
 ): Promise<void> {

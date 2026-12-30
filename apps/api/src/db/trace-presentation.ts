@@ -86,6 +86,29 @@ export function presentListTrace<
 	});
 }
 
+// Keep the original key order for REST and live frames without forwarding
+// storage columns, writer-only facts or preassembled evidence from the bus.
+const publicObservationFields = new Set([
+	"observation_id",
+	"trace_id",
+	"project_id",
+	"parent_observation_id",
+	"name",
+	"duration_ms",
+	"status",
+	"model",
+	"input_text",
+	"output_text",
+	"start_time_unix_nano",
+	"end_time_unix_nano",
+	"duration_nano",
+	"input_retained_truncated",
+	"output_retained_truncated",
+	"input_excerpt_truncated",
+	"output_excerpt_truncated",
+	"metadata_truncated",
+]);
+
 export function presentObservation<T extends PublicObservationSource>(
 	observation: T,
 	presentMetadata: (
@@ -102,6 +125,9 @@ export function presentObservation<T extends PublicObservationSource>(
 		otlp,
 		...rest
 	} = observation;
+	for (const key of Object.keys(rest)) {
+		if (!publicObservationFields.has(key)) Reflect.deleteProperty(rest, key);
+	}
 	return {
 		...rest,
 		type,

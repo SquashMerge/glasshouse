@@ -17,12 +17,67 @@ from opentelemetry.trace import Link, SpanContext, TraceFlags, TraceState, Statu
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2_grpc import TraceServiceStub
 
 
+def session_exports(config, exporter, headers):
+    ids = {}
+    for resource_only in (False, True):
+        resource = Resource({"session_id": "Resource+A"} if resource_only else {})
+        provider = TracerProvider(resource=resource)
+        tracer = provider.get_tracer("session.sdk", attributes={"session.id": "IgnoredScope"})
+
+        def invocation(name):
+            attributes = {"openinference.span.kind": "LLM", "gen_ai.usage.input_tokens": 7}
+            if not resource_only:
+                attributes["session.id"] = "Span+A"
+            span = tracer.start_span(name, kind=trace.SpanKind.CLIENT, attributes=attributes)
+            span.end()
+            ids[name] = f"{span.get_span_context().trace_id:032x}"
+            return span
+
+        clean = invocation("resource" if resource_only else "span")
+        batch = [clean]
+        if not resource_only:
+            with trace.use_span(clean, end_on_exit=False):
+                sibling = tracer.start_span("unrelated")
+                sibling.end()
+            batch.append(sibling)
+        for _ in range(2):
+            assert exporter.export(batch) == SpanExportResult.SUCCESS
+
+        # SDK attribute maps cannot express duplicate keys. Preserve occurrences
+        # in the official protobuf message and submit it through both transports.
+        controls = ["span_drops", "duplicate"] if resource_only else ["resource_drops"]
+        for case in controls:
+            message = encode_spans([invocation(case)])
+            envelope = message.resource_spans[0]
+            span = envelope.scope_spans[0].spans[0]
+            if case == "duplicate":
+                for _ in range(2):
+                    span.attributes.add(key="session.id").value.string_value = "Duplicate"
+            elif case == "span_drops":
+                span.dropped_attributes_count = 3
+            else:
+                envelope.resource.dropped_attributes_count = 4
+            if config["transport"] == "http":
+                response = requests.post(config["api"] + "/v1/traces", data=message.SerializeToString(),
+                                         headers={**headers, "content-type": "application/x-protobuf"}, timeout=10)
+                assert response.status_code == 200
+            else:
+                with grpc.insecure_channel(config["grpc"]) as channel:
+                    result = TraceServiceStub(channel).Export(message, metadata=tuple(headers.items()), timeout=10)
+                    assert result.partial_success.rejected_spans == 0
+        provider.shutdown()
+    exporter.shutdown()
+    print(json.dumps(ids))
+
+
 def run(config):
     headers = {"authorization": config["ingest_auth"], "x-glasshouse-project-id": config["project"]}
     if config["transport"] == "http":
         exporter = HttpExporter(endpoint=config["api"] + "/v1/traces", headers=headers, timeout=10)
     else:
         exporter = GrpcExporter(endpoint=config["grpc"], headers=tuple(headers.items()), insecure=True, timeout=10, compression=grpc.Compression.Gzip)
+    if config.get("session"):
+        return session_exports(config, exporter, headers)
     resource = Resource({"service.name": "fidelity-sdk", "created.ns": 1700000000000999999, "secret": "synthetic-secret"}, schema_url="https://example.test/resource/1")
     provider = TracerProvider(resource=resource, span_limits=SpanLimits(max_attributes=4, max_events=4, max_links=4, max_event_attributes=4, max_link_attributes=4))
     provider.add_span_processor(BatchSpanProcessor(exporter, schedule_delay_millis=60000))

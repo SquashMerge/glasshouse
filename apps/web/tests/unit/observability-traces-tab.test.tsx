@@ -12,6 +12,7 @@ import * as React from "react";
 import { TracesTab } from "../../src/routes/observability";
 import type { TraceEvent } from "../../src/routes/observability";
 import { listTraces } from "../../src/lib/api";
+import { noReports, reports } from "../fixtures/usage";
 
 vi.mocked(listTraces);
 
@@ -25,7 +26,7 @@ const navigate = vi.fn();
 let pushEvent: ((msg: { event: string; data: unknown }) => void) | null = null;
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_PROJECT_ID = "22222222-2222-4222-8222-222222222222";
-let selectedProjectId = PROJECT_ID;
+let selectedProjectId: string | null = PROJECT_ID;
 let sseUrl = "";
 
 vi.mock("../../src/components/ProjectProvider", () => ({
@@ -190,6 +191,161 @@ afterEach(() => {
 });
 
 // --- Tests -----------------------------------------------------------------
+
+describe("Session usage", () => {
+	const read = vi.fn<typeof fetch>();
+	const label = "Run+Aa:b/c-1";
+	const from = "2026-01-01T00:00:00.123Z";
+	const to = "2026-01-08T00:00:00.123Z";
+	const result = {
+		...reports,
+		scope: "retained_session_window",
+		attribution_policy_version: 1,
+	};
+	const empty = {
+		...noReports,
+		scope: result.scope,
+		attribution_policy_version: 1,
+		status: "no_measurement",
+	};
+	const button = (name: string) => screen.getByRole("button", { name });
+	const change = (name: string, value: string) =>
+		fireEvent.change(screen.getByLabelText(name), { target: { value } });
+	function fill() {
+		fireEvent.click(button("Session usage"));
+		change("Exact session ID", label);
+		change("From (UTC)", from);
+		change("To (UTC)", to);
+	}
+	beforeEach(() => {
+		read.mockReset();
+		vi.stubGlobal("fetch", read);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("reads only on explicit submission; sends four exact selectors including literal plus and inclusive seven-day bounds", async () => {
+		const pending = Promise.withResolvers<Response>();
+		read.mockReturnValueOnce(pending.promise);
+		renderWithQueryClient(<TracesTab />);
+		await screen.findByText("first.call");
+		const lists = vi.mocked(listTraces).mock.calls.length;
+		fill();
+		expect(read).not.toHaveBeenCalled();
+		fireEvent.click(button("Read usage"));
+		expect(screen.getByText(/Loading session usage/)).toBeVisible();
+		expect(read).toHaveBeenCalledExactlyOnceWith(
+			`/v1/session-usage?project_id=${PROJECT_ID}&filter%5Bsession_id%5D=Run%2BAa%3Ab%2Fc-1&filter%5Btime.from%5D=2026-01-01T00%3A00%3A00.123Z&filter%5Btime.to%5D=2026-01-08T00%3A00%3A00.123Z`,
+			expect.objectContaining({
+				signal: expect.any(AbortSignal),
+				credentials: "same-origin",
+			}),
+		);
+		await act(async () => pending.resolve(Response.json(result)));
+		expect(screen.getByText("18014398509481981")).toBeVisible();
+		expect(screen.getByText(/not complete upstream usage/i)).toBeVisible();
+		expect(listTraces).toHaveBeenCalledTimes(lists);
+		expect(navigate).not.toHaveBeenCalled();
+		expect(window.location.href).not.toContain("Run");
+		change("To (UTC)", from);
+		expect(screen.queryByText("18014398509481981")).toBeNull();
+		read.mockResolvedValueOnce(Response.json(empty));
+		fireEvent.click(button("Read usage"));
+		expect(await screen.findByText(/No measurement/)).toBeVisible();
+	});
+
+	it("does not guess a missing Project or time window, normalize a label, or accept invalid calendar bounds", () => {
+		selectedProjectId = null;
+		const page = renderWithQueryClient(<TracesTab />);
+		expect(button("Session usage")).toBeDisabled();
+		page.unmount();
+		selectedProjectId = PROJECT_ID;
+		renderWithQueryClient(<TracesTab />);
+		fireEvent.click(button("Session usage"));
+		expect(screen.getByLabelText("From (UTC)")).toHaveValue("");
+		expect(screen.getByLabelText("To (UTC)")).toHaveValue("");
+		change("From (UTC)", from);
+		change("Exact session ID", label);
+		expect(button("Read usage")).toBeDisabled();
+		for (const value of [
+			"2026-01-08T00:00:00.124Z",
+			"2026-01-01T00:00:00Z",
+			"2026-02-30T00:00:00Z",
+			"2026-01-02T00:00:00.0001Z",
+			"2026-01-02T00:00:00+01:00",
+		]) {
+			change("To (UTC)", value);
+			expect(button("Read usage")).toBeDisabled();
+		}
+		change("To (UTC)", to);
+		for (const value of [
+			"",
+			` ${label}`,
+			`${label} `,
+			"a".repeat(129),
+			"a&b",
+		]) {
+			change("Exact session ID", value);
+			expect(button("Read usage")).toBeDisabled();
+		}
+		expect(read).not.toHaveBeenCalled();
+	});
+
+	it.each(["Project", "Exact session ID", "From (UTC)", "To (UTC)"])(
+		"discards a delayed response after changing %s",
+		async (field) => {
+			const pending = Promise.withResolvers<Response>();
+			read.mockReturnValueOnce(pending.promise);
+			const client = new QueryClient();
+			const tab = () => (
+				<QueryClientProvider client={client}>
+					<TracesTab />
+				</QueryClientProvider>
+			);
+			const page = render(tab());
+			fill();
+			fireEvent.click(button("Read usage"));
+			if (field === "Project") {
+				selectedProjectId = OTHER_PROJECT_ID;
+				page.rerender(tab());
+			} else {
+				change(field, "");
+				change(
+					field,
+					field === "From (UTC)" ? from : field === "To (UTC)" ? to : label,
+				);
+			}
+			expect(read.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+			await act(async () => pending.resolve(Response.json(result)));
+			expect(screen.queryByText("18014398509481981")).toBeNull();
+			expect(read).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it.each([
+		[413, /budget.*narrow/i],
+		[503, /temporarily unavailable/i],
+		[504, /deadline/i],
+		[500, /could not load session usage/i],
+	] as const)(
+		"distinguishes HTTP %i and retries without disclosing diagnostics",
+		async (status, message) => {
+			read
+				.mockResolvedValueOnce(
+					Response.json({ code: "ERROR", message: "private" }, { status }),
+				)
+				.mockResolvedValueOnce(Response.json(result));
+			renderWithQueryClient(<TracesTab />);
+			fill();
+			fireEvent.click(button("Read usage"));
+			expect(await screen.findByRole("alert")).toHaveTextContent(message);
+			expect(screen.queryByText(/private|No measurement/)).toBeNull();
+			fireEvent.click(button("Retry usage"));
+			expect(await screen.findByText("18014398509481981")).toBeVisible();
+		},
+	);
+});
 
 describe("TracesTab — SSE merge + highlight", () => {
 	it("renders filters in a responsive labeled filter bar", async () => {

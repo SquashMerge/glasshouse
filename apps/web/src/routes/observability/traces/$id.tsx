@@ -735,6 +735,7 @@ function TraceDetailPageContent({
 		>
 			<TraceHeader
 				traceId={id}
+				usageProjectId={projectId}
 				traceScores={
 					projectId &&
 					presence.trace && (
@@ -932,6 +933,7 @@ function TraceDetailPageContent({
 				{inspectorOpen ? (
 					<ObservationDetailPanel
 						headingRef={inspectorHeading}
+						projectId={receivedSnapshot ? projectId : null}
 						scores={
 							receivedSnapshot &&
 							projectId &&

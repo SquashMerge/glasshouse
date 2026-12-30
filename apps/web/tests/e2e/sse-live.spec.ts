@@ -992,7 +992,13 @@ test.describe("Logical trace readback", () => {
 			);
 			expect(raw).toEqual({
 				trace: first.trace,
-				observations: [...first.observations, ...second.observations],
+				// Snapshot rows lack REST evidence. The reconciled point read keeps it.
+				observations: [
+					...first.observations.map(
+						({ usage: _usage, retained_text: _text, ...live }) => live,
+					),
+					...second.observations,
+				],
 			});
 			expect(reads).toHaveLength(1);
 			expect(reads[0]?.searchParams.get("project_id")).toBe(E2E_PROJECT_ID);
