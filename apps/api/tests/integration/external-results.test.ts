@@ -594,12 +594,60 @@ test("external private references resolve only live scoped trace and exact child
 		(await ok(await request(`/${id}/trials`))).items[1].attempts[0].trace,
 	).toEqual({ trace_id: trace.trace_id });
 	await ok(await request(`/${id}/seal`, { mode: "complete" }));
+	const sealedEvidence = async () => {
+		const run = await ok(await request(`/${id}`));
+		const trials = await ok(await request(`/${id}/trials`));
+		for (const item of trials.items) {
+			for (const attempt of item.attempts) delete attempt.trace;
+		}
+		return { run, trials };
+	};
+	const sealed = await sealedEvidence();
+	const session = async () => {
+		const params = new URLSearchParams({
+			project_id: project,
+			"filter[session_id]": "late",
+			"filter[time.from]": "2026-01-01T01:02:03Z",
+			"filter[time.to]": "2026-01-01T01:02:03Z",
+		});
+		const result = await app.request(`/v1/session-usage?${params}`, {
+			headers: { authorization: writerAuth! },
+		});
+		expect(result.status).toBe(200);
+		return result.json();
+	};
+	expect(await session()).toMatchObject({ observations: 0 });
+	await ch().insert({
+		table: "observations",
+		format: "JSONEachRow",
+		values: [
+			{
+				...obs,
+				span_rank: "late",
+				discovery: ["session_id=late"],
+				session_attribution_version: 1,
+				session_attribution_state: "span_underscore",
+			},
+		],
+	});
+	expect(await session()).toMatchObject({
+		observations: 1,
+		status: "no_measurement",
+	});
+	expect(await sealedEvidence()).toEqual(sealed);
 	await ch().command({
 		query:
 			"ALTER TABLE traces DELETE WHERE organization_id={org:String} AND project_id={project:String} SETTINGS mutations_sync=1",
 		query_params: { org: organization, project },
 	});
 	expect(await read()).toBeNull();
+	await ch().command({
+		query:
+			"ALTER TABLE observations DELETE WHERE organization_id={org:String} AND project_id={project:String} AND trace_id={trace:String} SETTINGS mutations_sync=1",
+		query_params: { org: organization, project, trace: trace.trace_id },
+	});
+	expect(await session()).toMatchObject({ observations: 0 });
+	expect(await sealedEvidence()).toEqual(sealed);
 	expect((await ok(await request(`/${id}`))).coverage.eligible).toBe(2);
 	expect(
 		(await ok(await request(`/${id}/attempts/batch`, payload, key)))

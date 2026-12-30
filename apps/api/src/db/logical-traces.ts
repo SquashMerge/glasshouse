@@ -1,3 +1,8 @@
+import {
+	observationEvidenceColumns,
+	usageEvidenceColumns,
+} from "./observation-evidence-read.js";
+
 // Keep selection inside the scoped subquery: filtering a physical copy first
 // can resurrect a losing observation or clip a trace's true bounds.
 const scope =
@@ -40,9 +45,13 @@ const observationFields = [
 
 // One tuple preserves nullable fields from the same winner. Empty ranks are
 // legacy: fall back to earliest start then stored fields, not part/merge order.
-function winner(fields: string[]) {
+function comparison(fields: string[], evidence: readonly string[]) {
 	const row = `tuple(${fields.join(", ")})`;
-	return `argMin(${row}, tuple(empty(span_rank), span_rank, start_time, ${row})) AS chosen`;
+	const tie = evidence.length ? `, tuple(${evidence.join(", ")})` : "";
+	return `tuple(empty(span_rank), span_rank, start_time, ${row}${tie})`;
+}
+function winner(output: string[], key = comparison(output, [])) {
+	return `argMin(tuple(${output.join(", ")}), ${key}) AS chosen`;
 }
 function unpack(fields: string[]) {
 	return fields.map((field, i) => `chosen.${i + 1} AS ${field}`).join(", ");
@@ -70,11 +79,39 @@ export function logicalTraces(condition = "") {
 	)) AS traces`;
 }
 
-export function logicalObservations(condition = "", detail = false) {
-	const fields = detail ? [...observationFields, "otlp"] : observationFields;
-	return `(SELECT organization_id, project_id, trace_id, observation_id, ${unpack(fields)}
+export function logicalObservations(
+	condition = "",
+	projection:
+		| "list"
+		| "detail"
+		| "rest-detail"
+		| "trace-usage"
+		| "session-usage" = "list",
+) {
+	const fields =
+		projection === "list" ? observationFields : [...observationFields, "otlp"];
+	const session = projection === "session-usage";
+	const usage = session || projection === "trace-usage";
+	const evidence =
+		usage || projection === "rest-detail" ? observationEvidenceColumns : [];
+	const attribution = [
+		"session_attribution_version",
+		"session_attribution_state",
+	];
+	// Narrow only the argMin result, never its REST comparison key.
+	const output = usage
+		? ["parent_observation_id", ...usageEvidenceColumns]
+		: [...fields, ...evidence];
+	if (session) output.push("start_time", "discovery", ...attribution);
+	const key = comparison(fields, evidence);
+	// Veto conflicting attestations only at the winning REST key. Identical
+	// retries agree; neither a newer writer nor an enum ordering proves a claim.
+	const agreement = session
+		? `, uniqExactArgMin(tuple(${attribution.join(", ")}), ${key}) = 1 AS agreed`
+		: "";
+	return `(SELECT organization_id, project_id, trace_id, observation_id, ${unpack(output)}${session ? ", agreed" : ""}
 	FROM (
-		SELECT organization_id, project_id, trace_id, observation_id, ${winner(fields)}
+		SELECT organization_id, project_id, trace_id, observation_id, ${winner(output, key)}${agreement}
 		FROM observations WHERE ${scope} ${condition}
 		GROUP BY organization_id, project_id, trace_id, observation_id
 	)) AS observations`;

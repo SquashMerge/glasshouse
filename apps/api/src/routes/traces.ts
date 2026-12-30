@@ -3,9 +3,10 @@ import { z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import {
 	Trace,
+	TraceUsage,
 	TraceList,
 	TraceStubResponses,
-	Observation,
+	DetailObservation,
 	ObservationList,
 	TraceDetailQuery,
 	TraceListQuery,
@@ -19,6 +20,8 @@ import {
 	listObservations as queryListObservations,
 } from "../db/traces-query.js";
 import { presentObservationMetadata } from "../db/observation-metadata.js";
+import { presentObservationEvidence } from "../db/observation-evidence-read.js";
+import { readTraceUsage } from "../db/trace-usage.js";
 import { trustedTenant } from "../tenancy.js";
 import { discoveryKeys } from "../db/trace-discovery.js";
 import { logger } from "../lib/logger.js";
@@ -252,7 +255,8 @@ export const getTrace = createRoute({
 				"application/json": {
 					schema: z.object({
 						trace: Trace,
-						observations: z.array(Observation),
+						trace_usage: TraceUsage,
+						observations: z.array(DetailObservation),
 						response_truncated: z.boolean().optional(),
 						next_cursor: z.string().optional(),
 					}),
@@ -304,23 +308,18 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 			projectId,
 			traceId,
 		);
-		const { trace, observations, next_cursor } =
-			cursor || ids
-				? await queryGetTrace(
-						defaultClient(),
-						trustedTenant(c).organizationId,
-						traceId,
-						projectId,
-						c.req.raw.signal,
-						cursor,
-						ids,
-					)
-				: await queryGetTrace(
-						defaultClient(),
-						trustedTenant(c).organizationId,
-						traceId,
-						projectId,
-					);
+		const client = defaultClient();
+		const { organizationId } = trustedTenant(c);
+		const { trace, observations, next_cursor } = await queryGetTrace(
+			client,
+			organizationId,
+			traceId,
+			projectId,
+			c.req.raw.signal,
+			cursor,
+			ids,
+			"rest-detail",
+		);
 		if (observationId && (!trace || !observations.length)) {
 			return c.json(
 				{ code: "NOT_FOUND", message: "Observation unavailable" },
@@ -333,10 +332,20 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 				404,
 			);
 		}
-		const presentedTrace = presentTrace(trace);
-		const presentedObservations = observations.map((observation) =>
-			presentObservation(observation, presentObservationMetadata),
+		const trace_usage = await readTraceUsage(
+			client,
+			{
+				organization_id: organizationId,
+				project_id: projectId,
+				trace_id: traceId,
+			},
+			c.req.raw.signal,
 		);
+		const presentedTrace = presentTrace(trace);
+		const presentedObservations = observations.map((observation) => ({
+			...presentObservation(observation, presentObservationMetadata),
+			...presentObservationEvidence(observation),
+		}));
 		const responseFor = (
 			candidate: ReadonlyArray<(typeof presentedObservations)[number]>,
 		) => {
@@ -345,6 +354,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 			const last = candidate.at(-1);
 			return {
 				trace: presentedTrace,
+				trace_usage,
 				observations: candidate,
 				...(responseTruncated ? { response_truncated: true } : {}),
 				...(last && hasMore
@@ -380,6 +390,7 @@ export async function handleGetTrace(c: Context): Promise<Response> {
 		}
 		return c.json(response);
 	} catch (err) {
+		c.req.raw.signal.throwIfAborted();
 		if (err instanceof InvalidTraceCursorError)
 			return c.json({ code: "BAD_REQUEST", message: err.message }, 400);
 		logger.error("trace.detail_failed", new Error("Trace query failed"));

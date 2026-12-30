@@ -170,14 +170,57 @@ describe("legacy pre-0006 trace payload upgrade", () => {
 			}),
 		);
 
+		const oldWriterId = randomBytes(16).toString("hex");
+		await fixture.insert({
+			table: "observations",
+			format: "JSONEachRow",
+			values: [
+				{
+					organization_id: organizationId,
+					project_id: projectId,
+					trace_id: oldWriterId,
+					observation_id: observationId,
+					start_time: "2026-09-13 00:00:00.000",
+					input_text: "界",
+					input_retained_truncated: true,
+				},
+			],
+		});
 		const retained = await fixture.query({
-			query:
-				"SELECT toString(length(input_text)) AS bytes, input_retained_truncated FROM observations WHERE trace_id = {trace_id: String}",
-			query_params: { trace_id: traceId },
+			query: `SELECT toString(length(input_text)) AS bytes, input_retained_truncated,
+				session_attribution_version, session_attribution_state,
+				retained_text_version, input_pre_clip_bytes, input_retained_bytes, input_retention_clipped,
+				output_pre_clip_bytes, output_retained_bytes, output_retention_clipped
+				FROM observations WHERE organization_id = {organization:String} AND project_id = {project:String}
+				AND trace_id IN ({legacy:String}, {oldWriter:String}) AND observation_id = {observation:String}
+				ORDER BY input_retained_truncated`,
+			query_params: {
+				organization: organizationId,
+				project: projectId,
+				legacy: traceId,
+				oldWriter: oldWriterId,
+				observation: observationId,
+			},
 			format: "JSONEachRow",
 		});
+		const unknown = {
+			session_attribution_version: 0,
+			session_attribution_state: "unknown",
+			retained_text_version: 0,
+			input_pre_clip_bytes: null,
+			input_retained_bytes: null,
+			input_retention_clipped: null,
+			output_pre_clip_bytes: null,
+			output_retained_bytes: null,
+			output_retention_clipped: null,
+		};
 		expect(await retained.json()).toEqual([
-			{ bytes: String(legacyText.length * 3), input_retained_truncated: false },
+			{
+				...unknown,
+				bytes: String(legacyText.length * 3),
+				input_retained_truncated: false,
+			},
+			{ ...unknown, bytes: "3", input_retained_truncated: true },
 		]);
 
 		await pg.query(
@@ -209,6 +252,13 @@ describe("legacy pre-0006 trace payload upgrade", () => {
 		);
 		const rawDetail = await detail.text();
 		expect(detail.status).toBe(200);
+		expect(JSON.parse(rawDetail).trace_usage).toMatchObject({
+			status: "available",
+			observations: 1,
+			unknown: 1,
+			eligible: 0,
+			total_tokens: { reported_sum: null },
+		});
 		expect(JSON.parse(rawDetail).trace).toMatchObject({
 			session_id: "legacy-session",
 			start_time_unix_nano: null,
@@ -240,6 +290,8 @@ describe("legacy pre-0006 trace payload upgrade", () => {
 		).toBeLessThanOrEqual(MAX_RETAINED_TEXT_BYTES);
 		expect(observation.input_retained_truncated).toBe(true);
 		expect(observation.output_retained_truncated).toBe(true);
+		expect(observation).not.toHaveProperty("usage");
+		expect(observation).not.toHaveProperty("retained_text");
 
 		const events = await fetch(
 			`${baseUrl}/v1/traces/${traceId}/events?project_id=${projectId}`,
@@ -249,6 +301,7 @@ describe("legacy pre-0006 trace payload upgrade", () => {
 		const reader = events.body!.getReader();
 		try {
 			const snapshot = await readSnapshotFrame(reader);
+			expect(snapshot.data).not.toHaveProperty("trace_usage");
 			expect(
 				encoder.encode(`${snapshot.frame}\n\n`).byteLength,
 			).toBeLessThanOrEqual(MAX_TRACE_RESPONSE_BYTES);

@@ -7,6 +7,7 @@ import {
 	type FilterFieldDef,
 } from "../components/FilterableTable";
 import { SseDebugOverlay } from "../components/SseDebugOverlay";
+import { SessionUsage } from "../components/SessionUsage";
 import { StreamToggle } from "../components/StreamToggle";
 import type { TimeRange } from "../components/TimeRangePicker";
 import { Badge } from "../components/ui/badge";
@@ -323,6 +324,7 @@ export function TracesTab() {
 
 	return (
 		<>
+			<SessionUsage />
 			<FilterableTable<TraceRow>
 				key={filterResetKey}
 				title="Traces"

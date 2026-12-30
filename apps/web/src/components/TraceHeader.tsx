@@ -12,9 +12,12 @@ import { copyText } from "../lib/clipboard";
 import { cn } from "../lib/utils";
 import { createTraceTimeline, parseClickHouseUtc } from "../lib/trace-timeline";
 import type { CanonicalObservation } from "../lib/trace-model";
+import { getTraceDetail } from "../lib/api";
+import { UsageSummary, useEvidenceRead } from "./UsageEvidence";
 
 export interface TraceHeaderProps {
 	traceId: string;
+	usageProjectId?: string | null;
 	observations: readonly CanonicalObservation[];
 	trace?: unknown;
 	recordingStatus?: "recording" | "complete";
@@ -96,6 +99,7 @@ function observationField(
 
 export function TraceHeader({
 	traceId,
+	usageProjectId,
 	observations,
 	trace,
 	recordingStatus = "recording",
@@ -104,6 +108,23 @@ export function TraceHeader({
 	actions,
 	traceScores,
 }: TraceHeaderProps) {
+	const usageId = React.useId();
+	const usage = useEvidenceRead(usageProjectId, async (signal) => {
+		if (!usageProjectId) throw new Error();
+		const page = await getTraceDetail(
+			traceId,
+			{ project_id: usageProjectId },
+			signal,
+		);
+		if (
+			page.trace.project_id !== usageProjectId ||
+			page.trace.trace_id !== traceId ||
+			page.trace_usage?.scope !== "retained_trace" ||
+			page.trace_usage.schema_version !== 1
+		)
+			throw new Error();
+		return page.trace_usage;
+	});
 	const [scoresOpen, setScoresOpen] = React.useState(false);
 	const scoresId = React.useId();
 	const [rawOpen, setRawOpen] = React.useState(false);
@@ -241,6 +262,23 @@ export function TraceHeader({
 						>
 							<LuClipboard className="h-3.5 w-3.5" aria-hidden="true" />
 						</Button>
+						{usageProjectId && (
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								className="h-7! gap-1! px-1!"
+								aria-controls={usageId}
+								aria-expanded={usage.started}
+								onClick={usage.started ? usage.reset : usage.read}
+							>
+								Token usage
+								<LuChevronDown
+									aria-hidden="true"
+									className={cn("size-3", usage.started && "rotate-180")}
+								/>
+							</Button>
+						)}
 						<span className="sr-only" aria-live="polite">
 							{copyState === "copied"
 								? "Trace ID copied"
@@ -332,6 +370,43 @@ export function TraceHeader({
 					</dd>
 				</div>
 			</dl>
+			{usage.started && usageProjectId && (
+				<section
+					id={usageId}
+					aria-label="Whole retained Trace"
+					className="space-y-2 border-t pt-3 text-sm"
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h2 className="font-semibold">Whole retained Trace</h2>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={usage.pending}
+							onClick={usage.read}
+						>
+							<LuRefreshCw aria-hidden="true" className="size-3.5" />
+							{usage.failed || usage.data?.status === "unavailable"
+								? "Retry usage"
+								: "Refresh usage"}
+						</Button>
+					</div>
+					{usage.pending && <p role="status">Loading token usage…</p>}
+					{usage.failed && (
+						<p role="alert" className="text-destructive">
+							Could not load token usage.
+						</p>
+					)}
+					{usage.data?.status === "unavailable" && (
+						<p role="status">
+							Usage unavailable: the read budget was exceeded.
+						</p>
+					)}
+					{usage.data?.status === "available" && (
+						<UsageSummary usage={usage.data} />
+					)}
+				</section>
+			)}
 			{traceScores && (
 				<div id={scoresId} hidden={!scoresOpen}>
 					{scoresOpen && traceScores}

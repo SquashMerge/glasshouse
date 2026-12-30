@@ -247,6 +247,10 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 		dependencies.webDirectory ?? process.env.GLASSHOUSE_WEB_DIST;
 	if (webDirectory) apiApp.use(releaseWeb(webDirectory));
 	apiApp.use(securityHeaders());
+	apiApp.use("/v1/session-usage", async (c, next) => {
+		await next();
+		c.header("Cache-Control", "private, no-store");
+	});
 	apiApp.use(AGENT_INTROSPECTION_PATH, async (c, next) => {
 		c.header("Cache-Control", "no-store");
 		await next();

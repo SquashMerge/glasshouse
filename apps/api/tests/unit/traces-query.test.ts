@@ -51,6 +51,9 @@ describe("collector query scope", () => {
 			for (const { query, query_params } of queries) {
 				expect(query).not.toContain(token);
 				expect(query).not.toContain("otlp");
+				expect(query).not.toMatch(
+					/usage_|retained_text_version|pre_clip_bytes/,
+				);
 				expect(
 					query.match(/has\(discovery, \{label0: String\}\)/g),
 				).toHaveLength(2);
@@ -98,6 +101,9 @@ describe("getTrace project scope", () => {
 			"model, if(length(observations.input_text) > 8192, substringUTF8(observations.input_text, 1, 2048), observations.input_text) AS input_text",
 		);
 		expect(queries[1]!.query).toContain("metadata_truncated");
+		expect(queries[1]!.query).not.toMatch(
+			/usage_|retained_text_version|pre_clip_bytes/,
+		);
 		expect(queries[1]).toMatchObject({
 			query: expect.stringContaining("LIMIT {limit: UInt32}"),
 			query_params: {
@@ -123,6 +129,7 @@ describe("getTrace project scope", () => {
 			signal,
 			undefined,
 			[target],
+			"rest-detail",
 		);
 		expect(queries).toHaveLength(2);
 		for (const request of queries) {
@@ -141,6 +148,18 @@ describe("getTrace project scope", () => {
 			expect(request.query).not.toContain(target);
 		}
 		expect(queries[0]!.query).not.toContain("observation_ids");
+		expect(queries[0]!.query).not.toMatch(
+			/usage_|retained_text_version|pre_clip_bytes/,
+		);
+		const sql = queries[1]!.query;
+		expect(sql.match(/argMin\(/g)).toHaveLength(1);
+		expect(sql).toContain(
+			"metadata, discovery, otlp), tuple(usage_version, usage_invocation",
+		);
+		expect(sql).toContain("retained_text_version, input_pre_clip_bytes");
+		expect(sql).toContain(
+			"GROUP BY organization_id, project_id, trace_id, observation_id",
+		);
 		expect(queries[1]!.query).toContain(
 			"observation_id IN {observation_ids: Array(String)}",
 		);
@@ -180,6 +199,10 @@ describe("listTraces empty result", () => {
 		expect(queries[2]?.query).toContain("substringUTF8(input_text, 1, 200)");
 		expect(queries[2]?.query).toContain("substringUTF8(output_text, 1, 200)");
 		expect(queries[2]?.query).toContain("metadata_truncated");
+		for (const request of queries)
+			expect(request.query).not.toMatch(
+				/usage_|retained_text_version|pre_clip_bytes/,
+			);
 	});
 
 	it("projects storage-bounded detail fields and marks legacy oversize text", async () => {

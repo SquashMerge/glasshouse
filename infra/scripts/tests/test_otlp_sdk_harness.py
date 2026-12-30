@@ -12,11 +12,18 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 HARNESS = ROOT / "infra/scripts/test-otlp-sdk-integration.sh"
-SUITES = ("extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback", "logs-physical-upgrade", "metrics", "scores-roundtrip", "external-results", "external-export")
+UNPREFIXED_SUITES = (
+    "scores-roundtrip", "external-results", "external-export", "session-usage", "session-usage-route",
+    "trace-payload-bounds-real", "legacy-trace-payload-upgrade",
+)
+SUITES = (
+    "extension-depth", "process-shutdown", "fidelity", "logs", "logs-readback",
+    "logs-physical-upgrade", "metrics", *UNPREFIXED_SUITES,
+)
 
 
 def suite_path(suite):
-    name = suite if suite in ("scores-roundtrip", "external-results", "external-export") else f"otlp-{suite}"
+    name = suite if suite in UNPREFIXED_SUITES else f"otlp-{suite}"
     return f"./tests/integration/{name}.test.ts"
 
 
@@ -193,6 +200,34 @@ if "compose" in args:
             "fidelity": ["fidelity fixture never connects to an inherited Valkey pub/sub sink",
                          "ClickHouse upgrade/replay preserves legacy rows without invented nanos; fresh schema matches",
                          "logical trace: child, identical retry, then root",
+                         "session attribution rejects ambiguous aliases and redacted fallback",
+                         "session attribution survives clipping and preserves historical unknown",
+                         "session attribution replays interrupted 0018 over populated 0017 without backfill",
+                         "session attribution retries keep the first physical write across writers and approved policy changes",
+                         *[f"session attribution preserves official {transport} SDK sources, occurrences and drops"
+                           for transport in ("http", "grpc")],
+                         "session usage rechecks full-history winners across physical copies",
+                         "session usage withholds cross-window and cross-session nested calls",
+                         "session usage preserves nonlinkable ancestry without leaking siblings",
+                         "session usage distinguishes zero, no measurement and budget exhaustion",
+                         "session usage reauthorizes after revocation and archive",
+                         "session usage follows scoped retention, restore and Project deletion",
+                         "session usage bounds candidate and full-history reads",
+                         "reported tokens: accepted HTTP span persists its input count",
+                         "reported tokens: zero without a derived total",
+                         "reported tokens: total precedes both detail limits",
+                         *[f"reported tokens: {state_name} has no numeric result"
+                           for state_name in ("conflict", "duplicate", "invalid")],
+                         "reported tokens: redaction blocks alias fallback",
+                         "reported tokens: short wrapper vs CLIENT LLM child",
+                         "trace usage covers confirmed calls beyond the first REST page",
+                         "trace usage withholds nested and unresolved calls without masking independent reports",
+                         "trace usage withholds both calls across an all-zero CHAIN wrapper but keeps an independent root",
+                         "trace usage returns no partial sums beyond the logical cap in REST detail",
+                         "reported tokens: same IDs in another Project",
+                         "REST evidence rechecks revoked read access even with an issued cursor",
+                         "REST evidence uses one winner after the complete legacy order, independent of insertion order",
+                         "reported tokens: populated replay and old inserts",
                          "bounded discovery: only matching canonical spans in one resource context",
                          "equal starts, conflicts and retries stay distinct across traces, Projects and organizations",
                          "live discovery rechecks canonical winners, typed labels and redaction",
@@ -202,6 +237,43 @@ if "compose" in args:
                            for transport in ("http", "grpc") for redaction in ("false", "true")],
                          "bounded JSON detail preserves counts, precision and every continuation page",
                          "revoked ingestion credential cannot persist event/link spans"],
+            "session-usage": [
+                "session usage rechecks canonical attribution and both inclusive endpoints within the authorized scope",
+                "only identical attestations survive complete REST ties in either insert order",
+                "complete legacy detail, usage and retained text precede attribution",
+                "topology crosses the window and labels but never crosses Trace identities",
+                "all four matching states can report zero; history never becomes session coverage",
+                "both candidate and entire history caps apply even to a single matching call",
+                "retained all-zero Trace identity cannot contribute or hide unrelated valid reports",
+                "the production topology ceiling admits exactly 10,000 and withholds the lookahead",
+            ],
+            "session-usage-route": [
+                "mounted session usage returns only retained, attested evidence to a read-only Actor",
+                "invalid, missing, repeated and alternate selectors cannot dispatch",
+                *[f"session usage {action} first: admitted read waits, then denies without dispatch"
+                  for action in ("archive", "revoke")],
+                *[f"session usage read first: {action} waits through real ClickHouse settlement"
+                  for action in ("archive", "revoke")],
+                "a Basic identity unlinked during the Project wait cannot dispatch",
+                "session usage Project lock timeout is resource exhaustion, not lost authority",
+                "a valid cookie wins, then a committed session revoke defeats the waiting auth fence",
+                "cancellation during Project acquisition cannot dispatch after the lock clears",
+                "session usage cancellation before dispatch and during body settlement releases the fence",
+                "session usage deadlines, quotas, incomplete reads and unexpected errors expose no partial results",
+                "authentication, tenant, inactive Project and ingest-only denials never reach ClickHouse",
+            ],
+            "trace-payload-bounds-real": [
+                "keeps existing JSON identical across REST detail, lists and detail SSE",
+                "persists first-bound UTF-8 evidence after the Observation writer re-bounds text",
+                "measures empty input and multibyte output after null and absent values",
+                "measures multibyte input and empty output after unset or non-string values",
+                "withholds facts when duplicate or malformed preferred strings match the fallback",
+                "distinguishes empty and missing fields without measuring removed aliases or replacements",
+                "persists bounded UTF-8 fields and exposes every REST and SSE continuation page",
+            ],
+            "legacy-trace-payload-upgrade": [
+                "keeps historical multibyte rows untouched while REST and raw SSE materialize bounded text",
+            ],
             "logs": ["standard JSON logs persist with trusted scope, resource/scope metadata, and exact nanoseconds",
                      "public physical-duplicate pagination is bounded and reauthorizes every Project-scoped cursor read",
                      "log retention makes honest bounded progress through a duplicate group above 500",
@@ -234,9 +306,13 @@ if "compose" in args:
                                  "permanent deletion clears only the deleted Project, with no feedback or audit content"],
         }
         names = extra_cases.get(suite_name, names)
+        if suite_name == "fidelity" and scenario.startswith("required_absent_session_"):
+            session_cases = [name for name in names if name.startswith(("session attribution ", "session usage "))]
+            names.remove(session_cases[int(scenario.rsplit("_", 1)[1])])
         for transport in ("http", "grpc"):
             if scenario == f"required_absent_{suite_name}_sdk_{transport}":
-                names = [name for name in names if not ("official" in name and transport in name)]
+                names = [name for name in names if name.startswith("session attribution ")
+                         or not ("official" in name and transport in name)]
         if scenario == f"required_absent_{suite_name}":
             names = []
         suite = ET.Element("testsuite")
@@ -247,7 +323,7 @@ if "compose" in args:
             if (scenario == f"required_absent_{tag}" and (not deep or "80000 wrappers" in name)) or (deep and scenario == "required_empty_deep"):
                 continue
             case = ET.SubElement(suite, "testcase", name=name)
-            if scenario in (f"required_skip_{tag}", f"required_skip_{suite_name}"):
+            if scenario in (f"required_skip_{tag}", f"required_skip_{suite_name}", f"required_skip_{name}"):
                 ET.SubElement(case, "skipped")
             if scenario in (f"required_duplicate_{suite_name}", f"required_duplicate_{name}"):
                 ET.SubElement(suite, "testcase", name=name)
@@ -409,7 +485,7 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
                 else:
                     self.fail("fake Docker never observed compose up before SIGTERM")
                 os.killpg(process.pid, signal.SIGTERM)
-            stdout, stderr = process.communicate(timeout=20)
+            stdout, stderr = process.communicate(timeout=45)
             return process.returncode, stdout, stderr, json.loads(state_path.read_text())
 
     def assert_no_mutations(self, state):
@@ -523,12 +599,24 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
         })
         self.assertEqual(code, 32)  # Fake Docker deliberately stops at the later SDK port lookup.
         calls = self.required_test_calls(state)
-        self.assertEqual(len(calls), len(SUITES))
+        self.assertEqual([call[call.index("test") + 1] for call in calls], list(map(suite_path, SUITES)))
+        expected_counts = {
+            "fidelity": 43, "session-usage": 8, "session-usage-route": 13,
+            "trace-payload-bounds-real": 7, "legacy-trace-payload-upgrade": 1,
+        }
         for suite, call in zip(SUITES, calls):
             self.assertIn(suite_path(suite), call)
             self.assertIn(f"--reporter-outfile=/tmp/otlp-{suite}.xml", call)
             self.assertIn(f"Verified required OTLP {suite} cases", stdout)
-        for call in calls:
+            if suite in expected_counts:
+                count = expected_counts[suite]
+                self.assertIn(f"Verified required OTLP {suite} cases ({count} required, {count} total; no skips)", stdout)
+            if suite in ("trace-payload-bounds-real", "legacy-trace-payload-upgrade"):
+                fixture = call[call.index("-e") + 1]
+                self.assertIn("otlpDisposableDatastores(process.env, database)", fixture)
+                self.assertIn("DATABASE_URL: config.postgresUrl, CLICKHOUSE_DB: database", fixture)
+            else:
+                self.assertNotIn("-e", call)
             environment = call[call.index("env") + 1:call.index("bun")]
             self.assertEqual(environment[0], "-i")
             values = dict(value.split("=", 1) for value in environment[1:])
@@ -545,6 +633,7 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
             self.assertFalse(any(key.startswith("PG") or key.endswith("_URL") or key == "BUN_OPTIONS" for key in values))
             self.assertIn("--no-env-file", call)
             self.assertIn("--reporter=junit", call)
+        self.assertEqual(state["resources"], [])
         self.assert_docker_environment_is_scrubbed(state)
 
     def test_new_suites_fail_closed_on_absence_skips_duplicates_or_missing_reports_and_clean_owned_resources(self):
@@ -569,6 +658,22 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
         self.assertIn("/opt/otlp-sdk/bin/pip check", dockerfile)
         self.assertIn("infra/otlp-sdk-requirements.txt", (ROOT / "infra/scripts/stage-build-context.sh").read_text())
 
+    def test_each_session_attribution_case_is_required_even_when_other_cases_pass(self):
+        for index in range(6):
+            with self.subTest(index=index):
+                code, _, stderr, state = self.run_harness(f"required_absent_session_{index}")
+                self.assertNotEqual(code, 0)
+                self.assertIn("required case absent or duplicated: session", stderr)
+                self.assertEqual(state["resources"], [])
+
+    def test_each_session_usage_case_is_required_even_when_other_cases_pass(self):
+        for index in range(6, 13):
+            with self.subTest(index=index):
+                code, _, stderr, state = self.run_harness(f"required_absent_session_{index}")
+                self.assertNotEqual(code, 0)
+                self.assertIn("required case absent or duplicated: session", stderr)
+                self.assertEqual(state["resources"], [])
+
     def test_each_official_exporter_is_required_even_when_other_cases_pass(self):
         for suite in ("fidelity", "logs", "metrics"):
             for transport in ("http", "grpc"):
@@ -579,34 +684,47 @@ class OtlpSdkHarnessSafetyTest(unittest.TestCase):
                     self.assertFalse(any("port" in call for call in state["calls"]))
                     self.assertEqual(state["resources"], [])
 
-    def assert_comparison_rejected(self, failure, name):
+    def assert_case_rejected(self, suite, failure, name):
         code, stdout, stderr, state = self.run_harness(f"required_{failure}_{name}")
-        self.assertTrue(any(suite_path("external-results") in call for call in self.required_test_calls(state)))
-        self.assertNotIn("Verified required OTLP external-results cases", stdout)
+        self.assertTrue(any(suite_path(suite) in call for call in self.required_test_calls(state)))
+        self.assertNotIn(f"Verified required OTLP {suite} cases", stdout)
         self.assertNotEqual(code, 0)
-        self.assertIn(f"required case absent or duplicated: {re.escape(name)}", stderr)
+        reason = "report contains skipped" if failure == "skip" else f"required case absent or duplicated: {re.escape(name)}"
+        self.assertIn(f"Required OTLP {suite} coverage failed: {reason}", stderr)
         self.assertFalse(any("port" in call for call in state["calls"]))
         self.assertEqual(state["resources"], [])
 
+    def test_missing_trace_usage_fails_with_all_other_cases_present(self):
+        self.assert_case_rejected(
+            "fidelity", "absent", "trace usage withholds both calls across an all-zero CHAIN wrapper but keeps an independent root")
+
+    def test_duplicate_session_read_fails_with_all_other_cases_present(self):
+        self.assert_case_rejected(
+            "session-usage-route", "duplicate", "session usage read first: revoke waits through real ClickHouse settlement")
+
+    def test_skipped_retention_fallback_fails_with_all_other_cases_present(self):
+        self.assert_case_rejected(
+            "trace-payload-bounds-real", "skip", "measures empty input and multibyte output after null and absent values")
+
     def test_missing_external_comparison_fails_with_all_other_cases_present(self):
-        self.assert_comparison_rejected(
-            "absent", "external comparison filters rows without losing differently categorized counterparts")
+        self.assert_case_rejected(
+            "external-results", "absent", "external comparison filters rows without losing differently categorized counterparts")
 
     def test_duplicate_external_comparison_fails_with_all_other_cases_present(self):
-        self.assert_comparison_rejected(
-            "duplicate", "external comparison pins paired policy and separates paired from available samples")
+        self.assert_case_rejected(
+            "external-results", "duplicate", "external comparison pins paired policy and separates paired from available samples")
 
     def test_external_export_audit_is_required_exactly_once(self):
         for failure in ("absent", "duplicate"):
             with self.subTest(failure=failure):
-                self.assert_comparison_rejected(
-                    failure, "external export withholds data on audit insert and commit failures")
+                self.assert_case_rejected(
+                    "external-results", failure, "external export withholds data on audit insert and commit failures")
 
     def test_raw_external_export_is_required_exactly_once(self):
         for failure in ("absent", "duplicate"):
             with self.subTest(failure=failure):
-                self.assert_comparison_rejected(
-                    failure, "external export preserves paired comparison inputs across raw HTTP page sizes and histories")
+                self.assert_case_rejected(
+                    "external-results", failure, "external export preserves paired comparison inputs across raw HTTP page sizes and histories")
 
     def test_required_regressions_refuse_unproven_owner_or_network_before_execution(self):
         scenarios = ["required_foreign_owner"] + [
