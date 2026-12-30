@@ -111,6 +111,8 @@ describe("insertObservations metadata", () => {
 		});
 		expect(observationToInsertRow(observation)).toMatchObject({
 			project_id: trace.project_id,
+			session_attribution_version: 0,
+			session_attribution_state: "unknown",
 		});
 	});
 

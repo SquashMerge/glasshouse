@@ -163,10 +163,13 @@ PostgreSQL restore uses `--exit-on-error --single-transaction`. A PostgreSQL fai
 Disposable Linux CI projects additionally set `BACKUP_RESTORE_APPLICATION_FIXTURE=1` to migrate both full schemas, seed real Project/Trace/Observation records, and verify restored migration ledgers through repeated migrations. This fixture uses private Compose bridge IPs and intentionally leaves its application rows in the disposable source; do not enable it on a live/operator source. The ordinary operator integration gate still removes only its uniquely named probe table.
 
 For external results, verify the scoped plan, attempt IDs, typed scores, Actor,
-coverage and seal against the source after target migrations. Do not re-upload
-attempts or recreate seals to repair a mismatch. The application fixture checks
-a sealed run, a `false` score, reporter, live trace/Observation pair and retry
-returning the same attempt ID after migration, then reruns both migration runners.
+coverage and seal against the source after target migrations. Compare retained
+`external_export_page_audit_events` separately, including deleted Projects;
+downloading again creates a new receipt and cannot restore a missing one.
+Do not re-upload attempts or recreate seals to repair a mismatch. The application
+fixture checks a sealed run, a `false` score, reporter, live trace/Observation pair,
+one prepared-page receipt for a distinct Admin and a retry returning the same
+attempt ID after migration, then reruns both migration runners.
 Its disposable database self-check runs seed and verify on the same stores;
 it does not exercise dump, transfer or restore. The full Docker source-to-empty-target
 game day with this fixture is a separate, still-required verification.

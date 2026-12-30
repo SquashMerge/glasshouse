@@ -180,15 +180,64 @@ require_private_test_stack() {
   done
 }
 
+# Both payload suites seed a default Project. Keep those rows out of the later
+# SDK smoke lookup. The legacy suite creates its own pre-upgrade ClickHouse DB.
+readonly payload_fixture='
+import { createClient } from "@clickhouse/client";
+import { Client } from "pg";
+import { migrate } from "./src/db/migrate.ts";
+import { applyClickHouseMigrations } from "./src/db/clickhouse-migrate.ts";
+import { otlpDisposableDatastores } from "./tests/helpers/otlp-disposable-datastores.ts";
+
+const database = `otlp_extension_${crypto.randomUUID().replaceAll("-", "")}`;
+const config = otlpDisposableDatastores(process.env, database);
+const pg = new Client({ connectionString: config.postgresAdminUrl });
+const ch = createClient(config.clickhouseAdminOptions);
+let createdPg = false;
+let createdCh = false;
+try {
+  await pg.connect();
+  await pg.query(`CREATE DATABASE ${database}`);
+  createdPg = true;
+  process.env.DATABASE_URL = config.postgresUrl;
+  await migrate();
+  if (Bun.argv.includes("./tests/integration/trace-payload-bounds-real.test.ts")) {
+    await ch.command({ query: `CREATE DATABASE ${database}` });
+    createdCh = true;
+    await applyClickHouseMigrations(createClient(config.clickhouseOptions));
+  }
+  process.exitCode = await Bun.spawn([process.execPath, "--no-env-file", ...Bun.argv.slice(1)], {
+    env: { ...process.env, DATABASE_URL: config.postgresUrl, CLICKHOUSE_DB: database },
+    stdout: "inherit", stderr: "inherit",
+  }).exited;
+} finally {
+  try {
+    if (createdCh) await ch.command({ query: `DROP DATABASE ${database} SYNC` });
+  } finally {
+    try {
+      if (createdPg) await pg.query(`DROP DATABASE ${database}`);
+    } finally {
+      await Promise.all([ch.close(), pg.end()]);
+    }
+  }
+}'
+
 run_required_regressions() {
   local suite test_file
-  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics scores-roundtrip external-results; do
+  local -a runner
+  for suite in extension-depth process-shutdown fidelity logs logs-readback logs-physical-upgrade metrics scores-roundtrip external-results external-export \
+    session-usage session-usage-route trace-payload-bounds-real legacy-trace-payload-upgrade; do
     if ! require_private_test_stack; then
       printf '%s\n' 'OTLP SDK harness test stack ownership or network is unproven; refusing test execution.' >&2
       return 1
     fi
+    runner=()
     case "$suite" in
-      scores-roundtrip|external-results) test_file="./tests/integration/${suite}.test.ts" ;;
+      scores-roundtrip|external-results|external-export|session-usage|session-usage-route) test_file="./tests/integration/${suite}.test.ts" ;;
+      trace-payload-bounds-real|legacy-trace-payload-upgrade)
+        test_file="./tests/integration/${suite}.test.ts"
+        runner=(-e "$payload_fixture")
+        ;;
       *) test_file="./tests/integration/otlp-${suite}.test.ts" ;;
     esac
     "${compose[@]}" exec -T otlp-tests env -i \
@@ -202,7 +251,7 @@ run_required_regressions() {
       CLICKHOUSE_PASSWORD=otlp-test-password CLICKHOUSE_DB=glasshouse \
       VALKEY_HOST=valkey VALKEY_PORT=6379 VALKEY_PASSWORD=otlp-test-password \
       UI_USERNAME=otlp-sdk UI_PASSWORD=otlp-sdk-password GLASSHOUSE_BOOTSTRAP_OWNER_USERNAME=otlp-sdk \
-      bun --no-env-file --cwd apps/api test "$test_file" \
+      bun --no-env-file --cwd apps/api "${runner[@]}" test "$test_file" \
       --reporter=junit "--reporter-outfile=/tmp/otlp-${suite}.xml"
     "${compose[@]}" cp "otlp-tests:/tmp/otlp-${suite}.xml" "$harness_home/${suite}.xml"
     env -i PATH="$PATH" python3 "$build_context/infra/scripts/verify-otlp-ci-report.py" "$suite" "$harness_home/${suite}.xml"

@@ -3940,6 +3940,15 @@ components:
         - published_draft_revision
         - created_at
       type: object
+    DetailObservation:
+      allOf:
+        - $ref: '#/components/schemas/Observation'
+        - properties:
+            retained_text:
+              $ref: '#/components/schemas/ObservationRetainedText'
+            usage:
+              $ref: '#/components/schemas/ObservationUsage'
+          type: object
     EnrollmentCode:
       additionalProperties: false
       properties:
@@ -9447,6 +9456,19 @@ components:
         - resource_schema_url
         - scope_schema_url
       type: object
+    MissingTokenCount:
+      additionalProperties: false
+      properties:
+        status:
+          enum:
+            - absent
+            - invalid
+            - duplicate
+            - conflict
+          type: string
+      required:
+        - status
+      type: object
     NotImplementedError:
       allOf:
         - $ref: '#/components/schemas/ErrorEnvelope'
@@ -9589,6 +9611,183 @@ components:
         - schema_version
         - attributes
         - prompt_provenance
+      type: object
+    ObservationRetainedText:
+      additionalProperties: false
+      description: UTF-8 bytes after redaction, before and after the first Glasshouse retention clip. Null means unknown, not empty. Omitted for unknown evidence versions.
+      properties:
+        input:
+          $ref: '#/components/schemas/RetainedTextMeasurement'
+        output:
+          $ref: '#/components/schemas/RetainedTextMeasurement'
+        schema_version:
+          enum:
+            - 1
+          type: number
+      required:
+        - schema_version
+        - input
+        - output
+      type: object
+    ObservationUsage:
+      additionalProperties: false
+      description: Reported by this Observation only, independent of invocation classification. Not proof of execution, eligibility or billing. No inferred totals. Omitted for unknown evidence versions.
+      properties:
+        cache_read_input_tokens:
+          anyOf:
+            - additionalProperties: false
+              properties:
+                count:
+                  maximum: 9007199254740991
+                  minimum: 0
+                  type: integer
+                source:
+                  enum:
+                    - gen_ai.usage.cache_read.input_tokens
+                    - llm.token_count.prompt_details.cache_read
+                  type: string
+                status:
+                  enum:
+                    - reported
+                  type: string
+              required:
+                - status
+                - count
+                - source
+              type: object
+            - $ref: '#/components/schemas/MissingTokenCount'
+        cache_write_input_tokens:
+          anyOf:
+            - additionalProperties: false
+              properties:
+                count:
+                  maximum: 9007199254740991
+                  minimum: 0
+                  type: integer
+                source:
+                  enum:
+                    - gen_ai.usage.cache_write.input_tokens
+                    - llm.token_count.prompt_details.cache_write
+                  type: string
+                status:
+                  enum:
+                    - reported
+                  type: string
+              required:
+                - status
+                - count
+                - source
+              type: object
+            - $ref: '#/components/schemas/MissingTokenCount'
+        input_tokens:
+          anyOf:
+            - additionalProperties: false
+              properties:
+                count:
+                  maximum: 9007199254740991
+                  minimum: 0
+                  type: integer
+                source:
+                  enum:
+                    - gen_ai.usage.input_tokens
+                    - llm.token_count.prompt
+                  type: string
+                status:
+                  enum:
+                    - reported
+                  type: string
+              required:
+                - status
+                - count
+                - source
+              type: object
+            - $ref: '#/components/schemas/MissingTokenCount'
+        invocation:
+          enum:
+            - unproven
+            - excluded
+            - confirmed
+          type: string
+        output_tokens:
+          anyOf:
+            - additionalProperties: false
+              properties:
+                count:
+                  maximum: 9007199254740991
+                  minimum: 0
+                  type: integer
+                source:
+                  enum:
+                    - gen_ai.usage.output_tokens
+                    - llm.token_count.completion
+                  type: string
+                status:
+                  enum:
+                    - reported
+                  type: string
+              required:
+                - status
+                - count
+                - source
+              type: object
+            - $ref: '#/components/schemas/MissingTokenCount'
+        reasoning_tokens:
+          anyOf:
+            - additionalProperties: false
+              properties:
+                count:
+                  maximum: 9007199254740991
+                  minimum: 0
+                  type: integer
+                source:
+                  enum:
+                    - llm.token_count.completion_details.reasoning
+                  type: string
+                status:
+                  enum:
+                    - reported
+                  type: string
+              required:
+                - status
+                - count
+                - source
+              type: object
+            - $ref: '#/components/schemas/MissingTokenCount'
+        schema_version:
+          enum:
+            - 1
+          type: number
+        total_tokens:
+          anyOf:
+            - additionalProperties: false
+              properties:
+                count:
+                  maximum: 9007199254740991
+                  minimum: 0
+                  type: integer
+                source:
+                  enum:
+                    - llm.token_count.total
+                  type: string
+                status:
+                  enum:
+                    - reported
+                  type: string
+              required:
+                - status
+                - count
+                - source
+              type: object
+            - $ref: '#/components/schemas/MissingTokenCount'
+      required:
+        - schema_version
+        - invocation
+        - input_tokens
+        - output_tokens
+        - cache_read_input_tokens
+        - cache_write_input_tokens
+        - reasoning_tokens
+        - total_tokens
       type: object
     OrganizationRoleInput:
       additionalProperties: false
@@ -10824,6 +11023,26 @@ components:
       required:
         - confirmation
       type: object
+    RetainedTextMeasurement:
+      additionalProperties: false
+      properties:
+        clipped:
+          type: boolean
+        pre_clip_bytes:
+          maximum: 4294967295
+          minimum: 0
+          type: integer
+        retained_bytes:
+          maximum: 8192
+          minimum: 0
+          type: integer
+      required:
+        - pre_clip_bytes
+        - retained_bytes
+        - clipped
+      type:
+        - object
+        - 'null'
     Score:
       additionalProperties: false
       properties:
@@ -11036,6 +11255,96 @@ components:
       required:
         - mode
       type: object
+    SessionUsage:
+      additionalProperties: false
+      description: Matching, attested canonical Observations only. Available means at least one independent report contributes, including explicit zero. No measurement means a completed scan without contributors. Historical or unattributed rows cannot be assigned. No inferred totals, completeness or billing claim.
+      properties:
+        ambiguous:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        attribution_policy_version:
+          enum:
+            - 1
+          type: number
+        cache_read_input_tokens:
+          $ref: '#/components/schemas/TraceTokenCoverage'
+        cache_write_input_tokens:
+          $ref: '#/components/schemas/TraceTokenCoverage'
+        contributing:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        eligible:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        excluded:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        input_tokens:
+          $ref: '#/components/schemas/TraceTokenCoverage'
+        observations:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        output_tokens:
+          $ref: '#/components/schemas/TraceTokenCoverage'
+        read_started_at:
+          description: UTC API query start, not a snapshot or ingestion watermark.
+          format: date-time
+          type: string
+        reasoning_tokens:
+          $ref: '#/components/schemas/TraceTokenCoverage'
+        schema_version:
+          enum:
+            - 1
+          type: number
+        scope:
+          enum:
+            - retained_session_window
+          type: string
+        source:
+          enum:
+            - trace_derived
+          type: string
+        status:
+          enum:
+            - available
+            - no_measurement
+          type: string
+        total_tokens:
+          $ref: '#/components/schemas/TraceTokenCoverage'
+        unknown:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        unproven:
+          maximum: 10000
+          minimum: 0
+          type: integer
+      required:
+        - schema_version
+        - source
+        - scope
+        - attribution_policy_version
+        - read_started_at
+        - status
+        - observations
+        - excluded
+        - unproven
+        - unknown
+        - eligible
+        - ambiguous
+        - contributing
+        - input_tokens
+        - output_tokens
+        - cache_read_input_tokens
+        - cache_write_input_tokens
+        - reasoning_tokens
+        - total_tokens
+      type: object
     StoredAgentIntrospectionReportV1:
       additionalProperties: false
       properties:
@@ -11214,6 +11523,172 @@ components:
         - ok
         - error
       type: string
+    TraceTokenCoverage:
+      additionalProperties: false
+      description: Exact decimal sum of contributing reports only, null if none. Eligible confirmed Observations partition into contributing, absent, invalid, duplicate, conflict and topology-ambiguous (withheld first). Never inferred from another field.
+      properties:
+        absent:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        ambiguous:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        conflict:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        contributing:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        duplicate:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        eligible:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        invalid:
+          maximum: 10000
+          minimum: 0
+          type: integer
+        reported_sum:
+          pattern: ^(0|[1-9]\d{0,19})$
+          type:
+            - string
+            - 'null'
+      required:
+        - reported_sum
+        - eligible
+        - contributing
+        - absent
+        - invalid
+        - duplicate
+        - conflict
+        - ambiguous
+      type: object
+    TraceUsage:
+      description: Live evidence across the whole retained Trace regardless of page or selection. Available means the bounded scan succeeded, not complete reporting or proof of execution or billing. Unknown includes legacy or malformed reports. Contributing counts eligible Observations supplying any included field. Late data or retention can change a later read.
+      oneOf:
+        - additionalProperties: false
+          properties:
+            read_started_at:
+              description: API query start time, not a snapshot or ingestion watermark.
+              format: date-time
+              type: string
+            reason:
+              enum:
+                - budget_exceeded
+              type: string
+            schema_version:
+              enum:
+                - 1
+              type: number
+            scope:
+              enum:
+                - retained_trace
+              type: string
+            source:
+              enum:
+                - trace_derived
+              type: string
+            status:
+              enum:
+                - unavailable
+              type: string
+          required:
+            - schema_version
+            - source
+            - scope
+            - read_started_at
+            - status
+            - reason
+          type: object
+        - additionalProperties: false
+          properties:
+            ambiguous:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            cache_read_input_tokens:
+              $ref: '#/components/schemas/TraceTokenCoverage'
+            cache_write_input_tokens:
+              $ref: '#/components/schemas/TraceTokenCoverage'
+            contributing:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            eligible:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            excluded:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            input_tokens:
+              $ref: '#/components/schemas/TraceTokenCoverage'
+            observations:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            output_tokens:
+              $ref: '#/components/schemas/TraceTokenCoverage'
+            read_started_at:
+              description: API query start time, not a snapshot or ingestion watermark.
+              format: date-time
+              type: string
+            reasoning_tokens:
+              $ref: '#/components/schemas/TraceTokenCoverage'
+            schema_version:
+              enum:
+                - 1
+              type: number
+            scope:
+              enum:
+                - retained_trace
+              type: string
+            source:
+              enum:
+                - trace_derived
+              type: string
+            status:
+              enum:
+                - available
+              type: string
+            total_tokens:
+              $ref: '#/components/schemas/TraceTokenCoverage'
+            unknown:
+              maximum: 10000
+              minimum: 0
+              type: integer
+            unproven:
+              maximum: 10000
+              minimum: 0
+              type: integer
+          required:
+            - schema_version
+            - source
+            - scope
+            - read_started_at
+            - status
+            - observations
+            - excluded
+            - unproven
+            - unknown
+            - eligible
+            - ambiguous
+            - contributing
+            - input_tokens
+            - output_tokens
+            - cache_read_input_tokens
+            - cache_write_input_tokens
+            - reasoning_tokens
+            - total_tokens
+          type: object
   securitySchemes:
     basicAuth:
       scheme: basic
@@ -17981,6 +18456,147 @@ paths:
       summary: Append an atomic batch of terminal attempts
       tags:
         - external-evaluation-runs
+  /v1/external-evaluation-runs/{id}/export:
+    get:
+      description: Omit cursor for the manifest. Follow X-Glasshouse-Next-Cursor until absent. Limit defaults to 20 data records; the last trial includes export_end. Each prepared page is audited, including retries.
+      operationId: exportExternalRunPage
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            pattern: ^(?:[1-9]|1[0-9]|20)$
+            type: string
+        - in: query
+          name: cursor
+          required: false
+          schema:
+            maxLength: 320
+            pattern: ^[A-Za-z0-9_-]+$
+            type: string
+        - in: query
+          name: format
+          required: true
+          schema:
+            enum:
+              - external-export.v1
+            type: string
+        - in: query
+          name: projection
+          required: true
+          schema:
+            enum:
+              - comparison.v1
+            type: string
+        - in: query
+          name: history
+          required: true
+          schema:
+            enum:
+              - latest
+              - all
+            type: string
+        - description: 1–262144 UTF-8 bytes, including LFs and any trailer. Defaults to 262144.
+          in: query
+          name: byte_limit
+          required: false
+          schema:
+            description: 1–262144 UTF-8 bytes, including LFs and any trailer. Defaults to 262144.
+            pattern: ^[1-9][0-9]{0,5}$
+            type: string
+      responses:
+        '200':
+          content:
+            application/x-ndjson:
+              schema:
+                format: binary
+                type: string
+          description: Whole UTF-8 records, not a complete artifact until the trailer
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                enum:
+                  - no-store
+                type: string
+            Content-Disposition:
+              required: true
+              schema:
+                enum:
+                  - attachment; filename="external-evidence.jsonl"
+                type: string
+            X-Glasshouse-Export-Id:
+              required: true
+              schema:
+                pattern: ^[0-9a-f]{64}$
+                type: string
+            X-Glasshouse-Next-Cursor:
+              required: false
+              schema:
+                maxLength: 320
+                pattern: ^[A-Za-z0-9_-]+$
+                type: string
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid request, plan, score or cursor
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Origin verification failed
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project or evidence unavailable
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Run is not sealed
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: First record or final trial and trailer exceed the byte limit
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request failed
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Prepare one Admin-only JSONL page of a sealed client-reported run
+      tags:
+        - external-evaluation-runs
   /v1/external-evaluation-runs/{id}/seal:
     post:
       parameters:
@@ -23291,6 +23907,280 @@ paths:
       summary: Get an external score in an active Project
       tags:
         - scores
+  /v1/session-usage:
+    get:
+      description: Requires active Project product_read. Supply exactly these four parameters once each, without paging or other scope selectors. Inclusive millisecond start bounds may be equal or at most seven days apart. Full retained Trace topology can withhold matching reports. The 16 KiB summary is live, private and not a bill. Query strings can appear in browser and proxy logs.
+      parameters:
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            example: 550e8400-e29b-41d4-a716-446655440000
+            format: uuid
+            type: string
+        - description: Exact case-sensitive telemetry label. Encode a literal plus as %2B. Never supply credentials.
+          in: query
+          name: filter[session_id]
+          required: true
+          schema:
+            description: Exact case-sensitive telemetry label. Encode a literal plus as %2B. Never supply credentials.
+            example: batch+A
+            maxLength: 128
+            minLength: 1
+            pattern: ^[a-zA-Z0-9_.:@/+-]{1,128}$
+            type: string
+        - description: Inclusive Observation start in UTC (1970–2299). ISO Z or space-separated UTC, zero to three fractional digits.
+          in: query
+          name: filter[time.from]
+          required: true
+          schema:
+            description: Inclusive Observation start in UTC (1970–2299). ISO Z or space-separated UTC, zero to three fractional digits.
+            example: '2026-02-01T00:00:00Z'
+            pattern: ^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z| \d\d:\d\d:\d\d(?:\.\d{1,3})?)$
+            type: string
+        - description: Inclusive Observation start in UTC (1970–2299). ISO Z or space-separated UTC, zero to three fractional digits.
+          in: query
+          name: filter[time.to]
+          required: true
+          schema:
+            description: Inclusive Observation start in UTC (1970–2299). ISO Z or space-separated UTC, zero to three fractional digits.
+            example: '2026-02-01T01:00:00Z'
+            pattern: ^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z| \d\d:\d\d:\d\d(?:\.\d{1,3})?)$
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              example:
+                ambiguous: 0
+                attribution_policy_version: 1
+                cache_read_input_tokens:
+                  absent: 1
+                  ambiguous: 0
+                  conflict: 0
+                  contributing: 0
+                  duplicate: 0
+                  eligible: 1
+                  invalid: 0
+                  reported_sum: null
+                cache_write_input_tokens:
+                  absent: 1
+                  ambiguous: 0
+                  conflict: 0
+                  contributing: 0
+                  duplicate: 0
+                  eligible: 1
+                  invalid: 0
+                  reported_sum: null
+                contributing: 1
+                eligible: 1
+                excluded: 0
+                input_tokens:
+                  absent: 0
+                  ambiguous: 0
+                  conflict: 0
+                  contributing: 1
+                  duplicate: 0
+                  eligible: 1
+                  invalid: 0
+                  reported_sum: '0'
+                observations: 1
+                output_tokens:
+                  absent: 1
+                  ambiguous: 0
+                  conflict: 0
+                  contributing: 0
+                  duplicate: 0
+                  eligible: 1
+                  invalid: 0
+                  reported_sum: null
+                read_started_at: '2026-02-01T01:01:00.000Z'
+                reasoning_tokens:
+                  absent: 1
+                  ambiguous: 0
+                  conflict: 0
+                  contributing: 0
+                  duplicate: 0
+                  eligible: 1
+                  invalid: 0
+                  reported_sum: null
+                schema_version: 1
+                scope: retained_session_window
+                source: trace_derived
+                status: available
+                total_tokens:
+                  absent: 1
+                  ambiguous: 0
+                  conflict: 0
+                  contributing: 0
+                  duplicate: 0
+                  eligible: 1
+                  invalid: 0
+                  reported_sum: null
+                unknown: 0
+                unproven: 0
+              schema:
+                $ref: '#/components/schemas/SessionUsage'
+          description: Completed scan
+        '400':
+          content:
+            application/json:
+              example:
+                code: BAD_REQUEST
+                message: Request validation failed
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Request validation failed
+        '401':
+          content:
+            application/json:
+              example:
+                code: UNAUTHORIZED
+                message: Authentication required
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Authentication required
+        '404':
+          content:
+            application/json:
+              example:
+                code: NOT_FOUND
+                message: Project is not available
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Project is not available
+        '413':
+          content:
+            application/json:
+              example:
+                code: PAYLOAD_TOO_LARGE
+                details:
+                  reason: budget_exceeded
+                  status: unavailable
+                message: Session usage budget exceeded; narrow the time window
+              schema:
+                additionalProperties: false
+                properties:
+                  code:
+                    enum:
+                      - PAYLOAD_TOO_LARGE
+                    type: string
+                  details:
+                    additionalProperties: false
+                    properties:
+                      reason:
+                        enum:
+                          - budget_exceeded
+                        type: string
+                      status:
+                        enum:
+                          - unavailable
+                        type: string
+                    required:
+                      - status
+                      - reason
+                    type: object
+                  message:
+                    type: string
+                required:
+                  - code
+                  - message
+                  - details
+                type: object
+          description: Session usage budget exceeded; narrow the time window
+        '500':
+          content:
+            application/json:
+              example:
+                code: INTERNAL
+                message: Session usage read failed
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Session usage read failed
+        '503':
+          content:
+            application/json:
+              example:
+                code: SERVICE_UNAVAILABLE
+                details:
+                  reason: resource_exhausted
+                  status: unavailable
+                message: Session usage temporarily unavailable
+              schema:
+                additionalProperties: false
+                properties:
+                  code:
+                    enum:
+                      - SERVICE_UNAVAILABLE
+                    type: string
+                  details:
+                    additionalProperties: false
+                    properties:
+                      reason:
+                        enum:
+                          - resource_exhausted
+                        type: string
+                      status:
+                        enum:
+                          - unavailable
+                        type: string
+                    required:
+                      - status
+                      - reason
+                    type: object
+                  message:
+                    type: string
+                required:
+                  - code
+                  - message
+                  - details
+                type: object
+          description: Session usage temporarily unavailable
+        '504':
+          content:
+            application/json:
+              example:
+                code: GATEWAY_TIMEOUT
+                details:
+                  reason: deadline_exceeded
+                  status: unavailable
+                message: Session usage deadline exceeded
+              schema:
+                additionalProperties: false
+                properties:
+                  code:
+                    enum:
+                      - GATEWAY_TIMEOUT
+                    type: string
+                  details:
+                    additionalProperties: false
+                    properties:
+                      reason:
+                        enum:
+                          - deadline_exceeded
+                        type: string
+                      status:
+                        enum:
+                          - unavailable
+                        type: string
+                    required:
+                      - status
+                      - reason
+                    type: object
+                  message:
+                    type: string
+                required:
+                  - code
+                  - message
+                  - details
+                type: object
+          description: Session usage deadline exceeded
+      security:
+        - sessionCookie: []
+        - basicAuth: []
+      summary: Read reported tokens for one retained session window
+      tags:
+        - traces
   /v1/traces:
     get:
       description: 'One logical trace per Project and trace ID ordered by start_time DESC, trace_id DESC. Root metadata and complete bounds; name/status/duration filter the logical row. Time and env alone filter that row, with discovery they apply to the matching observation. Raw UTF-8 JSON capped at 256 KiB; response_truncated and next_cursor preserve continuation. Input/output excerpts: 200 Unicode code points. Session, agent_version, resource.* and attr.* filters require both inclusive UTC observation start bounds at most 7 days apart. At most 6 exact labels including env, case-sensitive strings, no duplicate or unknown parameters. All labels must match the same canonical observation. Normalized session, environment and version prefer the span over its resource; explicit resource/span keys never fall back. Observations without discovery labels are excluded. Discovery is live, not a snapshot: totals may change; restart and deduplicate after late data. Cursors bind scope and filters. ClickHouse limits per discovery query: 10,000 candidate trace IDs per set, 500,000 rows read, 256 MiB read, 10 seconds. On 413 narrow the window or add selective labels.'
@@ -23708,14 +24598,17 @@ paths:
                     type: string
                   observations:
                     items:
-                      $ref: '#/components/schemas/Observation'
+                      $ref: '#/components/schemas/DetailObservation'
                     type: array
                   response_truncated:
                     type: boolean
                   trace:
                     $ref: '#/components/schemas/Trace'
+                  trace_usage:
+                    $ref: '#/components/schemas/TraceUsage'
                 required:
                   - trace
+                  - trace_usage
                   - observations
                 type: object
           description: OK

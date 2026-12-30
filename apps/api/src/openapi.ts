@@ -115,6 +115,7 @@ import {
 	listObservations,
 	handleListObservations,
 } from "./routes/traces.js";
+import { getSessionUsage, handleSessionUsage } from "./routes/session-usage.js";
 import {
 	streamTraceEvents,
 	handleStreamTraceEvents,
@@ -506,6 +507,7 @@ register(getTrace, handleGetTrace);
 register(listObservations, handleListObservations);
 register(streamObservationEvents, handleStreamObservationEvents);
 register(streamTraceDetailEvents, handleStreamTraceDetailEvents);
+register(getSessionUsage, handleSessionUsage);
 
 register(getOrganizationUsageRoute, handleOrganizationUsage);
 register(getMe, handleGetMe);

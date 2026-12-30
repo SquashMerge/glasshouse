@@ -4,7 +4,9 @@ import { openapiApp } from "./openapi.js";
 import { handleHealth } from "./routes/health.js";
 import {
 	authenticationMiddleware,
+	isExternalExportPath,
 	PUBLIC_API_ROUTES,
+	trustedRequestOrigin,
 } from "./middleware/auth.js";
 import { securityHeaders } from "./middleware/security-headers.js";
 import { releaseWeb } from "./middleware/release-web.js";
@@ -90,6 +92,7 @@ function projectOperationForRequest(
 	path: string,
 	method: string,
 ): ProjectOperation {
+	if (method === "GET" && isExternalExportPath(path)) return "destructive";
 	if (
 		method === "POST" &&
 		(path === "/v1/external-evaluation-runs/compare" ||
@@ -249,6 +252,10 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 		dependencies.webDirectory ?? process.env.GLASSHOUSE_WEB_DIST;
 	if (webDirectory) apiApp.use(releaseWeb(webDirectory));
 	apiApp.use(securityHeaders());
+	apiApp.use("/v1/session-usage", async (c, next) => {
+		await next();
+		c.header("Cache-Control", "private, no-store");
+	});
 	apiApp.use(AGENT_INTROSPECTION_PATH, async (c, next) => {
 		c.header("Cache-Control", "no-store");
 		await next();
@@ -258,6 +265,7 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 	const scoreBodyLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 4096));
 	const externalBodyLimit = bodySizeLimit(Math.min(MAX_BODY_BYTES, 1_048_576));
 	apiApp.use((c, next) => {
+		if (isExternalExportPath(c.req.path)) c.header("Cache-Control", "no-store");
 		if (c.req.path === "/v1/scores") return scoreBodyLimit(c, next);
 		if (isExternalEvidence(c.req.path)) return externalBodyLimit(c, next);
 		return defaultBodyLimit(c, next);
@@ -291,6 +299,24 @@ export function createApiApp(dependencies: Partial<ApiDependencies> = {}) {
 	);
 	apiApp.use("/v1/*", async (c, next) => {
 		try {
+			if (isExternalExportPath(c.req.path)) {
+				// Hono dispatches HEAD through GET handlers unless stopped here.
+				if (c.req.method !== "GET") {
+					c.header("Allow", "GET");
+					return c.json(
+						{ code: "BAD_REQUEST", message: "Method not allowed" },
+						405,
+					);
+				}
+				if (!trustedRequestOrigin(c))
+					return c.json(
+						{
+							code: "FORBIDDEN",
+							message: "Request origin verification failed",
+						},
+						403,
+					);
+			}
 			if (
 				c.req.path === "/v1/me" ||
 				c.req.path.startsWith("/v1/auth/") ||

@@ -233,6 +233,7 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:3000/v1/external-evaluation-runs/compare | [Read-only POST](docs/external-evaluation-results.md#compare-sealed-arms): compare a sealed baseline arm with up to four candidates in the same Project |
 | http://localhost:3000/v1/external-evaluation-runs/history | [Read-only POST](docs/external-evaluation-results.md#read-advisory-history): browse retained seals against an explicit baseline |
 | http://localhost:3000/v1/external-evaluation-runs/revision-status | [Read-only POST](docs/external-evaluation-results.md#check-recording-status-for-an-exact-build): latest started declaration, not a test verdict |
+| `GET /v1/external-evaluation-runs/{id}/export` | [Admin-only JSONL pages](docs/external-evaluation-results.md#export-a-sealed-run) of one sealed, client-reported run; each prepared page is audited |
 | http://localhost:3000/reference | Scalar UI for the typed OpenAPI contract (auth-gated) |
 | http://localhost:3000/health | Backend health check (public; no auth) |
 | http://localhost:3000/openapi.json | OpenAPI 3.1 JSON document (auth-gated) |
@@ -391,6 +392,14 @@ The receiver supports OTLP/HTTP JSON and protobuf, plus an optional OTLP/gRPC li
 Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace and report `correctness` for the answer and `compliant` for the refund-policy Observation. Expand **External scores** beside **Trace** for the whole answer. Select the marked refund-policy row in **Waterfall** or **Tree** to see just that step’s results below the inspector’s details. **All external scores** opens both scopes together.
 
 `POST /v1/scores` requires a product writer and a stable `Idempotency-Key`, not an ingest-only token. External scores describe what your evaluator reported. They are separate from human Feedback and trial measurements in an external run, and do not change managed Evaluation Run gates.
+
+### Inspect reported tokens (preview)
+
+In **Observability → Traces**, select a Project and open a Trace. **Token usage** checks the whole retained Trace, even if only the first page is visible. Select a step and open **Usage and retained text** to see that Observation’s reported tokens and their sources. Where measured, the UTF-8 byte counts show input and output text after redaction, before and after retention clipping. A short excerpt alone doesn’t tell you whether ingestion clipped the text.
+
+For a comparison across Traces, open **Session usage** on the Traces tab. Enter an exact telemetry session ID and two inclusive UTC bounds, at most seven days apart, then choose **Read usage**. This covers matching retained Observation starts, not necessarily the whole conversation.
+
+These [on-demand reads](docs/03-otel-ingest.md#after-sending--where-do-traces-go) summarize operational token reports within the selected Project. A reported zero is a measurement; missing reports and unavailable reads are not. Check coverage before comparing results. The preview does not infer missing totals, calculate costs or provide billing data. **Refs #94 (partial)** — producer validation and cost evidence remain open.
 
 ### Client code generation
 

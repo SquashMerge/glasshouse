@@ -7,6 +7,7 @@ import {
 } from "../../src/routes/otlp.js";
 
 const tenant = {
+	actorId: "11111111-1111-4111-8111-111111111111",
 	organizationId: "22222222-2222-4222-8222-222222222222",
 	projectId: "33333333-3333-4333-8333-333333333333",
 };
@@ -130,6 +131,45 @@ function capture(overrides: Partial<OtlpIngestDependencies> = {}) {
 	});
 	return { handler, tokens, rows };
 }
+
+test("a removed competitor changes only session evidence, not rank or publication", async () => {
+	const observations: unknown[] = [];
+	const observationTokens: string[] = [];
+	const events: unknown[] = [];
+	const { handler, tokens, rows } = capture({
+		approvedRedaction: async () => ({ mode: "none", keys: ["session_id"] }),
+		insertObservations: async (_client, values, token) => {
+			observations.push(values[0]);
+			observationTokens.push(token);
+		},
+		publishSync: (event, data) => events.push({ event, data }),
+	});
+	const body = payload();
+	const attrs = body.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.attributes;
+	attrs.push({ key: "session.id", value: { stringValue: "A" } });
+	expect((await handler(request(JSON.stringify(body)), tenant)).status).toBe(
+		200,
+	);
+	attrs.push({ key: "session_id", value: { stringValue: "removed-B" } });
+	expect((await handler(request(JSON.stringify(body)), tenant)).status).toBe(
+		200,
+	);
+	expect(rows).toHaveLength(2);
+	expect(rows[0]).toEqual(rows[1]);
+	expect(observations).toHaveLength(2);
+	expect(observations[0]).toMatchObject({ sessionAttribution: "span_dot" });
+	expect(observations[1]).toEqual({
+		...(observations[0] as object),
+		sessionAttribution: "unattributed",
+	});
+	expect(new Set(tokens).size).toBe(2);
+	expect(new Set(observationTokens).size).toBe(2);
+	expect(events).toHaveLength(4);
+	expect(events.slice(0, 2)).toEqual(events.slice(2));
+	expect(JSON.stringify({ events, rows, observations })).not.toContain(
+		"removed-B",
+	);
+});
 
 for (const encoding of ["json", "protobuf"] as const) {
 	test(`${encoding} retry keeps both tokens after trace commit, observation timeout, and policy change`, async () => {

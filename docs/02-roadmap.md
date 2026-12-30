@@ -51,7 +51,7 @@ that give an agent version meaning.
 | Capability | Status | Evidence / remaining boundary |
 |---|---|---|
 | Platform foundation and typed API | Shipped | PostgreSQL, ClickHouse, Valkey, Hono, React dashboard, generated OpenAPI clients, migrations, and CI quality gates. |
-| OTLP ingestion and trace viewer | Shipped | Logical Project-scoped traces across exports (#92), distinct observations, live updates, and [bounded exact discovery](03-otel-ingest.md#logical-traces-and-exact-discovery) for traces and observations. Log/metric discovery parity (#93), external report links and collection (T1), and cross-span cost/usage rollups (#94) remain separate. |
+| OTLP ingestion and trace viewer | Shipped | Logical Project-scoped traces across exports (#92), distinct observations, live updates, and [bounded exact discovery](03-otel-ingest.md#logical-traces-and-exact-discovery) for traces and observations. Log/metric discovery parity (#93) and external report links and collection (T1) remain separate. |
 | Prompt management and optimization | Shipped | Immutable prompt versions, labels/provenance, guarded GEPA workflows, review-required outcomes, and lifecycle/SSE coverage. |
 | Dataset lifecycle and Evaluation identity/Definition Version foundation | Shipped | Project-scoped Dataset lifecycle/versioning; stable Evaluation identity; ETag-protected definition drafts; immutable Definition Version publication/inspection; and archive/restore/tombstone lifecycle routes. |
 | Configured-LLM Experiment execution and feedback first pass | Shipped | Experiment execution/results, benchmark runs, cancellation/recovery, and human-review workflow. Historical Experiments remain `legacy_ad_hoc` records; current Experiment and benchmark starts require immutable Evaluation Run admission, which resolves typed Definition Versions and sampled snapshots before execution. |
@@ -62,6 +62,15 @@ Shipped does **not** mean finished. P2 Dataset lifecycle and P3 Evaluation Run
 admission, execution, evidence, comparison, and gates are shipped. P4 #166a is
 strict client-reported introspection contract groundwork only; it does not ship
 Agent execution, Agno, an SDK, or the deferred #50 Agent Registry.
+
+## Observability preview (not shipped)
+
+**Refs #94 (partial).** Within one authorized Project, the preview shows measured
+post-redaction input and output byte counts before and after retention clipping.
+It summarizes reported tokens for a retained Trace or an exact telemetry session
+ID and time window. These are operational measurements: missing reports are not
+zero, and missing totals are not inferred. Producer validation and cost evidence
+remain open. The preview does not calculate charges or provide billing data.
 
 ## Target P2/P3 product definition (remaining work)
 
@@ -268,8 +277,9 @@ shipped. Schedules remain future work.
 
 Separately, the [external results API](external-evaluation-results.md#compare-sealed-arms)
 records client-reported trials and compares sealed arms with explicit coverage,
-compatibility and drill-down evidence. It does not run or verify a runner,
-grant gate authority or provide a reproducible export.
+compatibility and drill-down evidence. Admins can retrieve [bounded JSONL pages](external-evaluation-results.md#export-a-sealed-run)
+of one sealed report. This does not run or verify a runner, grant gate authority
+or establish independent client parity with the comparison results.
 
 **Goal:** complete the transition from one-off Experiments into reliable,
 reusable Evaluation Definitions and Runs while continuing to use the current

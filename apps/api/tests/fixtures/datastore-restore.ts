@@ -7,6 +7,7 @@ import { migrate } from "../../src/db/migrate";
 import { metricIdentityKey } from "../../src/db/metric-identity";
 import { pgPool } from "../../src/db/postgres";
 import { externalEvidence } from "../../src/db/external-evaluation-runs";
+import { prepareExternalExportPage } from "../../src/db/external-export";
 
 // Only invoked explicitly by the disposable CI restore projects, never a unit test.
 assert.equal(process.env.BACKUP_RESTORE_APPLICATION_FIXTURE, "1");
@@ -20,6 +21,11 @@ const reporter = {
 	organizationId,
 	actorId: "43000000-0000-4000-8000-000000000006",
 	actor: "evidence-fixture",
+};
+const exporter = {
+	organizationId,
+	actorId: "43000000-0000-4000-8000-000000000007",
+	actor: "export-fixture",
 };
 const trial = { arm: "control", item_key: "case-1", trial_index: 0 };
 const reference = { trace_id: traceId, observation_id: "4300000000000004" };
@@ -126,6 +132,23 @@ try {
 			id: receipt.run.id,
 			mode: "complete",
 		});
+		await pgPool().query("INSERT INTO actors(id) VALUES($1)", [
+			exporter.actorId,
+		]);
+		await pgPool().query(
+			"INSERT INTO actor_identities(organization_id,actor_id,provider_namespace,canonical_subject) VALUES($1,$2,'basic:v1',$3)",
+			[organizationId, exporter.actorId, exporter.actor],
+		);
+		await pgPool().query(
+			"INSERT INTO organization_actor_roles(organization_id,actor_id,role) VALUES($1,$2,'admin')",
+			[organizationId, exporter.actorId],
+		);
+		await prepareExternalExportPage(
+			pgPool(),
+			exporter,
+			{ project_id: projectId, run_id: receipt.run.id, history: "all" },
+			{ cursor: null, limit: 1 },
+		);
 		await ch().insert({
 			table: "traces",
 			format: "JSONEachRow",
@@ -187,6 +210,11 @@ try {
 		assert.ok("items" in external && external.items.length === 1);
 		const run = external.items[0]!;
 		assert.ok("id" in run && run.state === "sealed_complete");
+		const prepared = await pgPool().query(
+			"SELECT actor_id FROM external_export_page_audit_events WHERE organization_id=$1 AND project_id=$2 AND run_id=$3",
+			[organizationId, projectId, run.id],
+		);
+		assert.deepEqual(prepared.rows, [{ actor_id: exporter.actorId }]);
 		const page = await evidence({ kind: "trials", id: run.id });
 		assert.ok("items" in page && page.items.length === 1);
 		const cell = page.items[0]!;

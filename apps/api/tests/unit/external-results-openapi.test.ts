@@ -65,7 +65,14 @@ async function document() {
 					responses: Record<number, JsonBody>;
 				};
 			}
-		>;
+		> & {
+			"/v1/external-evaluation-runs/{id}/export": {
+				get: {
+					parameters: { name: string; required: boolean }[];
+					responses: Record<number, { headers: object; content: object }>;
+				};
+			};
+		};
 	}>;
 }
 
@@ -466,6 +473,7 @@ test("external OpenAPI strictly accepts real manifest, attempt, receipt and null
 		"413",
 		"500",
 	]);
+	expect(methods).toHaveLength(10);
 	const root = "/v1/external-evaluation-runs";
 	expect(
 		external
@@ -478,6 +486,7 @@ test("external OpenAPI strictly accepts real manifest, attempt, receipt and null
 	).toEqual([
 		"get ",
 		"get /{id}",
+		"get /{id}/export",
 		"get /{id}/trials",
 		"post ",
 		"post /compare",
@@ -493,4 +502,33 @@ test("external OpenAPI strictly accepts real manifest, attempt, receipt and null
 				: { sessionCookie: [] },
 			{ basicAuth: [] },
 		]);
+});
+
+test("external export registers only a scoped GET with binary NDJSON and explicit response headers", async () => {
+	const path = (await document()).paths[
+		"/v1/external-evaluation-runs/{id}/export"
+	];
+	expect(Object.keys(path)).toEqual(["get"]);
+	const { parameters, responses } = path.get;
+	expect(
+		parameters
+			.filter((p) => p.required)
+			.map((p) => p.name)
+			.sort(),
+	).toEqual(["format", "history", "id", "project_id", "projection"]);
+	expect(
+		parameters
+			.filter((p) => !p.required)
+			.map((p) => p.name)
+			.sort(),
+	).toEqual(["byte_limit", "cursor", "limit"]);
+	expect(responses[200]!.content).toEqual({
+		"application/x-ndjson": { schema: { type: "string", format: "binary" } },
+	});
+	expect(responses[200]!.headers).toMatchObject({
+		"Content-Disposition": { required: true },
+		"Cache-Control": { required: true },
+		"X-Glasshouse-Export-Id": { required: true },
+		"X-Glasshouse-Next-Cursor": { required: false },
+	});
 });
