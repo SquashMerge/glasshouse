@@ -169,7 +169,8 @@ export function OverviewResults({
 												<Button
 													type="button"
 													variant="link"
-													className="min-h-11 gap-1 px-1.5 text-xs hover:bg-muted @min-[52rem]:px-2"
+													size={null}
+													className="min-h-11 min-w-11 gap-1 px-1.5 text-xs hover:bg-muted @min-[52rem]:px-2"
 													aria-label={`View details for ${row.metric}`}
 													onClick={() => open(row.metric)}
 												>

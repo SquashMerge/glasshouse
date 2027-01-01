@@ -10,12 +10,13 @@ import {
 	loginAndSelectE2eProject,
 } from "./project-fixture";
 
+const longMetric = "observability-latency";
 const definitions = [
 	{ name: "pass-rate", type: "boolean" },
 	{ name: "cost", type: "numeric", unit: "USD" },
 	{ name: "wall-time", type: "numeric", unit: "s" },
 	{ name: "tool-calls", type: "numeric", unit: "calls" },
-	{ name: "tokens", type: "numeric", unit: "tokens" },
+	{ name: longMetric, type: "numeric", unit: "ms" },
 	{
 		name: "queue",
 		type: "categorical",
@@ -114,7 +115,7 @@ async function seed(request: APIRequestContext, project: string) {
 				attempt_index: 0,
 				outcome: "measured",
 				scores: definitions.flatMap(({ name, type, unit }, j) =>
-					name === "tokens" && !isControl && i === 0
+					name === longMetric && !isControl && i === 0
 						? []
 						: [{ name, type, unit, value: values[j] }],
 				),
@@ -216,8 +217,8 @@ test("compares all declared metrics and drills into the paired cost result", asy
 	);
 	await expect(cost).toContainText("5 improved · 1 regressed");
 	await expect(row("pass-rate")).toContainText("+16.667 percentage points");
-	await expect(row("tokens")).toContainText("Omitted scores");
-	await expect(row("tokens")).not.toContainText("regressed");
+	await expect(row(longMetric)).toContainText("Omitted scores");
+	await expect(row(longMetric)).not.toContainText("regressed");
 	await expect(row("queue")).toContainText("Unordered metric");
 	expect(queries.map(({ view, metric }) => ({ view, metric }))).toEqual([
 		{ view: "overview", metric: undefined },
@@ -272,7 +273,37 @@ test("compares all declared metrics and drills into the paired cost result", asy
 			.toBeLessThanOrEqual(2);
 		if (width <= 375) {
 			expect.soft(action!.height).toBeGreaterThanOrEqual(44);
+			expect.soft(action!.width).toBeGreaterThanOrEqual(44);
 			phoneActionWidths.push(action.width);
+			const inlinePadding = await button("View details for cost").evaluate(
+				(el) => {
+					const style = getComputedStyle(el);
+					return (
+						Number.parseFloat(style.paddingInlineStart) +
+						Number.parseFloat(style.paddingInlineEnd)
+					);
+				},
+			);
+			expect
+				.soft(
+					inlinePadding,
+					`phone action padding leaves room for the label at ${width}px`,
+				)
+				.toBeLessThanOrEqual(16);
+		}
+		if (width === 345 || width === 346) {
+			const wordLines = await row(longMetric)
+				.getByText(longMetric, { exact: true })
+				.evaluate((el) => {
+					const text = el.firstChild!;
+					const range = document.createRange();
+					range.setStart(text, 0);
+					range.setEnd(text, text.textContent!.indexOf("-"));
+					return range.getClientRects().length;
+				});
+			expect
+				.soft(wordLines, `long label breaks at the hyphen at ${width}px`)
+				.toBe(1);
 		}
 		if (width === 1106 && process.env.E2E_CAPTURE_EXTERNAL_COMPARE === "1") {
 			await page.setViewportSize({ width, height: 1240 });
