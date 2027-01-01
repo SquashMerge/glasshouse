@@ -1,11 +1,15 @@
 # Glasshouse
 
-**Glasshouse by SquashMerge** is a source-available observability and evaluation product for agentic applications. “Glasshouse” is the name of the Licensed Work in the repository-root [Business Source License 1.1](LICENSE); it refers to this software. The shipped foundation provides project-scoped OTLP observability, immutable prompt and Dataset versions, configured-LLM Evaluation Runs with bounded evidence/comparison/release gates, feedback review, and governance. A strict `client_reported` Agent Introspection Report contract is shipped as P4 groundwork; versioned Agent manifests, real-agent execution, Agno/SDK integrations, and Agent Registry workflows remain future work. Drift detection remains planned P5 behavior.
+**Glasshouse by SquashMerge** is a source-available observability and evaluation platform for agentic applications. Inspect what happened in production, turn evidence into regression cases, and measure a change before rolling it out.
 
-> Glasshouse is designed to make agent behavior visible, inspectable, and testable.
+[Run from source](#quick-start) · [Self-host in production](docs/self-hosted-production.md) · [Product roadmap](docs/02-roadmap.md)
 
-- **Evaluations → Managed** runs a pinned Evaluation against a Dataset version.
-- **Evaluations → External → Compare** compares a sealed baseline arm with one to four candidates in the active Project. Check coverage and compatibility before reading a delta, then inspect individual trials, attempts and available traces. These are [client-reported results](docs/external-evaluation-results.md), not a release verdict.
+## What you can do today
+
+- **Observe.** Send [OTLP traces, logs and metrics](docs/03-otel-ingest.md) to an authorized Project. Explore logical traces, their observation trees and live updates, or find traces and observations with [bounded, exact filters](docs/03-otel-ingest.md#logical-traces-and-exact-discovery). Inspect [reported tokens and retained text](#inspect-reported-tokens-preview) without treating them as billing data.
+- **Curate and evaluate.** Review trace evidence and human feedback, publish immutable [Dataset versions](docs/05-unified-dataset-workflow.md), and run a configured LLM against pinned definitions in **Evaluations → Managed**. Review [run evidence and comparisons](docs/evaluation-run-evidence.md) and use [Admin-approved release/CI gates](docs/evaluation-gates.md) for pinned runs.
+- **Bring your own evaluator.** Use the [Scores API](docs/api-scores.md) to attach a typed result to an existing Trace or Observation. Use the separate [external results API](docs/external-evaluation-results.md) for trial plans, attempts and immutable seals, with or without telemetry. In **Evaluations → External**, inspect trials, compare one baseline with up to four candidates for a selected metric, browse sealed history or check an exact build's recording status. Admins can [export sealed evidence as JSONL](docs/external-evaluation-results.md#export-a-sealed-run). These reports are advisory, not verified execution or release approval.
+- **Improve and govern.** Manage immutable prompt versions, run [guarded system-prompt optimization](#gepa-prompt-optimization-and-llm-providers), and use [Project governance](docs/09-governance-runbook.md) for redaction, retention and audit. Local accounts use organization-wide Admin, User and Read-only roles; [backup and isolated restore](docs/backup-restore.md) support self-hosted operation.
 
 **Local dev stack:** PostgreSQL 18.6 + ClickHouse 26.10.2.103 + [Valkey 9.1.3](https://valkey.io) (open-source Redis fork) + Hono + React dashboard, behind `make dev`.
 
@@ -16,9 +20,9 @@ all five metric kinds, exact timestamps/integers, authenticated point readback a
 opt-in governed retention. See [metrics ingestion and limits](docs/otlp-metrics.md)
 and the authenticated **Metrics** page.
 
-For the separate self-hosted production path, use [`docs/self-hosted-production.md`](docs/self-hosted-production.md) and `infra/compose.production.yaml`. The other Compose files and `make dev` are development-only.
+For the separate self-hosted production path, use [`docs/self-hosted-production.md`](docs/self-hosted-production.md) and `infra/compose.production.yaml`. The source development Compose files (`infra/compose.yaml`, `infra/compose.deps.yaml`) and `make dev` are not production deployments.
 
-The Compose files use Glasshouse logical volume keys while keeping the established physical data-volume IDs for PostgreSQL, ClickHouse, and Valkey, so this branding change does not orphan existing stores.
+The development Compose files preserve the established physical data-volume IDs for PostgreSQL, ClickHouse and Valkey. Do not delete them to fix a startup or upgrade problem.
 
 ### Container log rotation
 
@@ -26,61 +30,13 @@ Both local Compose modes use Docker's `local` logging driver with conservative p
 
 External drivers generally send logs elsewhere and may ignore or reject these local rotation options; their backend controls retention and disk usage. Export or forward logs to the operator's logging system before local rotation removes older files. For a one-time full-stack capture, run `docker compose --project-directory . --env-file infra/.env -f infra/compose.yaml logs --no-color > glasshouse-logs.txt` from the repository root; when using `make deps-up`, use `-f infra/compose.deps.yaml` instead. Protect and transfer the resulting file according to your organization’s log-handling policy. This change only configures Docker's logging metadata and does not add credentials, authorization headers, or application payloads to logs.
 
-## Why it exists
-
-AI teams in 2026 are building agents that are mostly glue code. A typical production agent looks like this:
-
-```
-User message
-    ↓
-[ Routing layer: premium tier → claude-opus; else → gpt-4o-mini ]
-    ↓
-[ Prompt template v7 (system + 5KB of conditional context) ]
-    ↓
-[ Tool call: search_db with RLS, returns 10 results ]
-    ↓
-[ Re-ranker with custom scoring ]
-    ↓
-[ Synthesizer (different model, different prompt) ]
-    ↓
-[ Output guardrail: PII redaction + length cap + refusal rules ]
-    ↓
-[ Send via email API ]
-```
-
-The LLM call is maybe 30% of the actual behavior. The other 70% is routing, tools, prompts, guardrails, and business logic — all of which change independently and can regress independently.
+## Try a workflow
 
 Run a configured evaluation in Glasshouse, or use the [Scores API](docs/api-scores.md) to submit external scores from your own evaluator. Each score attaches a numeric, boolean, or categorical result to a trace or one observation. You don’t need a Glasshouse-managed run, Dataset, SDK, or model provider. To report a run with planned trials and attempts, use the separate [external results API](docs/external-evaluation-results.md). Trace links are optional there.
 
 Try the [synthetic loopback example](docs/external-evaluation-results.md#report-a-synthetic-result-on-loopback) in a disposable Project. In **Evaluations → External → Compare**, select the same `atlas-v1` run for both sides, `control` as baseline, `variant` as candidate and `exact` as metric. Choose **Compare** and follow `basic` → `case-1` → trial 0. The baseline measured `false`; the candidate is missing. The partial seal does not support a headline.
 
-## Planned P4/P5 agent-platform vision (not current behavior)
-
-1. **P4: add one carefully selected target integration** — a narrow SDK path or generic HTTP target, with the Agent/Manifest contract already established
-2. **P4: capture the manifest** — prompts, models, tools, knowledge, storage, routing rules, guardrails, and dependencies as a versioned artifact
-3. **P5: integrate pinned evaluations with automation** — programmatic and dashboard runs first; CI/GitHub integration only after protected Evaluation definitions exist
-4. **P5: add evidence-based drift detection** — compare trace evidence to resolved manifests; atomic promotion/rollback remains a later P6 decision
-
-## What makes it different
-
-| | Langfuse | Braintrust | LangSmith | Maxim | Helicone | **Glasshouse roadmap phase** |
-|---|---|---|---|---|---|---|
-| Narrow real-agent target execution | ⚠ | ⚠ | ✅ | ✅ | ❌ | P4 |
-| Agent as typed first-class entity | ❌ | ❌ | ⚠ | ❌ | ❌ | P4 |
-| Manifest version binding on eval runs | ❌ | ❌ | ❌ | ❌ | ❌ | P4 |
-| Multi-tenant Agent registry | ❌ | ⚠ | ⚠ | ⚠ | ❌ | P4 |
-| Drift detection (trace vs manifest) | ❌ | ❌ | ❌ | ❌ | ❌ | P5 |
-| Atomic manifest rollback | ❌ | ❌ | ❌ | ❌ | ❌ | P6 |
-| Incremental framework integrations | ⚠ | ⚠ | ❌ | ⚠ | ⚠ | P5 |
-| Packaging and release polish | ⚠ | ❌ | ❌ | ❌ | ⚠ | P6 |
-
-**The planned roadmap pillars:**
-1. **P4:** narrow real-agent execution and manifest version binding
-2. **P4:** a multi-tenant Agent Registry with versions and history
-3. **P5:** incremental framework integrations and protected CI integration
-4. **P5:** drift detection using the resolved manifest as an evidence boundary
-
-Atomic manifest rollback is deferred to P6, after the access, Dataset, Evaluation, Agent, and promotion contracts have proven safe.
+See the [roadmap](docs/02-roadmap.md) for release work, evaluation and investigation follow-ups, and deferred capabilities. Glasshouse does not yet ship a first-party MCP server, an Investigations inbox, an Agent Registry, or execution of your deployed agent. The [client-reported introspection contract](docs/agent-introspection-contract.md) is not agent execution.
 
 ## License
 
@@ -90,11 +46,14 @@ For commercial licensing inquiries, contact [support@squashmerge.ai](mailto:supp
 
 ## GitHub Releases
 
-Release assets support Linux amd64 and Docker Compose v2. Download the compressed image
-archive, Compose bundle, and `SHA256SUMS` from a trusted GitHub Release. Verify
+The release workflow builds an application image for **Linux amd64** and a
+Docker Compose v2 bundle. If no versioned [GitHub Release](https://github.com/SquashMerge/glasshouse/releases)
+is available, use the source instructions below. When installing a published
+release, download the compressed image archive, Compose bundle, and `SHA256SUMS`. Verify
 `sha256sum -c SHA256SUMS` and stop if verification fails. Run
 `docker load --input glasshouse-image.tar.gz` and unpack
-`glasshouse-compose.tar.gz`; follow its README to configure secrets, HTTPS, and
+`glasshouse-compose.tar.gz`; follow the README included in that bundle (see the
+[source template](deploy/release/README.md)) to configure secrets, HTTPS, and
 start the stack. The bundle does not pull the application image from a registry.
 The checksums detect corruption, not malicious release authors.
 PostgreSQL, ClickHouse, and Valkey remain separate services with persistent data.
@@ -117,10 +76,60 @@ test; they cannot create a release.
 
 ## Quick Start
 
-### Prerequisites
+### Docker-only development
 
-- Docker (with Compose v2.13+ for `depends_on condition: service_healthy`)
-- GNU Make (all documented local workflows use `make`)
+Install Docker with Compose v2.13+ and GNU Make. You do not need Bun, Node.js,
+or uv on the host for this path; the application images install and build their
+own dependencies. From the repository root:
+
+```sh
+cp infra/.env.example infra/.env
+# Set unique local secrets for POSTGRES_PASSWORD, CLICKHOUSE_PASSWORD,
+# VALKEY_PASSWORD, and UI_PASSWORD in infra/.env before starting.
+# For fresh browser setup, set these two values in infra/.env before starting:
+# GLASSHOUSE_AUTH_BOOTSTRAP_MODE=local
+# GLASSHOUSE_PUBLIC_ORIGIN=http://localhost:5173
+make dev
+```
+
+For a fresh browser setup, choose local mode **before** the first start, as
+shown above. The default Basic bootstrap is useful for API-only work but
+permanently closes browser first-Admin setup. `UI_USERNAME` and `UI_PASSWORD`
+are not browser sign-in credentials. Do not switch modes on an existing
+instance to try to reopen setup.
+If you use a different loopback hostname or web port, use that exact origin
+both in `GLASSHOUSE_PUBLIC_ORIGIN` and in the browser.
+
+Once `make dev` is healthy, provision the one-time setup secret with OpenSSL
+and the Bun runtime already in the API container:
+
+```sh
+umask 077
+setup_file=$(mktemp)
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > "$setup_file"
+docker compose --project-directory . --env-file infra/.env -f infra/compose.yaml \
+  exec -T api sh -c '
+    set -eu
+    umask 077
+    token_file=$(mktemp)
+    trap '\''rm -f "$token_file"'\'' EXIT
+    cat > "$token_file"
+    GLASSHOUSE_LOCAL_BOOTSTRAP_TOKEN_FILE="$token_file" bun run --cwd /app/apps/api auth:provision-bootstrap
+  ' < "$setup_file"
+```
+
+Open [the loopback setup page](http://localhost:5173/setup), enter the secret
+from `$setup_file`, and create a distinct local Admin username and password.
+Delete the file (`rm -f "$setup_file"`) after use. See the
+[bootstrap runbook](docs/local-credentials-runbook.md#first-admin-bootstrap)
+for expiry, replacement and recovery. For production, follow the separate
+[HTTPS deployment guide](docs/self-hosted-production.md).
+
+`make doctor` checks the host development toolchain as well as the environment; it is not a prerequisite for `make dev`. The Makefile passes an explicit Compose file, so it does not automatically load `infra/compose.override.yaml`. If you use an override, pass it as a second `-f` after `-f infra/compose.yaml` with the same `--project-directory .` and `--env-file infra/.env`. Do not assume that override file is gitignored.
+
+### Host development prerequisites
+
+- Docker with Compose v2.13+ and GNU Make as above
 - Bun 1.3.14+ (replaces both the package manager and the runtime; install from [bun.sh](https://bun.sh))
 - Node.js 22.12+ (required by local migration tooling; install from [nodejs.org](https://nodejs.org/))
 - uv (for the Python codegen client; install from [docs.astral.sh/uv](https://docs.astral.sh/uv/))
@@ -150,7 +159,7 @@ This installs the asdf plugins for every tool and installs the pinned versions. 
 
 ### Dependency supply-chain policy
 
-Bun resolves newly added direct and transitive npm packages only after they have been published for seven days (`bunfig.toml`). New direct dependencies are saved as exact versions. A trusted-base workflow independently checks every npm package version newly added to `bun.lock` against the npm registry without checking out or executing pull-request code, so changing a pull request's own verifier cannot bypass the check. GitHub Free cannot make that workflow a required merge check for this private repository; maintainers must review its result until branch-protection support is available. Do not override this policy or add exclusions without a documented security review.
+Bun's resolution policy requires a seven-day publication age for newly resolved npm versions (`bunfig.toml`). New direct dependencies are saved as exact versions. A trusted-base workflow independently checks package versions newly added to `bun.lock` against the npm registry without checking out or executing pull-request code. Review that result before merging; the workflow is not currently enforced by the repository's branch rules. Do not override this policy or add exclusions without a documented security review.
 
 > Note: asdf-managed Postgres / Redis plugins build from source and need a C toolchain (`gcc`) plus `unzip`/`uconv` etc. That's why `.tool-versions` only lists Bun and Node.js — the dev tools the runtime actually needs.
 
@@ -167,11 +176,9 @@ Bun resolves newly added direct and transitive npm packages only after they have
 
 `make doctor` checks the minimum versions after install.
 
-Before the first local startup, create and populate the gitignored environment file, then install the exact committed Bun dependency graph:
+Before running the API or web app on the host, create and populate the gitignored `infra/.env` as above if you have not already done so. Install the exact committed Bun dependency graph:
 
 ```sh
-cp infra/.env.example infra/.env
-# Replace every CHANGE_ME value in infra/.env with a local development secret.
 bun install --frozen-lockfile
 ```
 
@@ -203,7 +210,7 @@ make dev-backend
 make dev-frontend
 ```
 
-The local api connects to Postgres / ClickHouse / Valkey on `localhost` (the ports docker compose maps to the host). `make dev-backend` runs the same concurrent migration step before starting its watcher, so a fresh `deps-up` stack is migrated automatically. Watch-triggered source reloads do not repeat migrations.
+The local API connects to Postgres / ClickHouse / Valkey on `localhost` (the ports Docker Compose maps to the host). `make dev-backend` runs the same concurrent migration step before starting its watcher, so a fresh `deps-up` stack is migrated automatically. Watch-triggered source reloads do not repeat migrations.
 
 The Vite dev server listens on `127.0.0.1` by default and proxies `/v1/*`, `/openapi.json`, `/reference`, and `/health` to `localhost:3000`. Set `WEB_BIND_ADDRESS` in the shell running `make dev-frontend` to opt in to another interface. This does not change how the separately started `make dev-backend` API listens.
 
@@ -220,10 +227,11 @@ For concurrent AI-assisted development, Glasshouse provides a Compose-based devc
 | http://localhost:5173/setup | First Admin setup (operator secret, only while available) |
 | http://localhost:5173/login | Local username/password sign-in (HttpOnly cookie session) |
 | http://localhost:5173/enroll | First password or re-enrollment using an Admin-provided code |
-| http://localhost:5173/access | Admin local accounts, existing roles and Project grants |
+| http://localhost:5173/access | Local account enrollment and organization-wide role management (Admin) |
 | http://localhost:5173 | Dashboard (auth-gated; fresh setup or sign-in redirect) |
 | http://localhost:5173/observability | Trace, observation, and log lists (auth-gated) |
 | http://localhost:5173/observability/traces/:id | Trace detail with observation tree (auth-gated) |
+| http://localhost:5173/audit-log | Authorized user actions and governance audit evidence |
 | http://localhost:5173/evaluations/external | Read-only external runs and trial evidence for the selected Project |
 | http://localhost:5173/evaluations/external/compare | [Compare sealed arms](docs/external-evaluation-results.md#compare-in-glasshouse) without launching a run |
 | http://localhost:5173/evaluations/external/history | [History](docs/external-evaluation-results.md#history-in-glasshouse): inspect a named arm across sealed builds or check recording status for an exact revision without a baseline |
@@ -275,12 +283,12 @@ ingestion only and does not include either gRPC overlay.
 
 ### Local credential foundation
 
-PostgreSQL local credential storage now supports organization-scoped ASCII usernames,
+PostgreSQL local credential storage supports organization-scoped ASCII usernames,
 versioned Argon2id hashes, operator-token-guarded first-Admin setup, and Admin-created
-first-password/email-invitation records. See the [operator/security runbook](docs/local-credentials-runbook.md)
+first-password enrollment. See the [operator/security runbook](docs/local-credentials-runbook.md)
 before selecting `GLASSHOUSE_AUTH_BOOTSTRAP_MODE=local` on a fresh install. The default
-`basic` mode preserves existing bootstrap behavior and authorization; no environment
-password is imported. The [local session API](docs/local-sessions-runbook.md) now supplies
+`basic` mode preserves existing operator bootstrap behavior; no environment
+password is imported into a local account. The [local session API](docs/local-sessions-runbook.md) supplies
 login/current-session/logout/password-change endpoints, eight-hour revocable HttpOnly
 cookies, CSRF protection and the same trusted workspace principal. Configure HTTPS,
 `NODE_ENV=production` and the exact `GLASSHOUSE_PUBLIC_ORIGIN` behind a proxy. The setup/account
@@ -289,7 +297,7 @@ Dashboard sign-in uses separately provisioned local credentials; direct API
 clients retain Basic Auth compatibility.
 See [local account management](docs/local-account-management.md) for manual
 enrollment-code handoff, last-Admin protection, HTTPS, recovery and the Basic
-operator/API compatibility boundary. Public registration stays disabled.
+operator/API compatibility boundary. There is no email delivery or public registration.
 
 ### GEPA prompt optimization and LLM providers
 
@@ -387,6 +395,8 @@ export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production"
 
 The receiver supports OTLP/HTTP JSON and protobuf, plus an optional OTLP/gRPC listener. This is a breaking migration: update clients previously using `/v1/otel/v1/traces`. See [`docs/03-otel-ingest.md`](docs/03-otel-ingest.md) for details and limitations.
 
+For headless setup, an authorized operator can list Projects with `GET /v1/projects`. An organization Admin can send `{ "project_id": "<uuid>", "name": "my-exporter" }` to `POST /v1/admin/otlp-credentials`. See the [OpenAPI contract](openapi.yaml) for required authentication and request headers. Store the returned secret immediately; it is shown once. Configure the [bearer and Project headers](docs/03-otel-ingest.md#authentication) on the exporter. This credential cannot read telemetry or submit evaluation results.
+
 ### Check an answer and a tool call
 
 Follow the [Scores API quickstart](docs/api-scores.md) to send a synthetic support trace and report `correctness` for the answer and `compliant` for the refund-policy Observation. Expand **External scores** beside **Trace** for the whole answer. Select the marked refund-policy row in **Waterfall** or **Tree** to see just that step’s results below the inspector’s details. **All external scores** opens both scopes together.
@@ -399,7 +409,7 @@ In **Observability → Traces**, select a Project and open a Trace. **Token usag
 
 For a comparison across Traces, open **Session usage** on the Traces tab. Enter an exact telemetry session ID and two inclusive UTC bounds, at most seven days apart, then choose **Read usage**. This covers matching retained Observation starts, not necessarily the whole conversation.
 
-These [on-demand reads](docs/03-otel-ingest.md#after-sending--where-do-traces-go) summarize operational token reports within the selected Project. A reported zero is a measurement; missing reports and unavailable reads are not. Check coverage before comparing results. The preview does not infer missing totals, calculate costs or provide billing data. **Refs #94 (partial)** — producer validation and cost evidence remain open.
+These [on-demand reads](docs/03-otel-ingest.md#whole-trace-token-evidence) summarize operational token reports within the selected Project. A reported zero is a measurement; missing reports and unavailable reads are not. Check coverage before comparing results: a span can report tokens without qualifying for a rollup. The preview does not infer missing totals, calculate costs or provide billing data. [#94](https://github.com/SquashMerge/glasshouse/issues/94) tracks producer coverage, including Claude Code's unconfirmed calls, and cost evidence.
 
 ### Client code generation
 
@@ -418,7 +428,7 @@ make seed-traces-reset                           # wipe + re-seed (TRUNCATE trac
 SEED_PROJECT_ID=<uuid> make seed-traces          # target a non-default project
 ```
 
-The seeder resolves the authenticated organization's current `default` project from `GET /v1/projects` and sends its ID on every OTLP request. This is required because traces without an explicit project selector are intentionally unscoped; use `SEED_PROJECT_ID` or `--project-id` to target another project.
+The seeder resolves the authenticated organization's current `default` Project from `GET /v1/projects` and sends its ID on every OTLP request. Ingestion requires an explicit authorized Project header; use `SEED_PROJECT_ID` or `--project-id` to target another Project.
 
 Seeded timestamps use decimal nanosecond strings, and each root span's time range contains all of its children. Trace timelines accept the API's ISO UTC timestamps as well as ClickHouse UTC timestamps, so previously seeded traces do not need to be recreated to display their timing.
 
@@ -436,9 +446,11 @@ Runs smoke checks against an already-running stack. It verifies health, the Open
 ## Docs
 
 - [`docs/00-explainer.md`](docs/00-explainer.md) — General explainer (the "why" in plain terms)
-- [`docs/01-platform-design.md`](docs/01-platform-design.md) — Full technical design (architecture, licensing, integration tiers, deployment, tech stack, REST API)
-- [`docs/02-roadmap.md`](docs/02-roadmap.md) — 90-day build plan with Implementation Status
+- [Product roadmap](docs/02-roadmap.md) — what has landed on `main`, release priorities, planned work and intentional deferrals
+- [OTLP ingestion](docs/03-otel-ingest.md), [Scores API](docs/api-scores.md), and [external results](docs/external-evaluation-results.md) — integration guides
+- [Production operations](docs/self-hosted-production.md) and [backup/restore](docs/backup-restore.md) — self-hosted deployment, upgrade and recovery
 - [`docs/05-unified-dataset-workflow.md`](docs/05-unified-dataset-workflow.md) — implementation contract for versioned datasets, reusable evaluation definitions, and runs
+- [Archived platform research](docs/01-platform-design.md) — historical Agent Registry ideas, not current behavior or commitments
 - [`docs/research/`](docs/research/) — Competitive analysis and framework research
 
 ## Troubleshooting
@@ -464,7 +476,7 @@ The repo's `.gitattributes` enforces `eol=lf` for `*.sh`, `Makefile`, and all so
 
 **`/health` returns 503 with `valkey: down`** — the valkey container failed healthcheck (probably wrong password or compose started before .env was edited). Run `make doctor` first; if `.env` still has `CHANGE_ME`, edit it and `make dev` again.
 
-**`make dev` warns `The "VALKEY_PASSWORD" variable is not set`** — your `infra/.env` is missing `VALKEY_PASSWORD`. Copy from `infra/.env.example` and edit. The Makefile passes `--env-file infra/.env` to compose; if the file is missing or the var is unset, compose falls back to defaults (warns and uses empty string).
+**`make dev` reports that `VALKEY_PASSWORD` must be set** — add a nonempty local secret to `infra/.env`. `make dev` requires the file, and Compose rejects a missing or empty required value.
 
 **Local dev (`make dev-backend`) can't connect to Postgres / ClickHouse / Valkey** — `make deps-up` first; it brings the data services up on `localhost:5432 / 8123 / 6379`. If you ran `make dev` (full Docker stack) before, ports may still be bound; run `make down` and then `make deps-up`.
 
