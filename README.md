@@ -80,15 +80,22 @@ test; they cannot create a release.
 
 Install Docker with Compose v2.13+ and GNU Make. You do not need Bun, Node.js,
 or uv on the host for this path; the application images install and build their
-own dependencies. From the repository root:
+own dependencies. From the repository root, create a private environment file
+if one does not already exist:
 
 ```sh
-cp infra/.env.example infra/.env
-# Set unique local secrets for POSTGRES_PASSWORD, CLICKHOUSE_PASSWORD,
-# VALKEY_PASSWORD, and UI_PASSWORD in infra/.env before starting.
-# For fresh browser setup, set these two values in infra/.env before starting:
-# GLASSHOUSE_AUTH_BOOTSTRAP_MODE=local
-# GLASSHOUSE_PUBLIC_ORIGIN=http://localhost:5173
+if [ ! -e infra/.env ] && [ ! -L infra/.env ]; then
+  (umask 077; set -C; cat infra/.env.example > infra/.env)
+fi
+```
+
+Keep `infra/.env` readable only by your user (`chmod 600 infra/.env` for an
+existing file you own). Set unique local secrets for `POSTGRES_PASSWORD`,
+`CLICKHOUSE_PASSWORD`, `VALKEY_PASSWORD`, and `UI_PASSWORD`. For fresh browser
+setup, also set `GLASSHOUSE_AUTH_BOOTSTRAP_MODE=local` and
+`GLASSHOUSE_PUBLIC_ORIGIN=http://localhost:5173` in that file before starting:
+
+```sh
 make dev
 ```
 
