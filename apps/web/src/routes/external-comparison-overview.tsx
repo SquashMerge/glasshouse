@@ -135,13 +135,13 @@ export function OverviewResults({
 									role="row"
 									className="[&>*]:px-4 [&>*]:py-3 [&>*:first-child]:pl-6"
 								>
-									<th scope="col" className="w-1/4">
+									<th scope="col" className="w-[32%]">
 										Metric
 									</th>
-									<th scope="col" className="w-[18%]">
+									<th scope="col" className="w-[17%]">
 										Baseline
 									</th>
-									<th scope="col" className="w-[18%]">
+									<th scope="col" className="w-[17%]">
 										Candidate
 									</th>
 									<th scope="col">Matched change</th>
@@ -169,13 +169,13 @@ export function OverviewResults({
 												<Button
 													type="button"
 													variant="link"
-													className="min-h-11 gap-1 px-2 text-xs hover:bg-muted"
+													className="min-h-11 gap-1 px-2 text-xs hover:bg-muted @max-[16rem]:px-1.5"
 													aria-label={`View details for ${row.metric}`}
 													onClick={() => open(row.metric)}
 												>
 													View details
 													<LuChevronRight
-														className="size-3.5"
+														className="size-3.5 @max-[16rem]:hidden"
 														aria-hidden="true"
 													/>
 												</Button>

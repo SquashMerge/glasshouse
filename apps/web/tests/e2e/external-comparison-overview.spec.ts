@@ -228,7 +228,7 @@ test("compares all declared metrics and drills into the paired cost result", asy
 			scale: "css",
 			animations: "disabled",
 		});
-	for (const width of [1440, 1024, 375, 320]) {
+	for (const width of [1440, 1120, 1106, 1090, 1024, 375, 320]) {
 		await page.setViewportSize({ width, height: 812 });
 		await expect
 			.poll(() => main.evaluate((el) => el.scrollWidth - el.clientWidth))
@@ -238,6 +238,17 @@ test("compares all declared metrics and drills into the paired cost result", asy
 				() => document.documentElement.scrollWidth - innerWidth,
 			),
 		).toBe(0);
+		for (const metric of ["pass-rate", "wall-time", "tool-calls"]) {
+			const lines = await row(metric)
+				.getByText(metric, { exact: true })
+				.evaluate((el) => {
+					const range = document.createRange();
+					range.selectNodeContents(el);
+					return new Set(Array.from(range.getClientRects(), (rect) => rect.y))
+						.size;
+				});
+			expect.soft(lines, `${metric} fits on one line at ${width}px`).toBe(1);
+		}
 		// Read both rectangles in the same frame; resize can move the scroll anchor.
 		const { title, action } = await cost
 			.getByText("cost", { exact: true })
@@ -259,6 +270,16 @@ test("compares all declared metrics and drills into the paired cost result", asy
 			)
 			.toBeLessThanOrEqual(2);
 		if (width <= 375) expect.soft(action!.height).toBeGreaterThanOrEqual(44);
+		if (width === 1106 && process.env.E2E_CAPTURE_EXTERNAL_COMPARE === "1") {
+			await page.setViewportSize({ width, height: 1240 });
+			await heading.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+			await expect(table).toBeInViewport({ ratio: 1 });
+			await page.screenshot({
+				path: info.outputPath("all-metrics-compact-desktop.png"),
+				scale: "css",
+				animations: "disabled",
+			});
+		}
 	}
 	await button("View details for queue").scrollIntoViewIfNeeded();
 	await expect(button("View details for queue")).toBeInViewport();
