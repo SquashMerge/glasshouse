@@ -275,7 +275,7 @@ function Workspace({ scope }: { scope: Scope }) {
 	const next = runs.data?.next_cursor;
 	return (
 		<Card className="divide-y bg-card">
-			<div className="flex flex-wrap items-center justify-between gap-4 p-4">
+			<div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-6">
 				<div className="space-y-1">
 					<h3 className="text-lg font-semibold">Select arms</h3>
 					<p className="text-muted-foreground">
@@ -285,6 +285,7 @@ function Workspace({ scope }: { scope: Scope }) {
 				</div>
 				<ComparisonPages
 					label="runs"
+					className="max-sm:w-full max-sm:[&>span]:basis-full max-sm:[&>button]:min-h-11 max-sm:[&>button]:px-3"
 					trail={pages}
 					next={next}
 					loading={runs.isPending}
@@ -294,16 +295,16 @@ function Workspace({ scope }: { scope: Scope }) {
 			{slots.map(({ label, run, arm }, index) => (
 				<div
 					key={label}
-					className="grid grid-cols-1 items-start gap-4 p-4 lg:grid-cols-[9rem_minmax(0,2fr)_minmax(0,1fr)_6rem]"
+					className="grid items-start gap-x-6 gap-y-4 p-4 sm:px-6 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
 				>
-					<div className="space-y-2">
-						<h4 className="font-semibold">{label}</h4>
+					<div className="col-span-full flex flex-wrap items-center gap-2">
+						<h4 className="text-sm font-semibold">{label}</h4>
 						{run && <RecordingStatus state={run.state} />}
 					</div>
 					<div className="grid min-w-0 grid-cols-1 gap-2">
 						<Label htmlFor={`run-${index}`}>{label} run</Label>
 						<Select
-							className="truncate"
+							className="min-h-11 truncate"
 							id={`run-${index}`}
 							value={run?.id ?? ""}
 							onChange={(e) => {
@@ -318,7 +319,7 @@ function Workspace({ scope }: { scope: Scope }) {
 							<RunOptions available={available} />
 						</Select>
 						{run && (
-							<div className="space-y-1 text-xs text-muted-foreground">
+							<div className="space-y-1 text-xs break-words text-muted-foreground">
 								<p>
 									{run.manifest.model} · {run.manifest.revision} ·{" "}
 									<RunCreatedAt run={run} />
@@ -330,7 +331,7 @@ function Workspace({ scope }: { scope: Scope }) {
 					<div className="grid min-w-0 grid-cols-1 gap-2">
 						<Label htmlFor={`arm-${index}`}>{label} arm</Label>
 						<Select
-							className="truncate"
+							className="min-h-11 truncate"
 							id={`arm-${index}`}
 							disabled={!run}
 							value={arm}
@@ -355,7 +356,7 @@ function Workspace({ scope }: { scope: Scope }) {
 					</div>
 					{index > 0 && slots.length > 2 && (
 						<Button
-							className="lg:mt-6"
+							className="col-span-full min-h-11 justify-self-end"
 							variant="outline"
 							aria-label={`Remove ${label}`}
 							onClick={() => {
@@ -372,10 +373,10 @@ function Workspace({ scope }: { scope: Scope }) {
 					)}
 				</div>
 			))}
-			<div className="flex flex-wrap items-end gap-4 p-4">
+			<div className="flex flex-wrap items-end gap-x-3 gap-y-4 p-4 sm:px-6">
 				<Button
 					variant="outline"
-					className="min-h-10"
+					className="min-h-11"
 					disabled={slots.length >= 5}
 					onClick={() => {
 						focus.current = `run-${slots.length}`;
@@ -384,10 +385,10 @@ function Workspace({ scope }: { scope: Scope }) {
 				>
 					Add candidate
 				</Button>
-				<div className="grid min-w-0 grow grid-cols-1 gap-2 sm:ml-auto sm:max-w-sm">
+				<div className="grid min-w-0 grow basis-full grid-cols-1 gap-2 md:ml-auto md:max-w-sm md:basis-40">
 					<Label htmlFor="metric">Metric</Label>
 					<Select
-						className="truncate"
+						className="min-h-11 truncate"
 						id="metric"
 						disabled={!metrics.data}
 						value={metric}
@@ -404,39 +405,42 @@ function Workspace({ scope }: { scope: Scope }) {
 						))}
 					</Select>
 				</div>
-				<Button
-					className="min-h-11"
-					disabled={!ready}
-					onClick={() => {
-						if (!ready) return;
-						openMetric(metric, {
-							version: "comparison.v1",
-							baseline: sides[0]!,
-							candidates: sides.slice(1),
-						});
-					}}
-				>
-					Compare
-				</Button>
-				<Button
-					variant="outline"
-					className="min-h-11"
-					disabled={!overviewReady}
-					onClick={() => {
-						if (!overviewReady) return;
-						setOverview({
-							request: {
+				<div className="flex w-full flex-wrap gap-2 md:w-auto">
+					<Button
+						variant={overviewReady && !ready ? "outline" : "default"}
+						className="min-h-11 grow px-3 md:grow-0"
+						disabled={!ready}
+						onClick={() => {
+							if (!ready) return;
+							openMetric(metric, {
 								version: "comparison.v1",
-								view: "overview",
 								baseline: sides[0]!,
-								candidates: [sides[1]!],
-							},
-							metrics: metrics.data.map(({ name }) => name),
-						});
-					}}
-				>
-					Compare all metrics
-				</Button>
+								candidates: sides.slice(1),
+							});
+						}}
+					>
+						Compare
+					</Button>
+					<Button
+						variant={overviewReady && !ready ? "default" : "outline"}
+						className="min-h-11 grow px-3 md:grow-0"
+						disabled={!overviewReady}
+						onClick={() => {
+							if (!overviewReady) return;
+							setOverview({
+								request: {
+									version: "comparison.v1",
+									view: "overview",
+									baseline: sides[0]!,
+									candidates: [sides[1]!],
+								},
+								metrics: metrics.data.map(({ name }) => name),
+							});
+						}}
+					>
+						Compare all metrics
+					</Button>
+				</div>
 				<p
 					role="status"
 					className="basis-full text-xs text-muted-foreground empty:hidden"

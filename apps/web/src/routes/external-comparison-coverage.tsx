@@ -19,9 +19,11 @@ export function unitFor(side: Side, metric: string) {
 export function MetricValue({
 	summary,
 	unit,
+	medianLabelClassName,
 }: {
 	summary: MetricSummary;
 	unit?: string;
+	medianLabelClassName?: string;
 }) {
 	if (!summary.denominator) return <span>No supplied value</span>;
 	if (summary.rate !== null)
@@ -33,7 +35,8 @@ export function MetricValue({
 	if (summary.median !== null)
 		return (
 			<span>
-				Median {format.format(summary.median)} {unit}
+				<span className={medianLabelClassName}>Median </span>
+				{format.format(summary.median)} {unit}
 			</span>
 		);
 	if (summary.frequencies)
@@ -106,11 +109,13 @@ export function PairedDelta({ pair, unit }: { pair: Pair; unit?: string }) {
 	const suffix = numeric ? unit : "percentage points";
 	return (
 		<div className="space-y-1">
-			<p className="font-mono text-base font-semibold">
-				<span className="font-sans text-sm">Paired delta: </span>
-				{delta > 0 ? "+" : delta < 0 ? "−" : ""}
-				{format.format(Math.abs(delta))}
-				{suffix ? ` ${suffix}` : ""}
+			<p className="text-sm font-semibold">
+				Paired delta:{" "}
+				<span className="font-mono tabular-nums">
+					{delta > 0 ? "+" : delta < 0 ? "−" : ""}
+					{format.format(Math.abs(delta))}
+				</span>
+				{suffix && <span className="font-medium"> {suffix}</span>}
 			</p>
 			{numeric && (
 				<p className="text-xs text-muted-foreground">
@@ -126,10 +131,28 @@ export function PairedDelta({ pair, unit }: { pair: Pair; unit?: string }) {
 export function ChangeCounts({ pair }: { pair: Pair }) {
 	const { changes } = pair;
 	return pair.can_classify_changes && changes ? (
-		<p>
-			<span className="text-success">{changes.improved} improved</span> ·{" "}
-			<span className="text-destructive">{changes.regressed} regressed</span> ·{" "}
-			{changes.unchanged} unchanged
+		<p className="text-sm text-muted-foreground">
+			<span
+				className={
+					changes.improved
+						? "whitespace-nowrap text-success"
+						: "whitespace-nowrap"
+				}
+			>
+				{changes.improved} improved
+			</span>
+			{" · "}
+			<span
+				className={
+					changes.regressed
+						? "whitespace-nowrap text-destructive"
+						: "whitespace-nowrap"
+				}
+			>
+				{changes.regressed} regressed
+			</span>
+			{" · "}
+			<span className="whitespace-nowrap">{changes.unchanged} unchanged</span>
 		</p>
 	) : null;
 }

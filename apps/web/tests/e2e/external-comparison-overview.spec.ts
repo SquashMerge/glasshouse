@@ -141,17 +141,59 @@ test("compares all declared metrics and drills into the paired cost result", asy
 		expect(url.searchParams.get("project_id")).toBe(project.id);
 		queries.push(req.postDataJSON());
 	});
-	await page.setViewportSize({ width: 1440, height: 1100 });
+	await page.setViewportSize({ width: 1440, height: 1200 });
 	await page.goto("/evaluations/external");
 	await main.getByRole("link", { name: "Compare", exact: true }).press("Enter");
 	await side("Baseline", id, "control");
 	await side("Candidate 1", id, "candidate");
 	await expect(field("Metric")).toHaveValue("");
 	await expect(button("Compare all metrics")).toBeEnabled();
+	const seals = main.getByText("Sealed complete", { exact: true });
+	await expect(seals).toHaveCount(2);
+	for (const width of [1440, 1024, 375, 320]) {
+		await page.setViewportSize({ width, height: 1100 });
+		await expect
+			.poll(() => main.evaluate((el) => el.scrollWidth - el.clientWidth))
+			.toBe(0);
+		for (const badge of await seals.all()) {
+			const { singleLine, fits } = await badge.evaluate((el) => {
+				const text = Array.from(el.childNodes).find(
+					(node) =>
+						node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+				)!;
+				const range = document.createRange();
+				range.setStart(text, text.textContent!.search(/\S/));
+				range.setEnd(text, text.textContent!.trimEnd().length);
+				const box = el.getBoundingClientRect();
+				const lines = Array.from(range.getClientRects());
+				return {
+					singleLine: lines.length === 1,
+					fits: lines.every(
+						(line) => line.left >= box.left - 1 && line.right <= box.right + 1,
+					),
+				};
+			});
+			expect
+				.soft(singleLine && fits, `seal badge fits on one line at ${width}px`)
+				.toBe(true);
+		}
+		if (width === 375 && process.env.E2E_CAPTURE_EXTERNAL_COMPARE === "1") {
+			await main
+				.getByRole("heading", { name: "Select arms" })
+				.evaluate((el) => el.scrollIntoView({ block: "start" }));
+			await page.screenshot({
+				path: info.outputPath("compare-picker-phone.png"),
+				scale: "css",
+				animations: "disabled",
+			});
+		}
+	}
+	await page.setViewportSize({ width: 1440, height: 1200 });
 	if (process.env.E2E_CAPTURE_EXTERNAL_COMPARE === "1")
 		await page.screenshot({
 			path: info.outputPath("compare-picker.png"),
 			scale: "css",
+			animations: "disabled",
 		});
 	await button("Compare all metrics").press("Enter");
 	const heading = main.getByRole("heading", { name: "All metrics overview" });
@@ -161,7 +203,7 @@ test("compares all declared metrics and drills into the paired cost result", asy
 	const row = (name: string) =>
 		table.getByRole("row").filter({
 			has: page.getByRole("button", {
-				name: `View ${name} details`,
+				name: `View details for ${name}`,
 				exact: true,
 			}),
 		});
@@ -184,8 +226,9 @@ test("compares all declared metrics and drills into the paired cost result", asy
 		await page.screenshot({
 			path: info.outputPath("all-metrics-desktop.png"),
 			scale: "css",
+			animations: "disabled",
 		});
-	for (const width of [1024, 375, 320]) {
+	for (const width of [1440, 1024, 375, 320]) {
 		await page.setViewportSize({ width, height: 812 });
 		await expect
 			.poll(() => main.evaluate((el) => el.scrollWidth - el.clientWidth))
@@ -195,21 +238,46 @@ test("compares all declared metrics and drills into the paired cost result", asy
 				() => document.documentElement.scrollWidth - innerWidth,
 			),
 		).toBe(0);
+		// Read both rectangles in the same frame; resize can move the scroll anchor.
+		const { title, action } = await cost
+			.getByText("cost", { exact: true })
+			.evaluate((el) => ({
+				title: el.getBoundingClientRect().toJSON(),
+				action: el
+					.closest("th")!
+					.querySelector("button")!
+					.getBoundingClientRect()
+					.toJSON(),
+			}));
+		expect
+			.soft(action!.x, `details is to the right of the name at ${width}px`)
+			.toBeGreaterThanOrEqual(title!.x + title!.width);
+		expect
+			.soft(
+				Math.abs(action!.y + action!.height / 2 - title!.y - title!.height / 2),
+				`details and the metric share a header at ${width}px`,
+			)
+			.toBeLessThanOrEqual(2);
+		if (width <= 375) expect.soft(action!.height).toBeGreaterThanOrEqual(44);
 	}
-	await button("View queue details").scrollIntoViewIfNeeded();
-	await expect(button("View queue details")).toBeInViewport();
+	await button("View details for queue").scrollIntoViewIfNeeded();
+	await expect(button("View details for queue")).toBeInViewport();
 	await cost.scrollIntoViewIfNeeded();
 	if (process.env.E2E_CAPTURE_EXTERNAL_COMPARE === "1") {
-		await page.setViewportSize({ width: 375, height: 812 });
+		await page.setViewportSize({ width: 375, height: 860 });
 		await table.evaluate((element) =>
 			element.scrollIntoView({ block: "start" }),
 		);
 		await page.screenshot({
 			path: info.outputPath("all-metrics-phone.png"),
 			scale: "css",
+			animations: "disabled",
 		});
 	}
-	await button("View cost details").press("Enter");
+	await button("View details for pass-rate").focus();
+	await page.keyboard.press("Tab");
+	await expect(button("View details for cost")).toBeFocused();
+	await page.keyboard.press("Enter");
 	const matched = main.getByRole("region", { name: "Matched changes" });
 	await expect(matched).toContainText("−0.01 USD");
 	await expect(matched).toContainText("Median of trial differences · 6 pairs");
@@ -224,6 +292,7 @@ test("compares all declared metrics and drills into the paired cost result", asy
 		await page.screenshot({
 			path: info.outputPath("paired-cost-detail.png"),
 			scale: "css",
+			animations: "disabled",
 		});
 	}
 	await button("Back to all metrics").press("Enter");
