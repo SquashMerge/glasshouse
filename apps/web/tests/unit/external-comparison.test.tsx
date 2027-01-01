@@ -6,10 +6,10 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import type { Selection } from "../../src/lib/external-comparison";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthRevalidationContext } from "../../src/components/AuthGate";
+import type { Selection } from "../../src/lib/external-comparison";
 import { ExternalComparisonPage } from "../../src/routes/external-comparison";
 import {
 	ComparisonPages,
@@ -138,6 +138,43 @@ it("can select a run when creation time is unavailable", async () => {
 	change("Baseline run", run.id);
 	expect(screen.getByText("Creation time unavailable")).toBeVisible();
 	await waitFor(() => expect(screen.getByLabelText("Metric")).toBeEnabled());
+});
+
+it("opens an all-metrics comparison without choosing a metric and cancels across Projects", async () => {
+	fetchMock.mockReturnValue(new Promise(() => {}));
+	const client = new QueryClient();
+	const view = render(draw(client));
+	const picker = await screen.findByLabelText("Baseline run");
+	expect(picker).toBeEnabled();
+	const overview = screen.getByRole("button", { name: "Compare all metrics" });
+	expect(overview).toBeDisabled();
+	change("Baseline run", run.id);
+	change("Baseline arm", "base");
+	change("Candidate 1 run", run.id);
+	change("Candidate 1 arm", "new");
+	await waitFor(() => expect(overview).toBeEnabled());
+	fireEvent.click(screen.getByRole("button", { name: "Add candidate" }));
+	expect(overview).toBeDisabled();
+	fireEvent.click(screen.getByRole("button", { name: "Remove Candidate 2" }));
+	expect(submit()).toBeDisabled();
+	fireEvent.click(overview);
+	await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+	const [path, init] = fetchMock.mock.calls[2]!;
+	expect(path).toBe(
+		`/v1/external-evaluation-runs/compare?project_id=${project}`,
+	);
+	expect(JSON.parse(String(init!.body))).toEqual({
+		version: "comparison.v1",
+		view: "overview",
+		baseline: { run_id: run.id, arm: "base" },
+		candidates: [{ run_id: run.id, arm: "new" }],
+	});
+	expect(screen.getByRole("status")).toHaveTextContent("Loading all metrics");
+	scope.selectedProjectId = "second";
+	scope.projects = [{ id: "second" }];
+	view.rerender(draw(client));
+	expect(init!.signal!.aborted).toBe(true);
+	expect(screen.queryByText("Loading all metrics…")).not.toBeInTheDocument();
 });
 
 it.each(["actor", "organization", "project", "suspension"])(

@@ -1,8 +1,8 @@
 import type {
-	ExternalRunSummary,
-	ExternalTrial,
 	ExternalAttempt,
+	ExternalRunSummary,
 	ExternalScore,
+	ExternalTrial,
 } from "./api";
 
 export type Definition =
@@ -55,6 +55,27 @@ export type Selection = {
 	candidates: Arm[];
 	metric: string;
 };
+export type OverviewRequest = Omit<Selection, "metric" | "candidates"> & {
+	view: "overview";
+	candidates: [Arm];
+};
+type OverviewArm = Pick<Side, "run_id" | "arm" | "build" | "state">;
+export interface Overview {
+	project_id: string;
+	version: "comparison.v1";
+	source: "client_reported";
+	view: "overview";
+	baseline: OverviewArm;
+	candidate: OverviewArm;
+	metrics: {
+		metric: string;
+		baseline: MetricSummary;
+		candidate: MetricSummary;
+		baseline_unit: string | null;
+		candidate_unit: string | null;
+		comparison: Pair;
+	}[];
+}
 export type Target = Arm & {
 	item_key: string;
 	trial_index: number;
@@ -239,7 +260,30 @@ function matchesView(
 					);
 	});
 }
-
+export function matchesOverview(
+	result: Overview,
+	project: string,
+	input: OverviewRequest,
+	metrics: readonly string[],
+) {
+	return (
+		result?.project_id === project &&
+		result.source === "client_reported" &&
+		result.version === input.version &&
+		result.view === input.view &&
+		[result.baseline, result.candidate].every(
+			(side) =>
+				side &&
+				label(side.build) &&
+				(side.state === "sealed_complete" || side.state === "sealed_partial"),
+		) &&
+		sameArm(result.baseline, input.baseline) &&
+		sameArm(result.candidate, input.candidates[0]) &&
+		Array.isArray(result.metrics) &&
+		result.metrics.length === metrics.length &&
+		result.metrics.every((row, i) => row?.metric === metrics[i])
+	);
+}
 export function matchesSelection(
 	result: Comparison,
 	project: string,

@@ -1,13 +1,16 @@
 import { authedFetch } from "./auth";
-import type { HistoryDeclaration } from "./external-history";
 import {
 	type Comparison,
-	type Definition,
 	type ComparisonRequest,
+	type Definition,
+	matchesOverview,
 	matchesSelection,
+	type Overview,
+	type OverviewRequest,
 	validDefinition,
 	validNextCursor,
 } from "./external-comparison";
+import type { HistoryDeclaration } from "./external-history";
 
 export type JsonObject = Record<string, unknown>;
 
@@ -790,23 +793,49 @@ export async function getBaselineMetrics(
 	return definitions;
 }
 
+async function requestExternalComparison<T>(
+	projectId: string,
+	input: ComparisonRequest | OverviewRequest,
+	signal: AbortSignal,
+) {
+	const query = new URLSearchParams({ project_id: projectId });
+	return responseJson<T>(
+		await authedFetch(`${externalRoot}/compare?${query}`, {
+			...jsonRequest(input),
+			signal,
+		}),
+		"compareExternalRuns",
+	);
+}
+
 export async function compareExternalRuns(
 	projectId: string,
 	input: ComparisonRequest,
 	signal: AbortSignal,
 ) {
-	const query = new URLSearchParams({ project_id: projectId });
-	const result = await responseJson<Comparison>(
-		await authedFetch(`${externalRoot}/compare?${query}`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(input),
-			signal,
-		}),
-		"compareExternalRuns",
+	const result = await requestExternalComparison<Comparison>(
+		projectId,
+		input,
+		signal,
 	);
 	if (result.view !== input.view || !matchesSelection(result, projectId, input))
 		throw new Error("Unexpected comparison");
+	return result;
+}
+
+export async function compareExternalOverview(
+	projectId: string,
+	input: OverviewRequest,
+	metrics: readonly string[],
+	signal: AbortSignal,
+) {
+	const result = await requestExternalComparison<Overview>(
+		projectId,
+		input,
+		signal,
+	);
+	if (!matchesOverview(result, projectId, input, metrics))
+		throw new Error("Unexpected comparison overview");
 	return result;
 }
 

@@ -33,52 +33,76 @@ const target = z
 	})
 	.strict()
 	.openapi("ExternalEvidenceTarget");
+const singleMetricViews = [
+	z
+		.object({ ...selection, view: z.literal("summary") })
+		.strict()
+		.openapi("ExternalSummaryQuery"),
+	z
+		.object({ ...selection, view: z.literal("categories"), ...page })
+		.strict()
+		.openapi("ExternalCategoriesQuery"),
+	z
+		.object({
+			...selection,
+			view: z.literal("items"),
+			...page,
+			category: label.optional(),
+		})
+		.strict()
+		.openapi("ExternalItemsQuery"),
+	z
+		.object({
+			...selection,
+			view: z.literal("trials"),
+			...page,
+			category: label.optional(),
+			item_key: label.optional(),
+		})
+		.strict()
+		.openapi("ExternalTrialsQuery"),
+	z
+		.object({ ...selection, view: z.literal("evidence"), target })
+		.strict()
+		.openapi("ExternalEvidenceQuery"),
+] as const;
+type ArmSelector = z.infer<typeof selector>;
+function distinctArms({
+	baseline,
+	candidates,
+}: {
+	baseline: ArmSelector;
+	candidates: ArmSelector[];
+}) {
+	return (
+		new Set([baseline, ...candidates].map((s) => `${s.run_id}:${s.arm}`))
+			.size ===
+		candidates.length + 1
+	);
+}
 export const compareExternal = z
-	.discriminatedUnion("view", [
-		z
-			.object({ ...selection, view: z.literal("summary") })
-			.strict()
-			.openapi("ExternalSummaryQuery"),
-		z
-			.object({ ...selection, view: z.literal("categories"), ...page })
-			.strict()
-			.openapi("ExternalCategoriesQuery"),
-		z
-			.object({
-				...selection,
-				view: z.literal("items"),
-				...page,
-				category: label.optional(),
-			})
-			.strict()
-			.openapi("ExternalItemsQuery"),
-		z
-			.object({
-				...selection,
-				view: z.literal("trials"),
-				...page,
-				category: label.optional(),
-				item_key: label.optional(),
-			})
-			.strict()
-			.openapi("ExternalTrialsQuery"),
-		z
-			.object({ ...selection, view: z.literal("evidence"), target })
-			.strict()
-			.openapi("ExternalEvidenceQuery"),
-	])
-	.refine(
-		({ baseline, candidates }) =>
-			new Set([baseline, ...candidates].map((s) => `${s.run_id}:${s.arm}`))
-				.size ===
-			candidates.length + 1,
-	)
-	.openapi("CompareExternalRuns");
+	.discriminatedUnion("view", singleMetricViews)
+	.refine(distinctArms);
 export type CompareExternal = z.infer<typeof compareExternal>;
 export type GroupQuery = Extract<
 	CompareExternal,
 	{ view: "categories" | "items" | "trials" }
 >;
+
+const overviewQuery = z
+	.object({
+		version,
+		view: z.literal("overview"),
+		baseline: selector,
+		candidates: z.array(selector).min(1).max(1),
+	})
+	.strict()
+	.openapi("ExternalOverviewQuery");
+export const compareExternalRequest = z
+	.discriminatedUnion("view", [...singleMetricViews, overviewQuery])
+	.refine(distinctArms)
+	.openapi("CompareExternalRuns");
+export type CompareExternalRequest = z.infer<typeof compareExternalRequest>;
 
 export const summary = z
 	.object({
@@ -241,3 +265,35 @@ export const externalComparison = z
 	.strict()
 	.openapi("ExternalComparison");
 export type ExternalComparison = z.infer<typeof externalComparison>;
+
+const armIdentity = z
+	.object({ ...selector.shape, build: side.build, state: side.state })
+	.strict()
+	.openapi("ExternalComparisonArmIdentity");
+const overviewMetric = z
+	.object({
+		metric: label,
+		baseline: summary,
+		candidate: summary,
+		baseline_unit: label.nullable(),
+		candidate_unit: label.nullable(),
+		comparison,
+	})
+	.strict()
+	.openapi("ExternalOverviewMetric");
+export const externalOverview = z
+	.object({
+		project_id: uuid,
+		source: z.literal("client_reported"),
+		version,
+		view: z.literal("overview"),
+		baseline: armIdentity,
+		candidate: armIdentity,
+		metrics: z.array(overviewMetric).min(1).max(16),
+	})
+	.strict()
+	.openapi("ExternalComparisonOverview");
+export type ExternalComparisonOverview = z.infer<typeof externalOverview>;
+export const externalComparisonResponse = z
+	.union([externalComparison, externalOverview])
+	.openapi("ExternalComparisonResponse");
