@@ -1,14 +1,14 @@
-import { type ReactNode, useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
+import { type ReactNode, useContext, useEffect, useState } from "react";
 import {
-	LuArrowLeft,
 	LuArchive,
+	LuArrowLeft,
 	LuCircleDashed,
 	LuUpload,
 } from "react-icons/lu";
-import { useProjectSelection } from "../components/ProjectProvider";
 import { AuthRevalidationContext } from "../components/AuthGate";
+import { useProjectSelection } from "../components/ProjectProvider";
 import { Badge } from "../components/ui/badge";
 import { Button, buttonVariants } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -22,8 +22,8 @@ import {
 } from "../lib/api";
 import { getAuthSession } from "../lib/auth";
 import { cn } from "../lib/utils";
-import { TrialEvidence } from "./external-trial";
 import { useHistoryNavigation } from "./external-history-navigation";
+import { TrialEvidence } from "./external-trial";
 
 const unavailable = "Evidence unavailable in this project.";
 const linkStyle =
@@ -86,7 +86,7 @@ export function RecordingStatus({
 		<Badge
 			variant="outline"
 			className={cn(
-				"gap-1.5 bg-secondary",
+				"w-fit shrink-0 gap-1 whitespace-nowrap bg-secondary px-1.5 font-medium",
 				state === "sealed_partial" && "text-primary",
 				state === "uploading" && "text-link",
 			)}

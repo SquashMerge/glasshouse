@@ -1288,6 +1288,15 @@ function selection(run_id: string) {
 	};
 }
 
+function overviewSelection(run_id: string) {
+	return {
+		version: "comparison.v1",
+		view: "overview",
+		baseline: { run_id, arm: "control" },
+		candidates: [{ run_id, arm: "variant" }],
+	};
+}
+
 function compare(
 	body: unknown,
 	scope = String(project),
@@ -1406,6 +1415,192 @@ const declaration = {
 	],
 };
 const declared = { ...manifest, comparison: declaration };
+
+test("external comparison overview batches latest scores and matches each single-metric summary without writes", async () => {
+	const { run } = await ok(
+		await request("", { ...input, manifest: declared }),
+		201,
+	);
+	const id = String(run.id);
+	await ok(
+		await request(`/${id}/attempts/batch`, {
+			attempts: [
+				measured,
+				{
+					...measured,
+					...nextCell,
+					attempt_index: 2,
+					scores: [
+						{ ...measured.scores[0], value: true },
+						{ ...measured.scores[1], value: 5 },
+						{ ...measured.scores[2], value: "b" },
+					],
+					trace: { trace_id: "ef".repeat(16) },
+				},
+			],
+		}),
+		201,
+	);
+	await ok(
+		await request(`/${id}/attempts/batch`, {
+			attempts: [{ ...measured, ...nextCell }],
+		}),
+		201,
+	);
+	await ok(await request(`/${id}/seal`, { mode: "complete" }));
+	const query = overviewSelection(id);
+	const expected = [];
+	for (const definition of declared.definitions) {
+		const single = await ok(
+			await compare({ ...selection(id), metric: definition.name }),
+		);
+		const [candidate] = single.candidates;
+		expected.push({
+			metric: definition.name,
+			baseline: single.baseline.summary,
+			candidate: candidate.summary,
+			baseline_unit: definition.unit ?? null,
+			candidate_unit: definition.unit ?? null,
+			comparison: candidate.comparison,
+		});
+	}
+	const postgres = spyOn(Client.prototype, "query");
+	const clickhouse = spyOn(ch(), "query");
+	try {
+		const res = await compare(query);
+		expect((await res.clone().arrayBuffer()).byteLength).toBeLessThanOrEqual(
+			256 * 1024,
+		);
+		const overview = await ok(res);
+		expect(overview).toEqual({
+			project_id: project,
+			source: "client_reported",
+			version: "comparison.v1",
+			view: "overview",
+			baseline: { ...query.baseline, build: "b1", state: "sealed_complete" },
+			candidate: {
+				...query.candidates[0],
+				build: "b2",
+				state: "sealed_complete",
+			},
+			metrics: expected,
+		});
+		expect(overview.metrics).toMatchObject([
+			{
+				baseline: { rate: 0 },
+				candidate: { rate: 1 },
+				comparison: { delta: 100, paired: 1, changes: { improved: 1 } },
+			},
+			{
+				baseline: { median: 0 },
+				candidate: { median: 5 },
+				comparison: { delta: 5, paired: 1, changes: { regressed: 1 } },
+			},
+			{
+				candidate: { frequencies: [{ value: "b", count: 1 }] },
+				comparison: { delta: null, paired: 1, reasons: ["unordered"] },
+			},
+		]);
+		expect(clickhouse).not.toHaveBeenCalled();
+		const reads: string[] = [];
+		for (const [sql] of postgres.mock.calls) {
+			if (typeof sql !== "string") continue;
+			expect(sql).not.toMatch(/^\s*(INSERT|UPDATE|DELETE)\b/i);
+			if (sql.includes("external_evaluation_")) reads.push(sql);
+		}
+		expect(reads.length).toBeLessThanOrEqual(3);
+		expect(
+			reads.filter((sql) => sql.includes("external_evaluation_attempts"))
+				.length,
+		).toBeLessThanOrEqual(2);
+	} finally {
+		postgres.mockRestore();
+		clickhouse.mockRestore();
+	}
+});
+
+test("external comparison overview retains baseline legacy definitions when a candidate metric is missing", async () => {
+	const baseline = await sealed(input, [
+		measured,
+		{ ...measured, ...nextCell },
+	]);
+	const candidate = await sealed(
+		{
+			...input,
+			manifest: {
+				...manifest,
+				definitions: [{ name: "exact", type: "boolean" }],
+			},
+		},
+		[
+			{ ...measured, scores: [measured.scores[0]] },
+			{ ...measured, ...nextCell, scores: [measured.scores[0]] },
+		],
+		"complete",
+	);
+	const candidates = [{ run_id: candidate, arm: "variant" }];
+	const query = { ...overviewSelection(baseline), candidates };
+	const result = await ok(await compare(query));
+	expect(result.metrics.map((row: { metric: string }) => row.metric)).toEqual([
+		"exact",
+		"latency",
+		"class",
+	]);
+	const single = await ok(
+		await compare({ ...selection(baseline), candidates, metric: "latency" }),
+	);
+	expect(result.metrics[1]).toEqual({
+		metric: "latency",
+		baseline: single.baseline.summary,
+		candidate: single.candidates[0].summary,
+		baseline_unit: "ms",
+		candidate_unit: null,
+		comparison: single.candidates[0].comparison,
+	});
+	expect(result.metrics[1]).toMatchObject({
+		candidate: { denominator: 0, omitted: 1 },
+		comparison: {
+			compatibility: "incompatible",
+			paired: 0,
+			delta: null,
+			changes: null,
+		},
+	});
+	expect(result.metrics[1].comparison.reasons).toContain("missing_metric");
+	expect(result.metrics[0].comparison.reasons).toContain("missing_declaration");
+});
+
+test("external comparison overview validates one distinct candidate and resolves both arms in the active Project", async () => {
+	const id = await sealed(input, [], "partial");
+	const foreign = await sealed(input, [], "partial", other);
+	const { run: pending } = await ok(await request("", input), 201);
+	const query = overviewSelection(id);
+	expect((await ok(await compare(query))).baseline.state).toBe(
+		"sealed_partial",
+	);
+	for (const fields of [
+		{ metric: "exact" },
+		{ candidates: [] },
+		{ candidates: [...query.candidates, { run_id: foreign, arm: "variant" }] },
+		{ candidates: [{ ...query.baseline, run_id: id.toUpperCase() }] },
+	])
+		expect((await compare({ ...query, ...fields })).status).toBe(400);
+	expect((await compare(query, other)).status).toBe(404);
+	const foreignArm = { run_id: foreign, arm: "variant" };
+	const pendingArm = { run_id: String(pending.id), arm: "control" };
+	expect((await compare({ ...query, baseline: pendingArm })).status).toBe(409);
+	const refused = await compare({
+		...query,
+		baseline: pendingArm,
+		candidates: [foreignArm],
+	});
+	expect(refused.status).toBe(404);
+	expect(await refused.json()).toEqual({
+		code: "NOT_FOUND",
+		message: "Evidence unavailable",
+	});
+	expect((await compare(query, project, "")).status).toBe(401);
+});
 
 const selector = {
 	suite: declaration.suite,
@@ -2038,6 +2233,14 @@ test("external comparison keeps cookie CSRF and organization boundaries on read-
 		(await ok(await compare(query, scope, writerAuth, headers))).project_id,
 	).toBe(scope);
 	expect((await compare(query, scope)).status).toBe(404);
+	const overview = overviewSelection(run.id);
+	expect((await compare(overview, scope, writerAuth, { cookie })).status).toBe(
+		403,
+	);
+	expect(
+		(await ok(await compare(overview, scope, writerAuth, headers))).project_id,
+	).toBe(scope);
+	expect((await compare(overview, scope)).status).toBe(404);
 	const local = selection(await sealed(input, [], "partial"));
 	expect(
 		(

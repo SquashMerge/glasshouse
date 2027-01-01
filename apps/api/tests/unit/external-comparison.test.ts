@@ -107,6 +107,34 @@ test("signed safe-integer endpoints do not reverse the paired median delta", () 
 	});
 });
 
+test("paired numeric delta is the median difference within trials, not the difference of arm medians", () => {
+	const { candidate } = projection(
+		[0.2, 0.3, 0.4, 1, 1.1, 1.2],
+		[1.3, 0.29, 0.39, 0.99, 1.09, 1.19],
+	);
+	expect(candidate.paired_baseline).toBe(0.7);
+	expect(candidate.paired_candidate).toBe(1.04);
+	expect(candidate.paired).toBe(6);
+	expect(candidate.changes).toEqual({
+		improved: 1,
+		regressed: 5,
+		unchanged: 0,
+	});
+	expect(candidate.delta).toBeCloseTo(-0.01, 14);
+});
+
+test("an even median averages the two central differences without intermediate rounding", () => {
+	const { candidate } = projection([1, 0], [0.25, 0.5]);
+	expect(candidate.delta).toBe(-0.125);
+	const tiny = Number.MIN_VALUE;
+	expect(projection([tiny, 0], [0, 3 * tiny]).candidate.delta).toBe(tiny);
+});
+
+test("an odd median uses the central paired difference", () => {
+	const { candidate } = projection([1, 2, 9], [20, 1, 7]);
+	expect(candidate.delta).toBe(-1);
+});
+
 test("a large signed cancellation retains a small contribution to the mean", () => {
 	const { baseline } = projection(
 		[-5_000_000_000_000_000, 0.25, 5_000_000_000_000_000],

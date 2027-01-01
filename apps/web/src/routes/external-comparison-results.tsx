@@ -1,16 +1,16 @@
-import { useEffect, useId, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 import { compareExternalRuns } from "../lib/api";
-import type { Selection, ComparisonRequest } from "../lib/external-comparison";
+import type { ComparisonRequest, Selection } from "../lib/external-comparison";
 import { Coverage } from "./external-comparison-coverage";
-import { ComparisonPages, firstPage } from "./external-comparison-pages";
 import {
 	Attempts,
 	Groups,
 	type Level,
 	titles,
 } from "./external-comparison-detail";
+import { ComparisonPages, firstPage } from "./external-comparison-pages";
 import {
 	isEvidenceUnavailable,
 	LoadError,
@@ -26,6 +26,7 @@ export function Results({
 	remember,
 	onUnavailable,
 	restoreFocus,
+	backToOverview,
 }: {
 	scope: Scope;
 	selection: Selection;
@@ -35,6 +36,7 @@ export function Results({
 	remember: () => void;
 	onUnavailable: () => void;
 	restoreFocus: boolean;
+	backToOverview?: () => void;
 }) {
 	const { filter, trail } = levels.at(-1)!;
 	const [keepCoverage, setKeepCoverage] = useState(false);
@@ -93,12 +95,19 @@ export function Results({
 				>
 					Whole-arm coverage · {selection.metric}
 				</h3>
-				<Button
-					variant="outline"
-					onClick={() => edit(unavailable || refreshPicker.current)}
-				>
-					Edit selection
-				</Button>
+				<div className="flex flex-wrap gap-2">
+					{backToOverview && !unavailable && (
+						<Button variant="outline" onClick={backToOverview}>
+							Back to all metrics
+						</Button>
+					)}
+					<Button
+						variant="outline"
+						onClick={() => edit(unavailable || refreshPicker.current)}
+					>
+						Edit selection
+					</Button>
+				</div>
 			</div>
 			{result.data && !result.isError && <Coverage data={result.data} />}
 			<div

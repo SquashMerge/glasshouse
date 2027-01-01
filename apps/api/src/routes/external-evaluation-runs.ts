@@ -11,8 +11,8 @@ import { pgPool } from "../db/postgres.js";
 import { logger } from "../lib/logger.js";
 import { ErrorEnvelope, IdParam } from "../schemas/common.js";
 import {
-	compareExternal,
-	externalComparison,
+	compareExternalRequest,
+	externalComparisonResponse,
 } from "../schemas/external-comparison.js";
 import {
 	appendExternal,
@@ -283,12 +283,12 @@ export const externalEvaluationRoutes = [
 				"Compare sealed client-reported arms (read-only; no gate or execution)",
 			request: {
 				query: externalScope,
-				body: { required: true, content: content(compareExternal) },
+				body: { required: true, content: content(compareExternalRequest) },
 			},
 			responses: {
 				200: response(
 					"Sealed evidence, including descriptive mismatches",
-					externalComparison,
+					externalComparisonResponse,
 				),
 				...errors,
 				403: response("Origin or CSRF failure"),
@@ -296,7 +296,7 @@ export const externalEvaluationRoutes = [
 				413: response("Request or response exceeds the byte limit"),
 			},
 		}),
-		handle<z.infer<typeof compareExternal>>((c) => ({
+		handle<z.infer<typeof compareExternalRequest>>((c) => ({
 			kind: "compare",
 			input: c.req.valid("json"),
 		})),

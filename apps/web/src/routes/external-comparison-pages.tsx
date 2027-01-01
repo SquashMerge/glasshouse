@@ -1,5 +1,6 @@
 import { Button } from "../components/ui/button";
 import type { ExternalRunSummary } from "../lib/api";
+import { cn } from "../lib/utils";
 
 export type RunOption = Pick<
 	ExternalRunSummary,
@@ -46,19 +47,21 @@ export function ComparisonPages({
 	next,
 	loading,
 	change,
+	className,
 }: {
 	label: "runs" | "categories" | "items" | "trials";
 	trail: Trail;
 	next?: string | null;
 	loading: boolean;
 	change: (trail: Trail) => void;
+	className?: string;
 }) {
 	const { page, cursors } = trail;
 	const cropped = page > cursors.length + 1;
 	return (
 		<nav
 			aria-label={`${label} pages`}
-			className="flex flex-wrap items-center gap-2"
+			className={cn("flex flex-wrap items-center gap-2", className)}
 		>
 			<span role="status" className="mr-2 text-muted-foreground">
 				{loading ? `Loading ${label}…` : `Page ${page}`}

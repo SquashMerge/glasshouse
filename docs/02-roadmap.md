@@ -54,7 +54,7 @@ tracks, neither a release prerequisite nor a Registry implementation.
 | Prompt management and optimization | Available | Immutable prompt versions, labels/provenance, guarded GEPA workflows, review-required outcomes, and lifecycle/SSE coverage. |
 | Dataset lifecycle and Evaluation definitions | Available | Project-scoped Datasets and versions, stable Evaluation identity, ETag-protected definition drafts, immutable Definition Versions, and archive/restore/tombstone lifecycle routes. |
 | Managed Evaluations and feedback | Available | Pinned configured-LLM Runs, cancellation/recovery, [bounded evidence and comparisons](evaluation-run-evidence.md), [Admin-approved gates](evaluation-gates.md), and human feedback. Historical `legacy_ad_hoc` Experiments are not Managed Run aliases. |
-| External evidence | Available | [Scores API](api-scores.md) for standalone Trace/Observation results; separate [external run reports](external-evaluation-results.md) with trial and attempt inspection, sealed-arm comparison, history, exact-build status and audited Admin JSONL export. Neither is a Managed Run or a gate input. |
+| External evidence | Available | [Scores API](api-scores.md) for standalone Trace/Observation results; separate [external run reports](external-evaluation-results.md) with trial and attempt inspection, a two-arm metrics overview, single-metric drill-down, history, exact-build status and audited Admin JSONL export. Neither is a Managed Run or a gate input. |
 | Local identity and Project isolation | Available | [Local accounts, sessions and manual enrollment](local-account-management.md), organization-wide Admin/User/Read-only roles, server-authorized Project selection, scoped REST/worker/SSE/telemetry, and governed Project lifecycle. BYO IdP remains future work. |
 | Governance and operations | Available | Project redaction, preview and bounded retention, content-free audit, [self-hosted Compose](self-hosted-production.md), and [backup and isolated restore](backup-restore.md). Versioned release tooling is present; publishing a verified release is separate. |
 
@@ -83,12 +83,12 @@ still tracked there.
 
 ### 2. Tighten the existing evidence loop
 
-- **External comparisons:** the current UI compares one selected metric at a
-  time. [#125](https://github.com/SquashMerge/glasshouse/issues/125) tracks the
-  numerical distinction between the difference of medians and the median of
-  per-pair differences; [#126](https://github.com/SquashMerge/glasshouse/issues/126)
-  tracks a two-arm overview across metrics. Do not interpret the current numeric
-  paired delta as a typical per-trial change. See the [current comparison rules](external-evaluation-results.md#compare-sealed-arms).
+- **External comparison adoption:** the two-arm overview and corrected paired
+  numeric delta have landed ([#139](https://github.com/SquashMerge/glasshouse/pull/139)).
+  Validate each external runner's coverage and metric semantics before relying
+  on its comparisons. Existing numeric `comparison.v1` consumers must interpret
+  `delta` as the median of matched candidate-minus-baseline differences, not the
+  difference of the two arm medians. See the [comparison rules](external-evaluation-results.md#compare-sealed-arms).
 - **Managed evaluation and reviewer UX:** improve trace-to-case handoff, case
   authoring, evidence-linked comparisons, provenance and evidence coverage
   ([#60](https://github.com/SquashMerge/glasshouse/issues/60),

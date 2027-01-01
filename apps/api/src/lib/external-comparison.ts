@@ -1,12 +1,12 @@
 import type {
-	Attempt,
-	CreateExternal,
-} from "../schemas/external-evaluation-runs.js";
-import type {
 	ComparisonReason,
 	ExternalComparison,
 	GroupQuery,
 } from "../schemas/external-comparison.js";
+import type {
+	Attempt,
+	CreateExternal,
+} from "../schemas/external-evaluation-runs.js";
 
 type Manifest = CreateExternal["manifest"];
 export type Observation = {
@@ -102,6 +102,16 @@ function quantile(sorted: number[], numerator: number, denominator: number) {
 			scoreUnits(b) * BigInt(weight),
 		BigInt(denominator),
 	);
+}
+
+function medianDifference(differences: bigint[]) {
+	differences.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+	const middle = Math.floor(differences.length / 2);
+	const upper = differences[middle]!;
+	// Round once, after selecting (and for an even sample, averaging) exact differences.
+	return differences.length % 2
+		? roundedScore(upper, 1n)
+		: roundedScore(differences[middle - 1]! + upper, 2n);
 }
 
 function mean(values: number[]) {
@@ -292,9 +302,11 @@ function compare(
 	const policy = base.manifest.comparison?.metrics.find(
 		(p) => p.name === metric,
 	);
+	const binary = policy?.aggregation === "rate";
 	const baseline = new Map(base.cells.map((c) => [key(c), c]));
 	const matchedLeft: number[] = [],
 		matchedRight: number[] = [];
+	const differences: bigint[] = [];
 	const changes = { improved: 0, unchanged: 0, regressed: 0 };
 	let shared = 0,
 		both_supplied = 0,
@@ -323,12 +335,12 @@ function compare(
 			y = Number(cell.value);
 		matchedLeft.push(x);
 		matchedRight.push(y);
+		if (!binary) differences.push(scoreUnits(y) - scoreUnits(x));
 		if (x === y) changes.unchanged++;
 		else if (y > x === (policy.direction === "higher")) changes.improved++;
 		else changes.regressed++;
 	}
 	const paired = context.compatibility === "strict" ? both_supplied : 0;
-	const binary = policy?.aggregation === "rate";
 	const aggregate = (values: number[]) =>
 		!values.length
 			? null
@@ -388,7 +400,9 @@ function compare(
 		ratio_unavailable,
 		available_median_ratio: medianRatio,
 		delta: headline
-			? (paired_candidate - paired_baseline) * (binary ? 100 : 1)
+			? binary
+				? (paired_candidate - paired_baseline) * 100
+				: medianDifference(differences)
 			: null,
 		delta_unit: headline
 			? binary

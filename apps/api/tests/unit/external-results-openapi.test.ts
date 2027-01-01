@@ -407,6 +407,108 @@ test("external comparison OpenAPI describes strict selectors and nullable eviden
 		);
 });
 
+test("external comparison OpenAPI supports a bounded overview without changing single-metric models", async () => {
+	const doc = await document();
+	const op = doc.paths["/v1/external-evaluation-runs/compare"].post;
+	expect(op.requestBody.content["application/json"].schema.$ref).toBe(
+		"#/components/schemas/CompareExternalRuns",
+	);
+	expect(doc.components.schemas.CompareExternalRuns).toMatchObject({
+		discriminator: {
+			propertyName: "view",
+			mapping: { overview: "#/components/schemas/ExternalOverviewQuery" },
+		},
+	});
+	const validate = (schema: object) =>
+		new Ajv2020({ strict: false, validateFormats: false }).compile({
+			...schema,
+			components: doc.components,
+		});
+	const request = validate(op.requestBody.content["application/json"].schema);
+	const response = validate(
+		op.responses[200]!.content["application/json"].schema,
+	);
+	const baseline = { run_id: id, arm: "a" };
+	const candidate = { run_id: id, arm: "b" };
+	const query = {
+		version: "comparison.v1",
+		view: "overview",
+		baseline,
+		candidates: [candidate],
+	};
+	expect(request(query)).toBe(true);
+	for (const fields of [
+		{ candidates: [] },
+		{ candidates: [candidate, { ...candidate, arm: "c" }] },
+		{ candidates: [{ ...candidate, build: "b2" }] },
+		{ metric: "exact" },
+		{ limit: 1 },
+		{ cursor: "abc" },
+		{ category: "basic" },
+		{ target: { run_id: id, ...cell } },
+	])
+		expect(request({ ...query, ...fields })).toBe(false);
+
+	const left = { ...baseline, build: "b1", state: "sealed_partial" as const };
+	const right = {
+		...candidate,
+		build: "b2",
+		state: "sealed_complete" as const,
+	};
+	const arm = {
+		manifest: externalManifest.parse({
+			...manifest,
+			arms: [left, right].map(({ arm, build }) => ({ arm, build })),
+		}),
+		reported_by_actor_id: id,
+		sealed_by_actor_id: id,
+		created_at: now,
+		sealed_at: now,
+		predecessor_id: null,
+		cells: [],
+	};
+	const pair = projectComparison(
+		{ ...left, ...arm },
+		[{ ...right, ...arm }],
+		"exact",
+	);
+	const row = {
+		metric: "exact",
+		baseline: pair.baseline.summary,
+		candidate: pair.candidates[0]!.summary,
+		baseline_unit: null,
+		candidate_unit: null,
+		comparison: pair.candidates[0]!.comparison,
+	};
+	const result = {
+		project_id: id,
+		source: "client_reported",
+		version: "comparison.v1",
+		view: "overview",
+		baseline: left,
+		candidate: right,
+		metrics: [row],
+	};
+	expect(response(result)).toBe(true);
+	for (const fields of [
+		{ baseline: { ...left, state: "uploading" } },
+		{ baseline: { ...left, manifest } },
+		{ candidate: { ...right, reported_by_actor_id: id } },
+		{ metrics: [] },
+		{ metrics: Array(17).fill(row) },
+		{ metrics: [{ ...row, candidate_unit: undefined }] },
+		{ metrics: [{ ...row, trace: null }] },
+		{ rows: [] },
+		{ evidence: null },
+	])
+		expect(response({ ...result, ...fields })).toBe(false);
+	expect(doc.components.schemas.ExternalComparison).toMatchObject({
+		properties: {
+			view: { enum: ["summary", "categories", "items", "trials", "evidence"] },
+		},
+	});
+});
+
 test("external OpenAPI strictly accepts real manifest, attempt, receipt and nullable trial shapes", async () => {
 	const doc = await document();
 	for (const [name, value] of Object.entries({
