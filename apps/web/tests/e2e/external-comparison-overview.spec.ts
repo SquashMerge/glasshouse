@@ -228,7 +228,8 @@ test("compares all declared metrics and drills into the paired cost result", asy
 			scale: "css",
 			animations: "disabled",
 		});
-	for (const width of [1440, 1120, 1106, 1090, 1024, 375, 320]) {
+	const phoneActionWidths: number[] = [];
+	for (const width of [1440, 1120, 1106, 1090, 1024, 375, 346, 345, 320]) {
 		await page.setViewportSize({ width, height: 812 });
 		await expect
 			.poll(() => main.evaluate((el) => el.scrollWidth - el.clientWidth))
@@ -269,7 +270,10 @@ test("compares all declared metrics and drills into the paired cost result", asy
 				`details and the metric share a header at ${width}px`,
 			)
 			.toBeLessThanOrEqual(2);
-		if (width <= 375) expect.soft(action!.height).toBeGreaterThanOrEqual(44);
+		if (width <= 375) {
+			expect.soft(action!.height).toBeGreaterThanOrEqual(44);
+			phoneActionWidths.push(action.width);
+		}
 		if (width === 1106 && process.env.E2E_CAPTURE_EXTERNAL_COMPARE === "1") {
 			await page.setViewportSize({ width, height: 1240 });
 			await heading.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
@@ -281,6 +285,11 @@ test("compares all declared metrics and drills into the paired cost result", asy
 			});
 		}
 	}
+	// Widening a phone viewport must not give the row label less room.
+	expect(
+		Math.max(...phoneActionWidths) - Math.min(...phoneActionWidths),
+		"the detail action reserves consistent space in the phone layout",
+	).toBeLessThanOrEqual(1);
 	await button("View details for queue").scrollIntoViewIfNeeded();
 	await expect(button("View details for queue")).toBeInViewport();
 	await cost.scrollIntoViewIfNeeded();
