@@ -1,27 +1,28 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { Label } from "../components/ui/label";
 import { Select } from "../components/ui/select";
-import { listExternalRuns, getBaselineMetrics } from "../lib/api";
-import type { Selection } from "../lib/external-comparison";
-import { getAuthSession, type AuthSession } from "../lib/auth";
+import { getBaselineMetrics, listExternalRuns } from "../lib/api";
+import { type AuthSession, getAuthSession } from "../lib/auth";
+import type { OverviewRequest, Selection } from "../lib/external-comparison";
 import { sideName } from "./external-comparison-coverage";
 import type { Level } from "./external-comparison-detail";
+import { OverviewResults } from "./external-comparison-overview";
 import {
 	ComparisonPages,
-	RunOptions,
 	createdAt,
-	type RunOption,
 	firstPage,
+	type RunOption,
+	RunOptions,
 	type Trail,
 } from "./external-comparison-pages";
 import { Results } from "./external-comparison-results";
 import {
-	useHistoryNavigation,
 	sessionKey,
+	useHistoryNavigation,
 } from "./external-history-navigation";
 import {
 	EvaluationsHeader,
@@ -41,6 +42,7 @@ function RunCreatedAt({ run }: { run: RunOption }) {
 	);
 }
 type Slot = { label: string; run?: RunOption; arm: string };
+type OverviewChoice = { request: OverviewRequest; metrics: string[] };
 function pickerSlot(index: number): Slot {
 	return { label: sideName(index), arm: "" };
 }
@@ -54,6 +56,7 @@ const returns = new WeakMap<
 		slots: Slot[];
 		pages: Trail;
 		levels: Level[];
+		overview?: OverviewChoice;
 	} & ({ historyVisit: string } | { selection: Selection })
 >();
 
@@ -119,6 +122,7 @@ function Workspace({ scope }: { scope: Scope }) {
 	const [selection, setSelection] = useState<Selection | undefined>(
 		back?.selection ?? handoff?.selection,
 	);
+	const [overview, setOverview] = useState(back?.overview);
 	const [levels, setLevels] = useState<Level[]>(
 		back?.levels ??
 			(handoff ? [{ filter: { view: "categories" }, trail: firstPage }] : []),
@@ -134,14 +138,14 @@ function Workspace({ scope }: { scope: Scope }) {
 	const runs = useQuery({
 		...options,
 		queryKey: [...scope, "picker", visit, pickerVersion, cursor],
-		enabled: !selection,
+		enabled: !selection && !overview,
 		queryFn: ({ signal }) => listExternalRuns(scope[3], cursor, signal),
 	});
 	const baseline = slots[0]!.run?.id;
 	const metrics = useQuery({
 		...options,
 		queryKey: [...scope, "metrics", visit, pickerVersion, baseline],
-		enabled: !!baseline && !selection,
+		enabled: !!baseline && !selection && !overview,
 		queryFn: ({ signal }) => getBaselineMetrics(scope[3], baseline!, signal),
 	});
 	const sides = slots.map(({ run, arm }) => ({ run_id: run?.id ?? "", arm }));
@@ -149,6 +153,7 @@ function Workspace({ scope }: { scope: Scope }) {
 	useEffect(() => {
 		if (
 			!selection &&
+			!overview &&
 			focus.current &&
 			runs.data &&
 			(focus.current !== "metric" || metrics.data)
@@ -156,8 +161,8 @@ function Workspace({ scope }: { scope: Scope }) {
 			document.getElementById(focus.current)?.focus();
 			focus.current = null;
 		}
-	}, [selection, runs.data, slots, metrics.data]);
-	const ready =
+	}, [selection, overview, runs.data, slots, metrics.data]);
+	const armsReady =
 		runs.isSuccess &&
 		slots.every(
 			(s) =>
@@ -165,10 +170,30 @@ function Workspace({ scope }: { scope: Scope }) {
 				s.run.state !== "uploading" &&
 				s.run.manifest.arms.some((a) => a.arm === s.arm),
 		) &&
-		new Set(sides.map((s) => `${s.run_id}:${s.arm}`)).size === slots.length &&
-		metrics.data?.some((d) => d.name === metric);
+		new Set(sides.map((s) => `${s.run_id}:${s.arm}`)).size === slots.length;
+	const ready = armsReady && metrics.data?.some((d) => d.name === metric);
+	const overviewReady = armsReady && slots.length === 2 && metrics.isSuccess;
 	function update(index: number, next: Slot) {
 		setSlots(slots.map((s, i) => (i === index ? next : s)));
+	}
+	function openMetric(nextMetric: string, arms: Omit<Selection, "metric">) {
+		setMetric(nextMetric);
+		setLevels([{ filter: { view: "categories" }, trail: firstPage }]);
+		setSelection({ ...arms, metric: nextMetric });
+	}
+	function edit(refreshPicker: boolean) {
+		if (handoff || refreshPicker) forgetReturn();
+		setHandoff(undefined);
+		if (refreshPicker) {
+			// Previously authorized options are not a fresh picker after denial.
+			setSlots([pickerSlot(0), pickerSlot(1)]);
+			setMetric("");
+			setPages(firstPage);
+			setPickerVersion((version) => version + 1);
+		}
+		focus.current = "run-0";
+		setOverview(undefined);
+		setSelection(undefined);
 	}
 	if (selection)
 		return (
@@ -177,7 +202,11 @@ function Workspace({ scope }: { scope: Scope }) {
 				selection={selection}
 				levels={levels}
 				setLevels={setLevels}
-				onUnavailable={forgetReturn}
+				onUnavailable={() => {
+					forgetReturn();
+					setOverview(undefined);
+				}}
+				backToOverview={overview && (() => setSelection(undefined))}
 				restoreFocus={!!back && levels === back.levels}
 				remember={() => {
 					if (entry)
@@ -185,6 +214,7 @@ function Workspace({ scope }: { scope: Scope }) {
 							key,
 							pages,
 							...(handoff ? { historyVisit: handoff.visit } : { selection }),
+							overview,
 							levels,
 							slots: slots.map(({ label, run, arm }) => ({
 								label,
@@ -203,18 +233,19 @@ function Workspace({ scope }: { scope: Scope }) {
 							})),
 						});
 				}}
-				edit={(refreshPicker) => {
-					if (handoff || refreshPicker) forgetReturn();
-					setHandoff(undefined);
-					if (refreshPicker) {
-						// Previously authorized options are not a fresh picker after denial.
-						setSlots([pickerSlot(0), pickerSlot(1)]);
-						setMetric("");
-						setPages(firstPage);
-						setPickerVersion((version) => version + 1);
-					}
-					focus.current = "run-0";
-					setSelection(undefined);
+				edit={edit}
+			/>
+		);
+	if (overview)
+		return (
+			<OverviewResults
+				scope={scope}
+				request={overview.request}
+				metrics={overview.metrics}
+				edit={edit}
+				open={(name) => {
+					const { version, baseline, candidates } = overview.request;
+					openMetric(name, { version, baseline, candidates });
 				}}
 			/>
 		);
@@ -378,16 +409,33 @@ function Workspace({ scope }: { scope: Scope }) {
 					disabled={!ready}
 					onClick={() => {
 						if (!ready) return;
-						setLevels([{ filter: { view: "categories" }, trail: firstPage }]);
-						setSelection({
+						openMetric(metric, {
 							version: "comparison.v1",
 							baseline: sides[0]!,
 							candidates: sides.slice(1),
-							metric,
 						});
 					}}
 				>
 					Compare
+				</Button>
+				<Button
+					variant="outline"
+					className="min-h-11"
+					disabled={!overviewReady}
+					onClick={() => {
+						if (!overviewReady) return;
+						setOverview({
+							request: {
+								version: "comparison.v1",
+								view: "overview",
+								baseline: sides[0]!,
+								candidates: [sides[1]!],
+							},
+							metrics: metrics.data.map(({ name }) => name),
+						});
+					}}
+				>
+					Compare all metrics
 				</Button>
 				<p
 					role="status"
@@ -398,9 +446,16 @@ function Workspace({ scope }: { scope: Scope }) {
 						: incomplete > 0
 							? `To compare: Choose a run and arm for ${sideName(incomplete)}.`
 							: !metric && metrics.isSuccess
-								? "To compare: Choose a metric."
+								? overviewReady
+									? "To compare: Choose a metric or compare all metrics."
+									: "To compare: Choose a metric."
 								: null}
 				</p>
+				{slots.length > 2 && (
+					<p className="basis-full text-xs text-muted-foreground">
+						Comparing all metrics requires exactly one candidate.
+					</p>
+				)}
 			</div>
 			{metrics.isFetching && (
 				<p role="status" className="p-4">

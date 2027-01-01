@@ -2,8 +2,8 @@ import { Card } from "../components/ui/card";
 import type {
 	Comparison,
 	MetricSummary,
-	Side,
 	Pair,
+	Side,
 } from "../lib/external-comparison";
 import { RecordingStatus } from "./external-results";
 
@@ -91,6 +91,49 @@ function Interval({ summary }: { summary: MetricSummary }) {
 		)
 	);
 }
+export function PairedDelta({ pair, unit }: { pair: Pair; unit?: string }) {
+	const { delta, delta_unit } = pair;
+	if (!pair.can_show_headline || delta === null)
+		return (
+			<div>
+				<p className="font-semibold">No paired delta</p>
+				<p className="text-xs text-muted-foreground">
+					{reasonsText(pair) || "No comparable paired result"}
+				</p>
+			</div>
+		);
+	const numeric = delta_unit === "metric_unit";
+	const suffix = numeric ? unit : "percentage points";
+	return (
+		<div className="space-y-1">
+			<p className="font-mono text-base font-semibold">
+				<span className="font-sans text-sm">Paired delta: </span>
+				{delta > 0 ? "+" : delta < 0 ? "−" : ""}
+				{format.format(Math.abs(delta))}
+				{suffix ? ` ${suffix}` : ""}
+			</p>
+			{numeric && (
+				<p className="text-xs text-muted-foreground">
+					Median of trial differences · {pair.paired}{" "}
+					{pair.paired === 1 ? "pair" : "pairs"}
+					{pair.paired < 10 ? ". Small sample; interpret cautiously." : "."}
+				</p>
+			)}
+		</div>
+	);
+}
+
+export function ChangeCounts({ pair }: { pair: Pair }) {
+	const { changes } = pair;
+	return pair.can_classify_changes && changes ? (
+		<p>
+			<span className="text-success">{changes.improved} improved</span> ·{" "}
+			<span className="text-destructive">{changes.regressed} regressed</span> ·{" "}
+			{changes.unchanged} unchanged
+		</p>
+	) : null;
+}
+
 function Outcome({
 	pair,
 	unit,
@@ -102,38 +145,11 @@ function Outcome({
 	left: MetricSummary;
 	right: MetricSummary;
 }) {
-	const { changes, delta, delta_unit, available_median_ratio: ratio } = pair;
-	const deltaUnit =
-		delta_unit === "percentage_points"
-			? "percentage points"
-			: delta_unit === "metric_unit"
-				? unit
-				: null;
+	const ratio = pair.available_median_ratio;
 	return (
 		<div className="space-y-2">
-			{pair.can_classify_changes && changes && (
-				<p>
-					<span className="text-success">{changes.improved} improved</span> ·{" "}
-					<span className="text-destructive">
-						{changes.regressed} regressed
-					</span>{" "}
-					· {changes.unchanged} unchanged
-				</p>
-			)}
-			{pair.can_show_headline && delta !== null && deltaUnit ? (
-				<p className="font-mono text-base font-semibold">
-					<span className="font-sans text-sm">Paired delta: </span>
-					{delta > 0 ? "+" : delta < 0 ? "−" : ""}
-					{format.format(Math.abs(delta))} {deltaUnit}
-				</p>
-			) : (
-				<div>
-					<p className="font-semibold">No paired delta</p>
-					{pair.reasons.length > 0 && (
-						<p className="text-xs text-muted-foreground">{reasonsText(pair)}</p>
-					)}
-				</div>
-			)}
+			<PairedDelta pair={pair} unit={unit} />
+			<ChangeCounts pair={pair} />
 			{pair.can_show_ratio && ratio !== null && (
 				<p>
 					Available-sample median ratio: {format.format(ratio)}×{" "}

@@ -10,9 +10,11 @@ import {
 import { projectHistory } from "../lib/external-history.js";
 import type { TrustedTenantContext } from "../middleware/auth.js";
 import {
-	type CompareExternal,
+	type CompareExternalRequest,
 	type ExternalComparison,
+	type ExternalComparisonOverview,
 	externalComparison,
+	externalOverview,
 	type GroupQuery,
 } from "../schemas/external-comparison.js";
 import {
@@ -49,7 +51,7 @@ import {
 
 export type ExternalOperation =
 	| { kind: "list" }
-	| { kind: "compare"; input: CompareExternal }
+	| { kind: "compare"; input: CompareExternalRequest }
 	| { kind: "history"; input: HistoryQuery }
 	| { kind: "revision-status"; input: RevisionStatusQuery }
 	| { kind: "detail" | "trials"; id: string }
@@ -479,7 +481,7 @@ async function selectedRuns(db: PoolClient, scope: Scope, ids: string[]) {
 
 function selectedArms(
 	runs: Awaited<ReturnType<typeof selectedRuns>>,
-	selectors: CompareExternal["baseline"][],
+	selectors: CompareExternalRequest["baseline"][],
 ) {
 	const selected = selectors.map((selector) => {
 		const run = runs.get(selector.run_id);
@@ -506,24 +508,28 @@ function selectedArms(
 	});
 }
 
+const latestArmCells = `FROM external_evaluation_cells c LEFT JOIN LATERAL (
+ SELECT attempt_index,outcome,scores FROM external_evaluation_attempts
+ WHERE organization_id=c.organization_id AND project_id=c.project_id AND run_id=c.run_id AND position=c.position
+ ORDER BY attempt_index DESC LIMIT 1) a ON true
+ WHERE c.organization_id=$1 AND c.project_id=$2 AND c.run_id=$3 AND c.arm=$4
+ ORDER BY c.item_key COLLATE "C",c.trial_index`;
+
+function armCategories(arm: Arm) {
+	return new Map(arm.manifest.items.map((i) => [i.item_key, i.category]));
+}
+
 async function latestCells(
 	db: PoolClient,
 	scope: Scope,
 	arm: Arm,
 	metric: string,
 ) {
-	const categories = new Map(
-		arm.manifest.items.map((i) => [i.item_key, i.category]),
-	);
+	const categories = armCategories(arm);
 	const cells = await db.query<Omit<Observation, "category">>(
 		`SELECT c.item_key,c.trial_index,a.attempt_index,a.outcome,
  (SELECT score->'value' FROM jsonb_array_elements(a.scores) score WHERE score->>'name'=$5) AS value
- FROM external_evaluation_cells c LEFT JOIN LATERAL (
- SELECT attempt_index,outcome,scores FROM external_evaluation_attempts
- WHERE organization_id=c.organization_id AND project_id=c.project_id AND run_id=c.run_id AND position=c.position
- ORDER BY attempt_index DESC LIMIT 1) a ON true
- WHERE c.organization_id=$1 AND c.project_id=$2 AND c.run_id=$3 AND c.arm=$4
- ORDER BY c.item_key COLLATE "C",c.trial_index`,
+ ${latestArmCells}`,
 		[...scope, arm.run_id, arm.arm, metric],
 	);
 	return cells.rows.map((cell) => ({
@@ -532,7 +538,86 @@ async function latestCells(
 	}));
 }
 
-async function compare(db: PoolClient, scope: Scope, input: CompareExternal) {
+async function latestArmScores(db: PoolClient, scope: Scope, arm: Arm) {
+	const categories = armCategories(arm);
+	const { rows } = await db.query<
+		Omit<Observation, "category" | "value"> & {
+			scores: Attempt["scores"] | null;
+		}
+	>(
+		`SELECT c.item_key,c.trial_index,a.attempt_index,a.outcome,a.scores
+ ${latestArmCells}`,
+		[...scope, arm.run_id, arm.arm],
+	);
+	const cells = rows.map(({ scores, ...cell }) => ({
+		...cell,
+		category: categories.get(cell.item_key)!,
+		values: scores?.length
+			? new Map(scores.map(({ name, value }) => [name, value]))
+			: null,
+	}));
+	return (metric: string): Arm => ({
+		...arm,
+		cells: cells.map(({ values, ...cell }) => ({
+			...cell,
+			value: values?.get(metric) ?? null,
+		})),
+	});
+}
+
+async function overview(
+	db: PoolClient,
+	scope: Scope,
+	base: Arm,
+	candidate: Arm,
+) {
+	const baselineMetric = await latestArmScores(db, scope, base);
+	const candidateMetric = await latestArmScores(db, scope, candidate);
+	const candidateDefinitions = new Map(
+		candidate.manifest.definitions.map((d) => [d.name, d]),
+	);
+	const identity = ({ run_id, arm, build, state }: Arm) => ({
+		run_id,
+		arm,
+		build,
+		state,
+	});
+	return {
+		baseline: identity(base),
+		candidate: identity(candidate),
+		metrics: base.manifest.definitions.map((definition) => {
+			const metric = definition.name;
+			const other = candidateDefinitions.get(metric);
+			const projected = projectComparison(
+				baselineMetric(metric),
+				[candidateMetric(metric)],
+				metric,
+			);
+			return {
+				metric,
+				baseline: projected.baseline.summary,
+				candidate: projected.candidates[0]!.summary,
+				baseline_unit:
+					definition.type === "numeric" ? (definition.unit ?? null) : null,
+				candidate_unit: other?.type === "numeric" ? (other.unit ?? null) : null,
+				comparison: projected.candidates[0]!.comparison,
+			};
+		}),
+	};
+}
+
+function checkComparisonSize(
+	result: ExternalComparison | ExternalComparisonOverview,
+) {
+	if (Buffer.byteLength(JSON.stringify(result)) > maxComparisonBytes)
+		throw new EvidenceError(413);
+}
+
+async function compare(
+	db: PoolClient,
+	scope: Scope,
+	input: CompareExternalRequest,
+) {
 	const selectors = [input.baseline, ...input.candidates];
 	const runs = await selectedRuns(
 		db,
@@ -540,14 +625,26 @@ async function compare(db: PoolClient, scope: Scope, input: CompareExternal) {
 		selectors.map((s) => s.run_id),
 	);
 	const arms = selectedArms(runs, selectors);
+	const context = {
+		project_id: scope[1],
+		source: "client_reported" as const,
+		version: input.version,
+	};
+	if (input.view === "overview") {
+		const result = {
+			...context,
+			view: input.view,
+			...(await overview(db, scope, arms[0]!, arms[1]!)),
+		};
+		checkComparisonSize(result);
+		return externalOverview.parse(result);
+	}
 	if (!arms[0]!.manifest.definitions.some((d) => d.name === input.metric))
 		throw new EvidenceError(400);
 	for (const arm of arms)
 		arm.cells = await latestCells(db, scope, arm, input.metric);
 	const result: ExternalComparison = {
-		project_id: scope[1],
-		source: "client_reported",
-		version: input.version,
+		...context,
 		view: input.view,
 		metric: input.metric,
 		...projectComparison(arms[0]!, arms.slice(1), input.metric),
@@ -581,8 +678,7 @@ async function compare(db: PoolClient, scope: Scope, input: CompareExternal) {
 		result.evidence = { run_id, trial };
 	} else if (input.view !== "summary")
 		comparisonPage(scope, input, arms, result);
-	if (Buffer.byteLength(JSON.stringify(result)) > maxComparisonBytes)
-		throw new EvidenceError(413);
+	checkComparisonSize(result);
 	return externalComparison.parse(result);
 }
 
@@ -675,6 +771,7 @@ async function history(
 
 type EvidenceResult =
 	| ExternalComparison
+	| ExternalComparisonOverview
 	| ExternalHistory
 	| ExternalRevisionStatus
 	| Run
