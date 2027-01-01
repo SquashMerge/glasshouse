@@ -1,18 +1,16 @@
 # Glasshouse product roadmap
 
-**Status:** Authoritative product sequencing; shipped capability status is noted below.
+**Status:** Authoritative product sequencing. “On `main`” describes the source tree, not a published release or a deployed instance.
 
 Glasshouse is an **agent-first observability and evaluation platform**. Its durable
 product promise is not a generic trace dashboard or a prompt playground: teams
 can turn production evidence into governed regression cases, run reproducible
 evaluations, understand the result, and deliberately improve their system.
 
-The Agent Registry remains strategic, but it is **not the next implementation
-slice**. We will first make the Dataset and Evaluation foundations dependable
-for real teams, with a simple user/role model and Bring Your Own Identity
-Provider (BYO IdP) support. An agent is introduced only after Glasshouse can
-reliably manage the data, evaluation definitions, access controls, and evidence
-that give an agent version meaning.
+The immediate priority is the first versioned self-hosted release. Build on the
+existing observability, Dataset and Evaluation foundations rather than waiting
+for an Agent Registry. MCP and built-in Investigations are separate planned
+tracks, neither a release prerequisite nor a Registry implementation.
 
 ## Product principles
 
@@ -46,71 +44,101 @@ that give an agent version meaning.
    registration call. Declarative manifests are an export/GitOps escape hatch,
    not a prerequisite for ordinary users.
 
-## What is already shipped
+## What is already on main
 
-| Capability | Status | Evidence / remaining boundary |
+| Capability | Status on `main` | Evidence / remaining boundary |
 |---|---|---|
-| Platform foundation and typed API | Shipped | PostgreSQL, ClickHouse, Valkey, Hono, React dashboard, generated OpenAPI clients, migrations, and CI quality gates. |
-| OTLP ingestion and trace viewer | Shipped | Logical Project-scoped traces across exports (#92), distinct observations, live updates, and [bounded exact discovery](03-otel-ingest.md#logical-traces-and-exact-discovery) for traces and observations. Log/metric discovery parity (#93) and external report links and collection (T1) remain separate. |
-| Prompt management and optimization | Shipped | Immutable prompt versions, labels/provenance, guarded GEPA workflows, review-required outcomes, and lifecycle/SSE coverage. |
-| Dataset lifecycle and Evaluation identity/Definition Version foundation | Shipped | Project-scoped Dataset lifecycle/versioning; stable Evaluation identity; ETag-protected definition drafts; immutable Definition Version publication/inspection; and archive/restore/tombstone lifecycle routes. |
-| Configured-LLM Experiment execution and feedback first pass | Shipped | Experiment execution/results, benchmark runs, cancellation/recovery, and human-review workflow. Historical Experiments remain `legacy_ad_hoc` records; current Experiment and benchmark starts require immutable Evaluation Run admission, which resolves typed Definition Versions and sampled snapshots before execution. |
-| Project isolation and lifecycle | Shipped | Organization/Project membership, server-authorized Project selection, scoped REST/worker/SSE/telemetry behavior, governed project lifecycle, and deletion safeguards. |
-| Governance | Shipped | Project-scoped policy drafts/approval, ingress redaction, safe previews, bounded retention, and content-free audit evidence. |
+| Platform foundation and typed API | Available | PostgreSQL, ClickHouse, Valkey, Hono, React dashboard, OpenAPI and client generation, migrations, and CI quality checks. |
+| OTLP and telemetry | Available | [OTLP/HTTP](03-otel-ingest.md) traces, logs and metrics, optional private OTLP/gRPC, logical traces across split exports, and [bounded exact discovery](03-otel-ingest.md#logical-traces-and-exact-discovery) for traces and observations. This does not add equivalent log/metric attribute discovery. |
+| Token and retained-text evidence | Preview available | Observation-level reports and clipping evidence, plus bounded whole-Trace and exact-session rollups. Not a cost or billing ledger; [#94](https://github.com/SquashMerge/glasshouse/issues/94) remains partial. |
+| Prompt management and optimization | Available | Immutable prompt versions, labels/provenance, guarded GEPA workflows, review-required outcomes, and lifecycle/SSE coverage. |
+| Dataset lifecycle and Evaluation definitions | Available | Project-scoped Datasets and versions, stable Evaluation identity, ETag-protected definition drafts, immutable Definition Versions, and archive/restore/tombstone lifecycle routes. |
+| Managed Evaluations and feedback | Available | Pinned configured-LLM Runs, cancellation/recovery, [bounded evidence and comparisons](evaluation-run-evidence.md), [Admin-approved gates](evaluation-gates.md), and human feedback. Historical `legacy_ad_hoc` Experiments are not Managed Run aliases. |
+| External evidence | Available | [Scores API](api-scores.md) for standalone Trace/Observation results; separate [external run reports](external-evaluation-results.md) with trial and attempt inspection, a two-arm metrics overview, single-metric drill-down, history, exact-build status and audited Admin JSONL export. Neither is a Managed Run or a gate input. |
+| Local identity and Project isolation | Available | [Local accounts, sessions and manual enrollment](local-account-management.md), organization-wide Admin/User/Read-only roles, server-authorized Project selection, scoped REST/worker/SSE/telemetry, and governed Project lifecycle. BYO IdP remains future work. |
+| Governance and operations | Available | Project redaction, preview and bounded retention, content-free audit, [self-hosted Compose](self-hosted-production.md), and [backup and isolated restore](backup-restore.md). Versioned release tooling is present; publishing a verified release is separate. |
 
-Shipped does **not** mean finished. P2 Dataset lifecycle and P3 Evaluation Run
-admission, execution, evidence, comparison, and gates are shipped. P4 #166a is
-strict client-reported introspection contract groundwork only; it does not ship
-Agent execution, Agno, an SDK, or the deferred #50 Agent Registry.
+The [Agent Introspection Report](agent-introspection-contract.md) is limited to
+client-reported references on an existing Evaluation Run task. It does not ship
+Agent execution, Agno, an SDK, or the deferred [Agent Registry](https://github.com/SquashMerge/glasshouse/issues/30).
 
-## Observability preview (not shipped)
+## Near-term priorities
 
-**Refs #94 (partial).** Within one authorized Project, the preview shows measured
-post-redaction input and output byte counts before and after retention clipping.
-It summarizes reported tokens for a retained Trace or an exact telemetry session
-ID and time window. These are operational measurements: missing reports are not
-zero, and missing totals are not inferred. Producer validation and cost evidence
-remain open. The preview does not calculate charges or provide billing data.
+### 1. Cut the first versioned self-hosted release
 
-## Target P2/P3 product definition (remaining work)
+Treat defects that undermine data integrity, tenant isolation, recovery or
+accessibility as release blockers. Start from a reviewed `main` with green
+required checks. Exercise the tagged Linux amd64 image and Compose bundle as
+an installer would: verify the archives,
+load the saved image without a registry pull for the application, and check fresh
+setup, HTTPS sign-in, OTLP/HTTP ingestion and readback, and backup/restore on the
+[supported datastore versions](datastore-upgrades.md). The release workflow
+creates a draft; a maintainer inspects the assets and notes before publishing.
+State platform and transport limits in the notes: Apple Silicon development is
+not an arm64 release bundle, and the bundle does not ship an OTLP/gRPC overlay.
+Keep [private GHCR snapshots](https://github.com/SquashMerge/glasshouse/issues/1)
+separate: the disabled-by-default workflow and image-only bundle exist, but
+private registry bootstrap, access verification and controlled publication are
+still tracked there.
 
-The current product combines the P2 Dataset lifecycle and P3.1 Evaluation
-identity/Definition Version route foundation with admitted configured-LLM
-Evaluation Runs, legacy Experiment runs, and human-feedback review. Evaluation
-Run evidence views and release/CI gates are shipped; schedules remain future
-work. The existing Experiment surface is not a shipped Evaluation Run alias.
+### 2. Tighten the existing evidence loop
 
-```text
-Authorized user in an organization / Project
-        ↓
-Observe production traces and human feedback
-        ↓
-Curate a project-scoped Dataset
-        ↓
-Run a configured-LLM Experiment
-        ↓
-Inspect evidence and deliberately improve a prompt or Dataset, repeat
-```
+- **External comparison adoption:** the two-arm overview and corrected paired
+  numeric delta have landed ([#139](https://github.com/SquashMerge/glasshouse/pull/139)).
+  Validate each external runner's coverage and metric semantics before relying
+  on its comparisons. Existing numeric `comparison.v1` consumers must interpret
+  `delta` as the median of matched candidate-minus-baseline differences, not the
+  difference of the two arm medians. See the [comparison rules](external-evaluation-results.md#compare-sealed-arms).
+- **Managed evaluation and reviewer UX:** improve trace-to-case handoff, case
+  authoring, evidence-linked comparisons, provenance and evidence coverage
+  ([#60](https://github.com/SquashMerge/glasshouse/issues/60),
+  [#61](https://github.com/SquashMerge/glasshouse/issues/61),
+  [#62](https://github.com/SquashMerge/glasshouse/issues/62),
+  [#63](https://github.com/SquashMerge/glasshouse/issues/63),
+  [#67](https://github.com/SquashMerge/glasshouse/issues/67)). Improve the
+  existing optimization, large-trace and home surfaces separately
+  ([#64](https://github.com/SquashMerge/glasshouse/issues/64),
+  [#65](https://github.com/SquashMerge/glasshouse/issues/65),
+  [#66](https://github.com/SquashMerge/glasshouse/issues/66)).
+- **Telemetry and onboarding:** trace and observation filters cover part of
+  [#93](https://github.com/SquashMerge/glasshouse/issues/93); the same exact
+  discovery contract does not cover logs and metrics. [#94](https://github.com/SquashMerge/glasshouse/issues/94)
+  still tracks producer recognition and cost evidence: Claude Code token
+  reports need not qualify for aggregation, and costs are not inferred. The
+  Quick Start distinguishes Docker-only use from host development; host-tool
+  checking and automatic local override handling remain follow-ups in
+  [#95](https://github.com/SquashMerge/glasshouse/issues/95).
 
-The target P2/P3 Glasshouse loop is:
+### 3. Two planned investigation tracks
 
-```text
-Authorized user in an organization / Project
-        ↓
-Observe production traces and human feedback
-        ↓
-Curate a governed, versioned Dataset
-        ↓
-Publish a reusable, versioned Evaluation definition (P3.1 route foundation shipped)
-        ↓
-Resolve immutable inputs and execute a durable Evaluation Run (shipped P3)
-        ↓
-Inspect evidence, promote a deliberate improvement, repeat
-```
+**External clients: [Glasshouse MCP](https://github.com/SquashMerge/glasshouse/issues/127).**
+Start with a local stdio adapter and a revocable Project-scoped product
+credential whose read-only limits are enforced by the API, not just the client
+([#128](https://github.com/SquashMerge/glasshouse/issues/128)). Add bounded,
+citable telemetry tools ([#129](https://github.com/SquashMerge/glasshouse/issues/129)).
+Separately grant evidence-only Dataset draft capture and execution of
+preapproved, pinned managed evaluations
+([#130](https://github.com/SquashMerge/glasshouse/issues/130)); those actions need
+their own authorization, audit and budget limits. Only then pilot a recurring
+regression workflow in one opt-in Project
+([#131](https://github.com/SquashMerge/glasshouse/issues/131)). Evaluation-guided
+prompt recommendations are an optional exploration
+([#132](https://github.com/SquashMerge/glasshouse/issues/132)), not authority to
+start optimization or promote a prompt.
 
-The current configured-LLM execution path remains a supported target while the
-platform matures. It lets teams prove Dataset and Evaluation behavior without
-pretending that an Agent Registry already exists.
+**In-app triage: [Glasshouse Investigations](https://github.com/SquashMerge/glasshouse/issues/133).**
+Replay recurring error-marked traces in a Project-scoped shadow detector first
+([#134](https://github.com/SquashMerge/glasshouse/issues/134)). Shadow makes no
+live finding writes or provider calls. Then offer an evidence-linked inbox and
+human triage without AI ([#136](https://github.com/SquashMerge/glasshouse/issues/136)),
+with manual regression-case handoff, pinned evaluation links and separately
+measured recurrence ([#137](https://github.com/SquashMerge/glasshouse/issues/137)).
+Only enable an optional cited investigator after a separate quality, outbound
+data and budget gate ([#135](https://github.com/SquashMerge/glasshouse/issues/135),
+[#138](https://github.com/SquashMerge/glasshouse/issues/138)). An error-marked
+trace does not prove user impact; incomplete coverage does not prove recovery.
+This track does not depend on MCP. Neither track publishes Datasets, promotes
+prompts, changes gates or deploys fixes on its own.
 
 ## Delivery rule for every roadmap slice
 
@@ -134,18 +162,7 @@ feature look complete while bypassing these conditions.
 
 ---
 
-## The execution sequence
-
-### Release hygiene — maintain the shipped baseline
-
-Land and validate narrowly scoped defect/security/UX fixes that protect the
-existing loop. These do not reorder the roadmap, but are release blockers when
-they affect data integrity, disclosure, tenant boundaries, lifecycle recovery,
-or accessibility.
-
-Current ready maintenance work should be handled independently from the larger
-feature tracks; it must not be bundled into the next foundational PR merely for
-convenience.
+## Foundation and later phases
 
 ### P1 — Identity, roles, and BYO IdP foundation
 
@@ -153,47 +170,47 @@ convenience.
 platform, while preserving the existing server-authorized organization/Project
 boundary.
 
-#### Target access model
+#### Current access model
 
-Glasshouse will standardize on three understandable roles:
+Glasshouse uses three organization roles:
 
-| Role | Scope and intended capability |
+| Role | Scope and capability |
 |---|---|
-| **Admin** | Organization administrator. Manages organization settings, users/role assignments, identity-provider connections, governed/destructive controls, and all Projects in the organization. At least one active Admin must always remain. |
-| **User** | Normal contributor. Accesses every Project in their Organization and can perform ordinary product work, such as curating datasets, creating Evaluation drafts/runs, and participating in review. Cannot manage organization security, users, IdP connections, or protected/governed controls. |
-| **Read-only** | Viewer. Accesses every Project in their Organization and may inspect allowed traces, Datasets, Evaluations, runs, and audit-safe history. Cannot create, modify, execute, approve, promote, delete, or change membership/security state. |
+| **Admin** | Manages organization accounts and roles, Project lifecycle, and protected or destructive actions. Last-usable-Admin protection and operator recovery remain in force. |
+| **User** | Contributor across active Projects in the organization. Curates Datasets, creates Evaluation drafts and Runs, and participates in review. Cannot manage organization security, membership, or protected controls. |
+| **Read-only** | Inspects permitted traces, Datasets, Evaluations, runs and audit history in active Projects. Cannot mutate resources, execute work or approve protected actions. |
 
-Organization role establishes authority and visibility for every Project in that
-Organization. Project selection remains a workspace/data boundary, never a
-per-user authorization grant.
+Organization role establishes authority; the selected Project is a server-validated
+workspace/data boundary, not a per-user grant. See [local account management](local-account-management.md)
+and the [authorization runbook](08-project-workspace-authorization-runbook.md)
+for current behavior and migration/recovery details.
 
-The current `owner` / `manager` / `member` implementation is a compatibility
-baseline, and its Basic Auth username is a compatibility subject—not a durable
-User record. P1 first introduces an immutable internal actor ID and a durable
-provider-subject linkage, then maps the compatibility username through that
-actor while Basic Auth remains enabled. The explicit, tested migration to the
-target vocabulary and permissions must preserve audit and membership continuity
-across username or IdP changes and must not silently widen anyone's access. A
-temporary server-side compatibility mapping is acceptable only while every
-response, policy check, audit record, and UI explains the effective target
-role.
+Local credentials and configured Basic identities already resolve to durable
+Actors. Basic remains an operator/API compatibility path, not browser sign-in.
+Future IdP linkage must preserve Actor and audit continuity without granting
+access solely by matching a username, email or provider claim. Verified-domain
+email and external-domain invitations remain separate from manual enrollment
+([#2](https://github.com/SquashMerge/glasshouse/issues/2), [#3](https://github.com/SquashMerge/glasshouse/issues/3)).
 
 #### BYO IdP / SSO contract
 
-Glasshouse will support organization-configured SSO, beginning with standard
+Planned work starts with organization-configured SSO using standard
 **OpenID Connect (OIDC) Authorization Code + PKCE** and a durable provider
 connection model that also accommodates **SAML 2.0** connections. The goal is
-customers using their own identity provider—not an Glasshouse-hosted directory.
+customers using their own identity provider, not a Glasshouse-hosted directory.
+OIDC connection and sign-in, explicit mapping and enforcement, and SAML are
+tracked separately in [#29](https://github.com/SquashMerge/glasshouse/issues/29),
+[#28](https://github.com/SquashMerge/glasshouse/issues/28) and
+[#27](https://github.com/SquashMerge/glasshouse/issues/27).
 
 Required behavior:
 
-- authenticate an external subject into a stable internal actor identity;
-  P1 persists the immutable actor ID and provider-subject linkage, and does not
-  use a mutable email or Basic Auth username alone as identity;
+- link a verified external subject to an immutable Actor ID without using a
+  mutable email or Basic Auth username alone as identity;
 - bind each IdP connection to exactly one organization and validate issuer,
   audience/client, redirect URI, signature/key rotation, nonce, state, PKCE,
   and session lifetime;
-- map users to Glasshouse roles and Project memberships through an explicit,
+- map users to Glasshouse organization roles through an explicit,
   auditable administrator-controlled mapping. An IdP group/claim is never an
   authorization decision until it is mapped and validated server-side;
 - support a safe bootstrap and break-glass Admin path during rollout, and never
@@ -201,7 +218,7 @@ Required behavior:
 - make SSO enforcement an explicit organization setting after connection testing
   and administrator confirmation, not an implicit behavior change;
 - record content-free audit evidence for provider changes, login/link events,
-  role/membership changes, connection testing, and enforcement changes;
+  role changes, connection testing, and enforcement changes;
 - preserve the same actor/organization/Project authorization checks for REST,
   Web, OTLP ingestion credentials, SSE, workers, and recovery paths.
 
@@ -217,10 +234,10 @@ audit contract has real production use.
 - An organization has a recoverable administrator path and cannot lose its last
   active Admin through normal APIs or IdP synchronization.
 - An OIDC organization connection is configured, tested, enabled, and disabled
-  safely; its identity/role/membership mapping cannot leak or cross tenant
+  safely; its identity and organization-role mapping cannot leak or cross tenant
   boundaries.
-- SAML support uses the same actor and authorization model rather than a
-  parallel login/membership implementation.
+- SAML support uses the same Actor and authorization model rather than a
+  parallel login or access model.
 - Existing Basic Auth deployments migrate safely and remain explicitly supported
   only as the documented compatibility/bootstrap mechanism. They resolve
   through the durable actor mapping until an operator enables SSO enforcement,
@@ -228,8 +245,8 @@ audit contract has real production use.
 
 ### P2 — Dataset lifecycle: durable regression assets
 
-**Goal:** evolve the shipped first-pass Dataset into the trustworthy shared
-asset at the center of the feedback loop.
+**Status:** the versioned Dataset foundation is available. Guided case
+authoring and the trace-to-regression handoff remain follow-ups.
 
 #### Scope
 
@@ -264,8 +281,8 @@ Dataset foundation.
   preserved provenance, then an immutable published version.
 - Historical Evaluation runs remain explainable after later Dataset edits,
   archival, or new publication.
-- UI/API/SDK-created changes share the same draft/version/validation/audit
-  contract and Project authorization checks.
+- UI and API changes share the same draft, version, validation, audit and
+  Project authorization contracts. Any future SDK must use those same contracts.
 - Dataset-version integrity, conflict, publish/retry, cross-Project access,
   and retention/deletion behavior have deterministic regression coverage.
 
@@ -273,25 +290,17 @@ Dataset foundation.
 
 **Status:** Evaluation identity, immutable Definition Versions, durable Run
 admission/execution, bounded evidence, comparison, and release/CI gates are
-shipped. Schedules remain future work.
+available. Managed execution uses a configured LLM; schedules, richer custom
+evaluators and LLM judges remain future work.
 
-Separately, the [external results API](external-evaluation-results.md#compare-sealed-arms)
-records client-reported trials and compares sealed arms with explicit coverage,
-compatibility and drill-down evidence. Admins can retrieve [bounded JSONL pages](external-evaluation-results.md#export-a-sealed-run)
-of one sealed report. This does not run or verify a runner, grant gate authority
-or establish independent client parity with the comparison results.
-
-**Goal:** complete the transition from one-off Experiments into reliable,
-reusable Evaluation Definitions and Runs while continuing to use the current
-configured-LLM target where appropriate.
+**Goal:** make the reusable Definition and Run workflow easier to operate and
+review without weakening its reproducibility or authorization boundaries.
 
 #### Scope
 
-1. **Separate definition from run.** The stable Evaluation identity and
-   immutable Definition Version half are shipped. Complete the Evaluation Run
-   half: an immutable Definition Version contains Dataset binding, evaluator
-   settings/mappings, execution defaults, thresholds, and target selector; an
-   Evaluation Run is one resolved execution.
+1. **Keep definition and run separate.** An immutable Definition Version
+   contains Dataset binding, evaluator settings/mappings, execution defaults,
+   thresholds, and target selector; an Evaluation Run is one resolved execution.
 2. **Atomic resolution.** Before queueing, resolve and persist the exact
    Evaluation Definition version, Dataset version, target configuration,
    evaluator versions/settings, deterministic sample, Project, actor, and safe
@@ -328,11 +337,13 @@ shows ordered sealed arms, whole-arm and paired coverage, eligibility reasons
 and category → item → trial → attempt evidence. [History](external-evaluation-results.md#history-in-glasshouse)
 shows whole-arm reports over seal time and separately checks the latest started
 declaration for an exact suite, scenario, arm and build. It does not detect drift
-or infer submission status from missing points. This is partial coverage of
-#62, #63 and #67, not general lineage, evaluator verification or managed gate
-UX. Validating a benchmark integration remains future work. External reports
-are advisory; they do not replace managed Run evidence or qualify for release
-gates. Session-wide scores are out of scope.
+or infer submission status from missing points. This covers part of the reviewer
+and evidence work above, not general lineage, evaluator verification or managed
+gate UX. Admins can download
+[bounded JSONL pages](external-evaluation-results.md#export-a-sealed-run) from one
+sealed report. That export does not establish third-party reader parity or
+benchmark adoption; validate each integration separately. External reports are
+advisory and do not qualify for release gates. Session-wide scores are out of scope.
 
 #### P3 non-goals
 
@@ -355,13 +366,14 @@ follow mutable “latest” data by accident.
 
 ### P4 — Agent Registry and version-bound targets
 
-**Approved ordering exception:** #166a precedes the deferred #50 Registry only
-as a strict, immutable `client_reported` report attached to an existing
-Evaluation Run task. It does not activate legacy Agent routes or ship Agent
-identity, manifests, targets, execution, Agno, or SDK support.
+**Deferred:** [Agent Registry #30](https://github.com/SquashMerge/glasshouse/issues/30).
+The existing `client_reported` introspection contract does not activate legacy
+Agent routes or ship Agent identity, manifests, targets, execution, Agno, or
+SDK support.
 
-**Goal:** introduce Agents only when Glasshouse has reliable data, evaluation,
-identity, and execution foundations to make a first-class Agent useful.
+**Prerequisites:** the remaining P1 identity/SSO work and dependable P2 Dataset
+and P3 Evaluation contracts. Managed evaluation and the two investigation
+tracks do not need to wait for P4.
 
 The Agent Registry remains the differentiated strategic primitive, but it ships
 as a **narrow identity/version contract**, not a framework-integration flood:
@@ -386,20 +398,24 @@ After P4 proves useful with production users:
 - version comparison, environment binding, and drift detection, only after
   immutable artifact/environment-binding revisions, trace provenance, explicit
   fail-closed uncertainty behavior, and gate authorization are implemented;
-- protected environment promotion and organization-approved CI gates;
+- protected environment promotion, distinct from the existing
+  organization-approved Evaluation Gate API;
 - a GitHub Action and API/SDK ergonomics built on pinned Evaluation definitions;
 - SCIM provisioning if P1's identity/membership operations show that manual
   administration is the real scaling bottleneck.
 
+[Terraform deployment for AWS and GCP](https://github.com/SquashMerge/glasshouse/issues/37)
+is a separate later operations track, dependent on image delivery. It is not
+part of the first Compose release.
+
 ### P6 — Intelligence and scale
 
-Only after the evidence loop is reliable:
+Later expansion, beyond the narrow investigation pilots above:
 
 - evaluator library growth, LLM-as-judge calibration, and transparent scoring;
-- failure discovery/clustering and regression-candidate workflows;
+- broader cross-run failure analysis, clustering and regression-candidate workflows;
 - closed-loop optimization proposals with explicit human review/promotion;
-- atomic manifest rollback, voice-agent support, broader enterprise controls, and
-  packaging/release polish driven by demonstrated user demand.
+- atomic manifest rollback, voice-agent support and broader enterprise controls.
 
 ---
 
@@ -407,10 +423,10 @@ Only after the evidence loop is reliable:
 
 | Decision | Why |
 |---|---|
-| Build identity/roles/SSO before expanding Dataset/Evaluation collaboration. | Shared curation, governance, and future release gates require accountable users and enforceable authority. |
+| Release and improve the existing product without waiting for SSO or the Agent Registry. | Local accounts, scoped roles, Dataset versions and managed gates already provide an accountable foundation. IdP rollout and version-bound agent targets still have separate gates. |
 | Build Dataset versions before reusable Evaluation definitions. | An Evaluation cannot be reproducible if its source suite remains mutable. |
 | Build Evaluation Definitions/Runs before Agent Registry. | Glasshouse needs a dependable place to bind and evaluate a future Agent version; configured-LLM targets let us prove the execution model now. |
-| Keep #50 Agent Registry deferred while landing #166a contract groundwork. | A references-only client report establishes a safe P4 evidence boundary without pretending a Registry or framework integration exists. |
+| Keep Agent Registry deferred; do not put MCP or Investigations behind it. | Both investigation tracks can reuse the existing telemetry and evaluation services. Introspection reports are not an implementation of the Registry. |
 | Add SCIM, complex RBAC, and broad IdP catalogs later. | The three-role, Project-scoped model must prove secure and usable before automating administration. |
 | Defer automatic Dataset/model/deployment changes and unguarded prompt promotion. | Glasshouse should make evidence and decisions stronger before it automates consequential changes; the existing held-out-validation, leakage-checked, source-version-guarded GEPA prompt exception remains deliberately narrow. |
 
