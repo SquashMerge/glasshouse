@@ -91,8 +91,11 @@ fi
 
 Keep `infra/.env` readable only by your user (`chmod 600 infra/.env` for an
 existing file you own). Set unique local secrets for `POSTGRES_PASSWORD`,
-`CLICKHOUSE_PASSWORD`, `VALKEY_PASSWORD`, and `UI_PASSWORD`. For fresh browser
-setup, also set `GLASSHOUSE_AUTH_BOOTSTRAP_MODE=local` and
+`CLICKHOUSE_PASSWORD`, `VALKEY_PASSWORD`, and `UI_PASSWORD`. Compose embeds
+`POSTGRES_PASSWORD` in a database URL, so use only URL-unreserved ASCII
+characters (`A–Z`, `a–z`, `0–9`, `-`, `.`, `_`, `~`). For example, generate
+that password with `openssl rand -hex 32`. For fresh browser setup, also set
+`GLASSHOUSE_AUTH_BOOTSTRAP_MODE=local` and
 `GLASSHOUSE_PUBLIC_ORIGIN=http://localhost:5173` in that file before starting:
 
 ```sh
